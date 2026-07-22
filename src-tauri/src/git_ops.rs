@@ -1,0 +1,1394 @@
+use crate::error::{AppError, AppResult};
+use crate::git_cli::{current_branch, is_git_toplevel, run_git};
+use crate::models::{
+    AddGitignoreResult, BlameCommitInfo, BlamePayload, BlameRange, BranchInfo, ChangeFile,
+    ChangesPayload, CherryPickResult, CommitItem, PushOptions, ReflogEntry, RemoteInfo, TreeNode,
+};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const STATUS_CACHE_TTL: Duration = Duration::from_millis(1500);
+
+struct StatusCacheEntry {
+    fetched_at: Instant,
+    map: HashMap<String, String>,
+}
+
+fn status_cache() -> &'static Mutex<HashMap<String, StatusCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, StatusCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cache_key(path: &Path) -> String {
+    path.canonicalize()
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Drops cached porcelain status for a repo (call after mutating git ops).
+pub fn invalidate_status_cache(path: &Path) {
+    let key = cache_key(path);
+    if let Ok(mut guard) = status_cache().lock() {
+        guard.remove(&key);
+    }
+}
+
+fn store_status_cache(path: &Path, map: HashMap<String, String>) {
+    let key = cache_key(path);
+    if let Ok(mut guard) = status_cache().lock() {
+        guard.insert(
+            key,
+            StatusCacheEntry {
+                fetched_at: Instant::now(),
+                map,
+            },
+        );
+    }
+}
+
+fn cached_status_map(path: &Path) -> Option<HashMap<String, String>> {
+    let key = cache_key(path);
+    let guard = status_cache().lock().ok()?;
+    let entry = guard.get(&key)?;
+    if entry.fetched_at.elapsed() > STATUS_CACHE_TTL {
+        return None;
+    }
+    Some(entry.map.clone())
+}
+
+pub fn get_changes(path: &Path, include_ignored: bool) -> AppResult<ChangesPayload> {
+    let mut args = vec!["status", "--porcelain=v1", "-uall"];
+    if include_ignored {
+        args.push("--ignored=matching");
+    }
+    let porcelain = run_git(path, &args)?;
+    store_status_cache(path, parse_porcelain_map(&porcelain));
+
+    let mut files = Vec::new();
+    let mut ignored = Vec::new();
+
+    for line in porcelain.lines() {
+        if line.len() < 3 {
+            continue;
+        }
+        let x = line.as_bytes()[0] as char;
+        let y = line.as_bytes()[1] as char;
+        let raw_path = &line[3..];
+
+        // Ignored: `!! path` or `!! path/`
+        if x == '!' && y == '!' {
+            if !include_ignored {
+                continue;
+            }
+            let (file_path, is_dir) = normalize_status_path_dir(raw_path);
+            if file_path.is_empty() {
+                continue;
+            }
+            ignored.push(ChangeFile {
+                path: file_path,
+                status: "I".into(),
+                staged: false,
+                is_dir,
+            });
+            continue;
+        }
+
+        let file_path = normalize_status_path(raw_path);
+
+        if x == '?' && y == '?' {
+            let (path, is_dir) = normalize_status_path_dir(raw_path);
+            if path.is_empty() {
+                continue;
+            }
+            files.push(ChangeFile {
+                path,
+                status: "U".into(),
+                staged: false,
+                is_dir,
+            });
+            continue;
+        }
+
+        if file_path.is_empty() {
+            continue;
+        }
+        if x != ' ' && x != '?' {
+            files.push(ChangeFile {
+                path: file_path.clone(),
+                status: status_letter(x),
+                staged: true,
+                is_dir: false,
+            });
+        }
+        if y != ' ' && y != '?' {
+            files.push(ChangeFile {
+                path: file_path,
+                status: status_letter(y),
+                staged: false,
+                is_dir: false,
+            });
+        }
+    }
+
+    // Cap ignored listing for large repos (node_modules etc.).
+    if ignored.len() > 500 {
+        ignored.truncate(500);
+    }
+
+    Ok(ChangesPayload {
+        files,
+        ignored,
+        branch: current_branch(path),
+    })
+}
+
+/// Appends a root-anchored pattern to `.gitignore` (`/path` or `/path/`).
+pub fn add_to_gitignore(repo: &Path, rel_path: &str, is_dir: bool) -> AppResult<AddGitignoreResult> {
+    let pattern = gitignore_pattern(rel_path, is_dir)?;
+    let gi = repo.join(".gitignore");
+    let content = if gi.exists() {
+        fs::read_to_string(&gi)?
+    } else {
+        String::new()
+    };
+
+    let already = content.lines().any(|l| {
+        let t = l.trim();
+        t == pattern || t == pattern.trim_end_matches('/')
+    });
+    if already {
+        return Ok(AddGitignoreResult {
+            pattern,
+            already_existed: true,
+        });
+    }
+
+    let mut out = content;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&pattern);
+    out.push('\n');
+    fs::write(&gi, out)?;
+    invalidate_status_cache(repo);
+    Ok(AddGitignoreResult {
+        pattern,
+        already_existed: false,
+    })
+}
+
+/// Builds a repo-root-anchored gitignore pattern to avoid matching same-named paths elsewhere.
+fn gitignore_pattern(rel_path: &str, is_dir: bool) -> AppResult<String> {
+    let p = rel_path.replace('\\', "/");
+    let p = p.trim().trim_matches('/').to_string();
+    if p.is_empty() || p.contains("..") {
+        return Err(AppError::msg("无效的忽略路径"));
+    }
+    if is_dir {
+        Ok(format!("/{p}/"))
+    } else {
+        Ok(format!("/{p}"))
+    }
+}
+
+fn normalize_status_path(raw: &str) -> String {
+    normalize_status_path_dir(raw).0
+}
+
+fn normalize_status_path_dir(raw: &str) -> (String, bool) {
+    // Handles rename: "old -> new"
+    let path_raw = if let Some((_, new)) = raw.split_once(" -> ") {
+        new.trim()
+    } else {
+        raw.trim()
+    };
+    let quoted = strip_quotes(path_raw);
+    let is_dir = quoted.ends_with('/');
+    let path = quoted.trim_end_matches('/').to_string();
+    (path, is_dir)
+}
+
+fn strip_quotes(s: &str) -> &str {
+    s.trim_matches('"')
+}
+
+fn status_letter(c: char) -> String {
+    match c {
+        'M' => "M",
+        'A' => "A",
+        'D' => "D",
+        'R' => "R",
+        'C' => "C",
+        'U' => "C",
+        _ => "M",
+    }
+    .into()
+}
+
+pub fn get_diff(path: &Path, file: &str, staged: bool) -> AppResult<String> {
+    let mut args = vec!["diff", "--no-color"];
+    if staged {
+        args.push("--cached");
+    }
+    args.push("--");
+    args.push(file);
+    run_git(path, &args)
+}
+
+pub fn stage_files(path: &Path, files: &[String]) -> AppResult<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["add", "--"];
+    let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
+    args.extend(refs);
+    run_git(path, &args)?;
+    invalidate_status_cache(path);
+    Ok(())
+}
+
+pub fn unstage_files(path: &Path, files: &[String]) -> AppResult<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["restore", "--staged", "--"];
+    let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
+    args.extend(refs);
+    run_git(path, &args)?;
+    invalidate_status_cache(path);
+    Ok(())
+}
+
+pub fn discard_files(path: &Path, files: &[String]) -> AppResult<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    // Untracked: clean; tracked: restore
+    let status = run_git(path, &["status", "--porcelain=v1", "-uall"])?;
+    let mut untracked = Vec::new();
+    let mut tracked = Vec::new();
+    for f in files {
+        let is_untracked = status.lines().any(|l| {
+            l.starts_with("?? ") && normalize_status_path(&l[3..]) == *f
+        });
+        if is_untracked {
+            untracked.push(f.clone());
+        } else {
+            tracked.push(f.clone());
+        }
+    }
+    if !tracked.is_empty() {
+        let mut args = vec!["restore", "--worktree", "--"];
+        let refs: Vec<&str> = tracked.iter().map(|s| s.as_str()).collect();
+        args.extend(refs);
+        run_git(path, &args)?;
+    }
+    for f in untracked {
+        let p = path.join(&f);
+        if p.is_dir() {
+            fs::remove_dir_all(&p)?;
+        } else if p.exists() {
+            fs::remove_file(&p)?;
+        }
+    }
+    invalidate_status_cache(path);
+    Ok(())
+}
+
+pub fn commit(path: &Path, message: &str, amend: bool) -> AppResult<String> {
+    if message.trim().is_empty() {
+        return Err(AppError::msg("提交说明不能为空"));
+    }
+    let args = if amend {
+        vec!["commit", "--amend", "-m", message]
+    } else {
+        vec!["commit", "-m", message]
+    };
+    let out = run_git(path, &args)?;
+    invalidate_status_cache(path);
+    Ok(out)
+}
+
+/// Recent full commit messages (subject + body), newest first, consecutive duplicates removed.
+pub fn recent_commit_messages(path: &Path, limit: usize) -> AppResult<Vec<String>> {
+    let n = limit.clamp(1, 50);
+    let limit_arg = format!("-n{n}");
+    // %B = full message; %x1e separates records so multi-line bodies stay intact.
+    let output = run_git(path, &["log", &limit_arg, "--format=%B%x1e"])?;
+    let mut messages = Vec::new();
+    for chunk in output.split('\u{1e}') {
+        let msg = chunk.trim_end_matches(['\r', '\n']).trim();
+        if msg.is_empty() {
+            continue;
+        }
+        if messages.last().map(|last: &String| last.as_str()) == Some(msg) {
+            continue;
+        }
+        messages.push(msg.to_string());
+    }
+    Ok(messages)
+}
+
+pub fn list_branches(path: &Path) -> AppResult<Vec<BranchInfo>> {
+    let current = current_branch(path);
+    let local = run_git(
+        path,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)%09%(upstream:short)",
+            "refs/heads",
+        ],
+    )?;
+    let remote = run_git(
+        path,
+        &["for-each-ref", "--format=%(refname:short)", "refs/remotes"],
+    )
+    .unwrap_or_default();
+
+    let mut branches = Vec::new();
+    for line in local.lines().filter(|l| !l.is_empty()) {
+        let (name, upstream) = match line.split_once('\t') {
+            Some((n, u)) => (n, if u.is_empty() { None } else { Some(u.to_string()) }),
+            None => (line, None),
+        };
+        branches.push(BranchInfo {
+            name: name.to_string(),
+            is_current: current.as_deref() == Some(name),
+            is_remote: false,
+            upstream,
+        });
+    }
+    for name in remote.lines().filter(|l| !l.is_empty()) {
+        if name.ends_with("/HEAD") {
+            continue;
+        }
+        branches.push(BranchInfo {
+            name: name.to_string(),
+            is_current: false,
+            is_remote: true,
+            upstream: None,
+        });
+    }
+    Ok(branches)
+}
+
+pub fn checkout_branch(path: &Path, name: &str) -> AppResult<()> {
+    run_git(path, &["checkout", name])?;
+    invalidate_status_cache(path);
+    Ok(())
+}
+
+pub fn create_branch(
+    path: &Path,
+    name: &str,
+    checkout: bool,
+    start_point: Option<&str>,
+) -> AppResult<()> {
+    let start = start_point.map(str::trim).filter(|s| !s.is_empty());
+    if checkout {
+        let mut args = vec!["checkout", "-b", name];
+        if let Some(s) = start {
+            args.push(s);
+        }
+        run_git(path, &args)?;
+        invalidate_status_cache(path);
+    } else {
+        let mut args = vec!["branch", name];
+        if let Some(s) = start {
+            args.push(s);
+        }
+        run_git(path, &args)?;
+    }
+    Ok(())
+}
+
+/// 在 `target` 创建 worktree：检出已有分支，或基于起点新建分支。
+///
+/// - `new_branch` 有值：`git worktree add -b <new_branch> <target> [<start_point>]`
+/// - 否则检出本地 `branch`：`git worktree add <target> <branch>`
+/// - 若 `branch_is_remote`：为远程跟踪分支建立同名本地分支并跟踪，再检出
+pub fn add_worktree(
+    source: &Path,
+    target: &Path,
+    branch: Option<&str>,
+    branch_is_remote: bool,
+    new_branch: Option<&str>,
+    start_point: Option<&str>,
+) -> AppResult<()> {
+    if !is_git_toplevel(source) {
+        return Err(AppError::msg("源路径不是 Git 仓库工作树根目录"));
+    }
+    if target.exists() {
+        return Err(AppError::msg(format!(
+            "目标路径已存在：{}",
+            target.display()
+        )));
+    }
+    let Some(parent) = target.parent() else {
+        return Err(AppError::msg("目标路径无效"));
+    };
+    if !parent.is_dir() {
+        return Err(AppError::msg(format!(
+            "目标父目录不存在：{}",
+            parent.display()
+        )));
+    }
+
+    let new_branch = new_branch.map(str::trim).filter(|s| !s.is_empty());
+    let branch = branch.map(str::trim).filter(|s| !s.is_empty());
+    let start = start_point.map(str::trim).filter(|s| !s.is_empty());
+    let target_s = target.to_string_lossy();
+
+    if let Some(nb) = new_branch {
+        validate_refname(nb)?;
+        let mut args: Vec<&str> = vec!["worktree", "add", "-b", nb, target_s.as_ref()];
+        if let Some(s) = start {
+            args.push(s);
+        } else if let Some(b) = branch {
+            args.push(b);
+        }
+        run_git(source, &args)?;
+    } else if let Some(b) = branch {
+        if branch_is_remote {
+            let local_name = remote_tracking_local_name(b)?;
+            validate_refname(local_name)?;
+            if local_branch_exists(source, local_name)? {
+                if let Some(other) = worktree_path_for_branch(source, local_name)? {
+                    return Err(AppError::msg(format!(
+                        "本地分支 {local_name} 已在另一 worktree 检出（{other}）"
+                    )));
+                }
+                run_git(source, &["worktree", "add", target_s.as_ref(), local_name])?;
+            } else {
+                run_git(
+                    source,
+                    &[
+                        "worktree",
+                        "add",
+                        "--track",
+                        "-b",
+                        local_name,
+                        target_s.as_ref(),
+                        b,
+                    ],
+                )?;
+            }
+        } else {
+            validate_refname(b)?;
+            if let Some(other) = worktree_path_for_branch(source, b)? {
+                return Err(AppError::msg(format!(
+                    "分支 {b} 已在另一 worktree 检出（{other}）"
+                )));
+            }
+            run_git(source, &["worktree", "add", target_s.as_ref(), b])?;
+        }
+    } else {
+        return Err(AppError::msg("请选择要检出的分支，或填写新建分支名"));
+    }
+
+    invalidate_status_cache(source);
+    invalidate_status_cache(target);
+    Ok(())
+}
+
+fn validate_refname(name: &str) -> AppResult<()> {
+    if name.is_empty() || name.starts_with('-') || name.contains("..") || name.contains(['\\', '\0'])
+    {
+        return Err(AppError::msg(format!("非法分支名：{name}")));
+    }
+    // 拒绝路径穿越式名字；允许 feature/foo
+    if name.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+        return Err(AppError::msg(format!("非法分支名：{name}")));
+    }
+    Ok(())
+}
+
+fn local_branch_exists(path: &Path, name: &str) -> AppResult<bool> {
+    Ok(run_git(
+        path,
+        &["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")],
+    )
+    .is_ok())
+}
+
+/// `origin/feature/x` → `feature/x`
+fn remote_tracking_local_name(remote_ref: &str) -> AppResult<&str> {
+    let (_, branch) = split_remote_ref(remote_ref)?;
+    Ok(branch)
+}
+
+pub fn fetch(path: &Path) -> AppResult<String> {
+    run_git(path, &["fetch", "--all", "--prune"])
+}
+
+pub fn pull(path: &Path) -> AppResult<String> {
+    run_git(path, &["pull", "--ff-only"])
+}
+
+pub fn push(path: &Path, opts: &PushOptions) -> AppResult<String> {
+    if opts.force && opts.force_with_lease {
+        return Err(AppError::msg("不能同时使用 force 与 force-with-lease"));
+    }
+
+    let mut args: Vec<&str> = vec!["push"];
+    if opts.set_upstream {
+        args.push("-u");
+    }
+    if opts.force_with_lease {
+        args.push("--force-with-lease");
+    }
+    if opts.force {
+        args.push("--force");
+    }
+    if opts.tags {
+        args.push("--tags");
+    }
+
+    let remote;
+    let refspec;
+    if let Some(r) = opts.remote.as_deref().filter(|s| !s.is_empty()) {
+        remote = r;
+        args.push(remote);
+        if let Some(spec) = opts.refspec.as_deref().filter(|s| !s.is_empty()) {
+            refspec = spec;
+            args.push(refspec);
+        } else if opts.set_upstream {
+            // `git push -u <remote> HEAD` sets upstream for current branch
+            args.push("HEAD");
+        }
+    } else if opts.set_upstream {
+        return Err(AppError::msg("设置上游时必须指定 remote"));
+    }
+
+    run_git(path, &args)
+}
+
+pub fn list_remotes(path: &Path) -> AppResult<Vec<RemoteInfo>> {
+    let out = run_git(path, &["remote", "-v"]).unwrap_or_default();
+    let mut map: HashMap<String, RemoteInfo> = HashMap::new();
+
+    for line in out.lines().filter(|l| !l.is_empty()) {
+        // origin\tgit@host:repo.git (fetch)
+        let mut parts = line.split_whitespace();
+        let Some(name) = parts.next() else { continue };
+        let Some(url) = parts.next() else { continue };
+        let kind = parts.next().unwrap_or("");
+        let entry = map.entry(name.to_string()).or_insert_with(|| RemoteInfo {
+            name: name.to_string(),
+            fetch_url: String::new(),
+            push_url: None,
+        });
+        if kind.contains("push") {
+            if entry.fetch_url.is_empty() {
+                entry.fetch_url = url.to_string();
+            } else if entry.fetch_url != url {
+                entry.push_url = Some(url.to_string());
+            }
+        } else {
+            entry.fetch_url = url.to_string();
+        }
+    }
+
+    let mut remotes: Vec<_> = map.into_values().collect();
+    remotes.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(remotes)
+}
+
+pub fn remote_add(path: &Path, name: &str, url: &str) -> AppResult<()> {
+    let name = name.trim();
+    let url = url.trim();
+    if name.is_empty() || url.is_empty() {
+        return Err(AppError::msg("remote 名称与 URL 不能为空"));
+    }
+    if name.contains(|c: char| c.is_whitespace() || c == '/') {
+        return Err(AppError::msg("remote 名称非法"));
+    }
+    run_git(path, &["remote", "add", name, url])?;
+    Ok(())
+}
+
+pub fn remote_set_url(path: &Path, name: &str, url: &str) -> AppResult<()> {
+    let name = name.trim();
+    let url = url.trim();
+    if name.is_empty() || url.is_empty() {
+        return Err(AppError::msg("remote 名称与 URL 不能为空"));
+    }
+    run_git(path, &["remote", "set-url", name, url])?;
+    Ok(())
+}
+
+pub fn remote_remove(path: &Path, name: &str) -> AppResult<()> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::msg("remote 名称不能为空"));
+    }
+    run_git(path, &["remote", "remove", name])?;
+    Ok(())
+}
+
+/// Set upstream for a local branch, e.g. upstream=`origin/main`.
+pub fn set_upstream(path: &Path, branch: &str, upstream: &str) -> AppResult<()> {
+    let branch = branch.trim();
+    let upstream = upstream.trim();
+    if branch.is_empty() || upstream.is_empty() {
+        return Err(AppError::msg("分支与上游不能为空"));
+    }
+    run_git(path, &["branch", "--set-upstream-to", upstream, branch])?;
+    invalidate_status_cache(path);
+    Ok(())
+}
+
+/// 快进更新本地分支，或刷新远程跟踪分支；绝不强制改写历史。
+///
+/// - 远程分支（如 `origin/main`）：仅 `fetch` 对应 ref
+/// - 本地分支：先 fetch 上游/指定源，再 FF；若该分支在其它 worktree 检出，则在对应路径执行 FF
+pub fn update_branch(
+    path: &Path,
+    name: &str,
+    is_remote: bool,
+    from_ref: Option<&str>,
+) -> AppResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::msg("分支名不能为空"));
+    }
+    if name.contains("..") || name.starts_with('-') {
+        return Err(AppError::msg("分支名非法"));
+    }
+
+    if is_remote {
+        return fetch_remote_tracking(path, name);
+    }
+
+    let source = resolve_update_source(path, name, from_ref)?;
+    let (remote, remote_branch) = split_remote_ref(&source)?;
+
+    // 先刷新远程跟踪分支（各 worktree 共享 refs）；限定单分支且跳过 tags，避免整仓拉取卡顿
+    run_git(path, &["fetch", "--no-tags", remote, remote_branch]).map_err(|e| {
+        AppError::msg(format!("fetch {remote}/{remote_branch} 失败：{e}"))
+    })?;
+
+    let current = current_branch(path);
+    if current.as_deref() == Some(name) {
+        let out = run_git(path, &["merge", "--ff-only", &source]).map_err(|e| {
+            AppError::msg(format!(
+                "无法快进当前分支 {name} 到 {source}（可能已分叉，需手动变基/合并）：{e}"
+            ))
+        })?;
+        invalidate_status_cache(path);
+        return Ok(format_ff_message(name, &source, &out));
+    }
+
+    if let Some(other) = worktree_path_for_branch(path, name)? {
+        let other_path = PathBuf::from(&other);
+        let out = run_git(&other_path, &["merge", "--ff-only", &source]).map_err(|e| {
+            AppError::msg(format!(
+                "分支 {name} 正在另一 worktree 检出（{other}），无法快进到 {source}：{e}"
+            ))
+        })?;
+        invalidate_status_cache(path);
+        invalidate_status_cache(&other_path);
+        return Ok(format!(
+            "已在 worktree {} 快进更新 {} ← {}{}",
+            other,
+            name,
+            source,
+            if out_is_uptodate(&out) {
+                "（已是最新）"
+            } else {
+                ""
+            }
+        ));
+    }
+
+    // 未被任何 worktree 检出：用同仓 fetch 做仅快进的本地 ref 更新
+    let refspec = format!("{source}:refs/heads/{name}");
+    run_git(path, &["fetch", ".", &refspec]).map_err(|e| {
+        AppError::msg(format!(
+            "无法快进更新 {name} ← {source}（可能已分叉）：{e}"
+        ))
+    })?;
+    invalidate_status_cache(path);
+    Ok(format!("已快进更新 {name} ← {source}"))
+}
+
+fn resolve_update_source(path: &Path, name: &str, from_ref: Option<&str>) -> AppResult<String> {
+    if let Some(src) = from_ref.map(str::trim).filter(|s| !s.is_empty()) {
+        if src == name || (!src.contains('/') && !src.starts_with("refs/")) {
+            return Err(AppError::msg(
+                "更新源须为远程跟踪分支，例如 origin/main",
+            ));
+        }
+        return Ok(src.to_string());
+    }
+    let upstream_arg = format!("{name}@{{upstream}}");
+    match run_git(path, &["rev-parse", "--abbrev-ref", &upstream_arg]) {
+        Ok(u) if !u.is_empty() => Ok(u),
+        _ => Err(AppError::msg(
+            "该分支没有上游，请指定要从哪个远程分支更新",
+        )),
+    }
+}
+
+fn fetch_remote_tracking(path: &Path, remote_ref: &str) -> AppResult<String> {
+    let (remote, remote_branch) = split_remote_ref(remote_ref)?;
+    run_git(path, &["fetch", "--no-tags", remote, remote_branch]).map_err(|e| {
+        AppError::msg(format!("拉取 {remote_ref} 失败：{e}"))
+    })?;
+    Ok(format!("已更新远程跟踪分支 {remote_ref}"))
+}
+
+/// 将 `origin/main` / `origin/feature/x` 拆成 (remote, branch)。
+fn split_remote_ref(remote_ref: &str) -> AppResult<(&str, &str)> {
+    let remote_ref = remote_ref.trim().trim_start_matches("refs/remotes/");
+    let Some((remote, branch)) = remote_ref.split_once('/') else {
+        return Err(AppError::msg(format!(
+            "无法解析远程分支「{remote_ref}」，期望形如 origin/main"
+        )));
+    };
+    if remote.is_empty() || branch.is_empty() {
+        return Err(AppError::msg(format!("远程分支名非法：{remote_ref}")));
+    }
+    Ok((remote, branch))
+}
+
+/// 若某本地分支被其它 worktree 检出，返回该 worktree 路径。
+fn worktree_path_for_branch(path: &Path, branch: &str) -> AppResult<Option<String>> {
+    let out = run_git(path, &["worktree", "list", "--porcelain"])?;
+    let expected = format!("refs/heads/{branch}");
+    let here = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+
+    let mut current_path: Option<String> = None;
+    for line in out.lines() {
+        if let Some(p) = line.strip_prefix("worktree ") {
+            current_path = Some(p.to_string());
+            continue;
+        }
+        if let Some(b) = line.strip_prefix("branch ") {
+            if b.trim() == expected {
+                if let Some(ref wp) = current_path {
+                    let other = PathBuf::from(wp);
+                    let other = other.canonicalize().unwrap_or(other);
+                    if other != here {
+                        return Ok(Some(wp.clone()));
+                    }
+                }
+            }
+            continue;
+        }
+        if line.is_empty() {
+            current_path = None;
+        }
+    }
+    Ok(None)
+}
+
+fn out_is_uptodate(out: &str) -> bool {
+    let t = out.to_ascii_lowercase();
+    t.contains("already up to date") || t.contains("already up-to-date") || t.contains("已经是最新")
+}
+
+fn format_ff_message(name: &str, source: &str, out: &str) -> String {
+    if out_is_uptodate(out) {
+        format!("{name} 已与 {source} 同步（最新）")
+    } else {
+        format!("已快进更新 {name} ← {source}")
+    }
+}
+
+/// 将所选提交按从旧到新顺序 cherry-pick 到当前分支；已是 HEAD 祖先的提交会跳过。
+pub fn cherry_pick(path: &Path, hashes: &[String]) -> AppResult<CherryPickResult> {
+    if hashes.is_empty() {
+        return Err(AppError::msg("请至少选择一个提交"));
+    }
+    if hashes.len() > 50 {
+        return Err(AppError::msg("一次最多 cherry-pick 50 个提交"));
+    }
+
+    let cleaned: Vec<String> = hashes
+        .iter()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .collect();
+    for h in &cleaned {
+        if h.len() < 7 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(AppError::msg(format!("非法提交哈希：{h}")));
+        }
+    }
+    if cleaned.is_empty() {
+        return Err(AppError::msg("请至少选择一个提交"));
+    }
+
+    if cherry_pick_in_progress(path) {
+        return Err(AppError::msg(
+            "当前已有未完成的 cherry-pick，请先解决冲突后继续，或执行「中止 Cherry-pick」",
+        ));
+    }
+    if working_tree_dirty(path)? {
+        return Err(AppError::msg(
+            "工作区有未提交改动，请先提交、贮藏或丢弃后再 cherry-pick",
+        ));
+    }
+
+    let branch = current_branch(path).unwrap_or_else(|| "HEAD".into());
+
+    // 拓扑/时间序：从旧到新
+    let mut rev_args: Vec<&str> = vec!["rev-list", "--no-walk", "--reverse"];
+    let owned: Vec<String> = cleaned.clone();
+    for h in &owned {
+        rev_args.push(h.as_str());
+    }
+    let ordered_out = run_git(path, &rev_args).map_err(|e| {
+        AppError::msg(format!("无法解析所选提交：{e}"))
+    })?;
+    let ordered: Vec<String> = ordered_out
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if ordered.is_empty() {
+        return Err(AppError::msg("无法解析所选提交"));
+    }
+
+    let mut to_apply: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    for hash in &ordered {
+        if is_ancestor_of_head(path, hash)? {
+            skipped += 1;
+        } else {
+            to_apply.push(hash.clone());
+        }
+    }
+
+    if to_apply.is_empty() {
+        return Ok(CherryPickResult {
+            status: "noop".into(),
+            message: format!(
+                "所选 {} 个提交均已在当前分支历史中，已跳过",
+                skipped
+            ),
+            applied: 0,
+            skipped,
+            conflict: false,
+        });
+    }
+
+    let mut args: Vec<String> = vec!["cherry-pick".into()];
+    args.extend(to_apply.iter().cloned());
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+
+    match run_git(path, &arg_refs) {
+        Ok(_) => {
+            invalidate_status_cache(path);
+            let applied = to_apply.len();
+            let skip_note = if skipped > 0 {
+                format!("，跳过已存在的 {skipped} 个")
+            } else {
+                String::new()
+            };
+            Ok(CherryPickResult {
+                status: "ok".into(),
+                message: format!(
+                    "已将 {applied} 个提交 cherry-pick 到 {branch}{skip_note}"
+                ),
+                applied,
+                skipped,
+                conflict: false,
+            })
+        }
+        Err(e) => {
+            invalidate_status_cache(path);
+            if cherry_pick_in_progress(path) {
+                Ok(CherryPickResult {
+                    status: "conflict".into(),
+                    message: format!(
+                        "Cherry-pick 到 {branch} 时出现冲突：{e}。请到 Changes 解决后继续，或中止本次操作。"
+                    ),
+                    applied: 0,
+                    skipped,
+                    conflict: true,
+                })
+            } else {
+                Err(AppError::msg(format!("Cherry-pick 失败：{e}")))
+            }
+        }
+    }
+}
+
+/// 中止进行中的 cherry-pick，恢复 cherry-pick 开始前的状态。
+pub fn cherry_pick_abort(path: &Path) -> AppResult<String> {
+    if !cherry_pick_in_progress(path) {
+        return Err(AppError::msg("当前没有进行中的 cherry-pick"));
+    }
+    run_git(path, &["cherry-pick", "--abort"])?;
+    invalidate_status_cache(path);
+    Ok("已中止 cherry-pick".into())
+}
+
+/// 将当前分支（HEAD）重置到指定提交。
+/// `mode`: `soft` | `mixed` | `hard`（与 `git reset` 一致）。
+pub fn reset_to(path: &Path, commit: &str, mode: &str) -> AppResult<String> {
+    let commit = commit.trim();
+    if commit.len() < 7 || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(AppError::msg(format!("非法提交哈希：{commit}")));
+    }
+
+    let mode = mode.trim().to_ascii_lowercase();
+    let flag = match mode.as_str() {
+        "soft" => "--soft",
+        "hard" => "--hard",
+        "mixed" => "--mixed",
+        _ => {
+            return Err(AppError::msg(
+                "重置模式无效，请使用 soft / mixed / hard",
+            ));
+        }
+    };
+
+    // 解析为完整 hash，确认对象存在
+    let full = run_git(path, &["rev-parse", "--verify", &format!("{commit}^{{commit}}")])
+        .map_err(|e| AppError::msg(format!("无法解析提交 {commit}：{e}")))?;
+    let full = full.trim();
+    let short = if full.len() >= 7 { &full[..7] } else { full };
+
+    let head = run_git(path, &["rev-parse", "HEAD"])?;
+    if head.trim() == full {
+        return Ok(format!("HEAD 已在 {short}，无需重置"));
+    }
+
+    if cherry_pick_in_progress(path) {
+        return Err(AppError::msg(
+            "当前有未完成的 cherry-pick，请先完成或中止后再重置",
+        ));
+    }
+
+    let branch = current_branch(path).unwrap_or_else(|| "HEAD".into());
+    run_git(path, &["reset", flag, full])?;
+    invalidate_status_cache(path);
+
+    let mode_label = match mode.as_str() {
+        "soft" => "Soft（保留暂存区与工作区）",
+        "hard" => "Hard（丢弃暂存区与工作区）",
+        _ => "Mixed（保留工作区，重置暂存区）",
+    };
+    Ok(format!(
+        "已将 {branch} 以 {mode_label} 重置到 {short}"
+    ))
+}
+
+fn working_tree_dirty(path: &Path) -> AppResult<bool> {
+    let out = run_git(path, &["status", "--porcelain"])?;
+    Ok(!out.trim().is_empty())
+}
+
+fn cherry_pick_in_progress(path: &Path) -> bool {
+    run_git(path, &["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]).is_ok()
+}
+
+fn is_ancestor_of_head(path: &Path, hash: &str) -> AppResult<bool> {
+    use std::process::Command;
+    let output = Command::new("git")
+        .args(["--no-pager", "merge-base", "--is-ancestor", hash, "HEAD"])
+        .current_dir(path)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| AppError::msg(format!("无法执行 git：{e}")))?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(AppError::msg(if stderr.is_empty() {
+                format!("无法判断 {hash} 是否已在当前分支")
+            } else {
+                stderr
+            }))
+        }
+    }
+}
+
+/// 列出提交历史。`git_ref` 为主线；`extra_refs` 为对比分支，一并纳入 `git log` 以便图中出现各 tip。
+pub fn list_commits(
+    path: &Path,
+    limit: usize,
+    git_ref: Option<&str>,
+    extra_refs: &[String],
+) -> AppResult<Vec<CommitItem>> {
+    // Record separator avoids breaking when subject/author contain tabs.
+    // parents (`%P`) are space-separated full hashes.
+    let fmt = "%H%x1f%h%x1f%s%x1f%an%x1f%ar%x1f%P";
+    let limit_arg = format!("-n{limit}");
+    let format_arg = format!("--format={fmt}");
+
+    let mut owned: Vec<String> = Vec::new();
+    if let Some(r) = git_ref.map(str::trim).filter(|s| !s.is_empty()) {
+        owned.push(r.to_string());
+    }
+    for r in extra_refs {
+        let t = r.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if owned.iter().any(|x| x == t) {
+            continue;
+        }
+        owned.push(t.to_string());
+    }
+
+    let output = if owned.is_empty() {
+        run_git(path, &["log", &limit_arg, &format_arg])?
+    } else {
+        let mut args: Vec<&str> = vec!["log", &limit_arg, &format_arg];
+        for r in &owned {
+            args.push(r.as_str());
+        }
+        // `--` keeps revs out of pathspec ambiguity
+        args.push("--");
+        run_git(path, &args)?
+    };
+    let mut items = Vec::new();
+    for line in output.lines() {
+        let parts: Vec<&str> = line.split('\u{1f}').collect();
+        if parts.len() < 5 {
+            continue;
+        }
+        let parents = if parts.len() >= 6 && !parts[5].is_empty() {
+            parts[5]
+                .split_whitespace()
+                .map(|s| s.to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        items.push(CommitItem {
+            hash: parts[0].into(),
+            short_hash: parts[1].into(),
+            subject: parts[2].into(),
+            author: parts[3].into(),
+            relative_time: parts[4].into(),
+            parents,
+        });
+    }
+    Ok(items)
+}
+
+const MAX_COMPARE_REFS: usize = 5;
+
+/// 解析当前分支相对各对比分支的 ahead/behind，并返回 tip 哈希供图上标注。
+pub fn compare_refs(
+    path: &Path,
+    head: &str,
+    bases: &[String],
+) -> AppResult<crate::models::BranchComparePayload> {
+    let head = head.trim();
+    if head.is_empty() {
+        return Err(AppError::msg("当前分支名为空"));
+    }
+    let head_tip = run_git(path, &["rev-parse", "--verify", head])?
+        .trim()
+        .to_string();
+    if head_tip.is_empty() {
+        return Err(AppError::msg(format!("无法解析分支 tip：{head}")));
+    }
+
+    let mut refs = Vec::new();
+    for base in bases.iter().take(MAX_COMPARE_REFS) {
+        let name = base.trim();
+        if name.is_empty() || name == head {
+            continue;
+        }
+        let tip = match run_git(path, &["rev-parse", "--verify", name]) {
+            Ok(s) => s.trim().to_string(),
+            Err(_) => continue,
+        };
+        if tip.is_empty() {
+            continue;
+        }
+        let range = format!("{name}...{head}");
+        let (behind, ahead) = match run_git(
+            path,
+            &["rev-list", "--left-right", "--count", &range],
+        ) {
+            Ok(s) => parse_left_right_count(&s),
+            Err(_) => (0, 0),
+        };
+        refs.push(crate::models::CompareRefInfo {
+            name: name.to_string(),
+            tip,
+            ahead,
+            behind,
+        });
+    }
+
+    Ok(crate::models::BranchComparePayload { head_tip, refs })
+}
+
+fn parse_left_right_count(raw: &str) -> (u32, u32) {
+    let line = raw.trim();
+    let mut parts = line.split_whitespace();
+    let left = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let right = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    (left, right)
+}
+
+/// 列出 reflog。`git_ref` 为空时使用 `HEAD`。
+pub fn list_reflog(path: &Path, limit: usize, git_ref: Option<&str>) -> AppResult<Vec<ReflogEntry>> {
+    let limit = limit.clamp(1, 500);
+    let r = git_ref.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("HEAD");
+    // %gd=短选择器 %gs=reflog 说明 %cr=相对时间 %s=目标提交标题
+    let fmt = "%H%x1f%h%x1f%gd%x1f%gs%x1f%cr%x1f%s";
+    let limit_arg = format!("-n{limit}");
+    let format_arg = format!("--format={fmt}");
+    let output = run_git(path, &["reflog", "show", &limit_arg, &format_arg, r])?;
+
+    let mut items = Vec::new();
+    for line in output.lines() {
+        let parts: Vec<&str> = line.split('\u{1f}').collect();
+        if parts.len() < 5 {
+            continue;
+        }
+        let selector = parts[2].to_string();
+        let index = parse_reflog_index(&selector).unwrap_or(items.len() as u32);
+        items.push(ReflogEntry {
+            hash: parts[0].into(),
+            short_hash: parts[1].into(),
+            selector,
+            index,
+            action: parts[3].into(),
+            relative_time: parts[4].into(),
+            subject: parts.get(5).unwrap_or(&"").to_string(),
+        });
+    }
+    Ok(items)
+}
+
+fn parse_reflog_index(selector: &str) -> Option<u32> {
+    // HEAD@{12} / refs/heads/main@{0}
+    let start = selector.rfind("@{")?;
+    let rest = &selector[start + 2..];
+    let end = rest.find('}')?;
+    rest[..end].parse().ok()
+}
+
+pub fn show_commit_diff(path: &Path, hash: &str, include_patch: bool) -> AppResult<String> {
+    if include_patch {
+        run_git(path, &["show", "--stat", "--patch", "--format=fuller", hash])
+    } else {
+        // 摘要：元信息 + 文件统计，不含逐行 patch，适合列表旁抽屉懒加载
+        run_git(path, &["show", "--stat", "--format=fuller", hash])
+    }
+}
+
+pub fn read_file(path: &Path, rel: &str, max_bytes: usize) -> AppResult<String> {
+    let full = resolve_under(path, rel)?;
+    if full.is_dir() {
+        return Err(AppError::msg("目标是目录"));
+    }
+    let data = fs::read(&full)?;
+    if data.len() > max_bytes {
+        let truncated = String::from_utf8_lossy(&data[..max_bytes]);
+        return Ok(format!("{truncated}\n\n…（已截断，文件过大）"));
+    }
+    Ok(String::from_utf8_lossy(&data).to_string())
+}
+
+pub fn list_tree(path: &Path, rel: &str) -> AppResult<Vec<TreeNode>> {
+    let dir = if rel.is_empty() {
+        path.to_path_buf()
+    } else {
+        resolve_under(path, rel)?
+    };
+    if !dir.is_dir() {
+        return Err(AppError::msg("不是目录"));
+    }
+
+    let status_map = porcelain_map(path)?;
+    let mut nodes = Vec::new();
+    for entry in fs::read_dir(&dir)?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == ".git" || name == "node_modules" || name == "target" {
+            continue;
+        }
+        let full = entry.path();
+        let rel_path = full
+            .strip_prefix(path)
+            .unwrap_or(&full)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let git_status = status_map.get(&rel_path).cloned();
+        nodes.push(TreeNode {
+            name,
+            path: rel_path,
+            is_dir: full.is_dir(),
+            git_status,
+            children: None,
+        });
+    }
+    nodes.sort_by(|a, b| match (a.is_dir, b.is_dir) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+    });
+    Ok(nodes)
+}
+
+fn porcelain_map(path: &Path) -> AppResult<HashMap<String, String>> {
+    if let Some(cached) = cached_status_map(path) {
+        return Ok(cached);
+    }
+    let porcelain = run_git(path, &["status", "--porcelain=v1", "-uall"]).unwrap_or_default();
+    let map = parse_porcelain_map(&porcelain);
+    store_status_cache(path, map.clone());
+    Ok(map)
+}
+
+fn parse_porcelain_map(porcelain: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for line in porcelain.lines() {
+        if line.len() < 3 {
+            continue;
+        }
+        let code = status_letter(line.as_bytes()[0] as char);
+        let code = if code == "M" && line.as_bytes()[1] as char != ' ' {
+            status_letter(line.as_bytes()[1] as char)
+        } else if line.starts_with("??") {
+            "U".into()
+        } else {
+            code
+        };
+        let p = normalize_status_path(&line[3..]);
+        map.insert(p, code);
+    }
+    map
+}
+
+fn resolve_under(root: &Path, rel: &str) -> AppResult<PathBuf> {
+    let full = root.join(rel);
+    let full = full.canonicalize().unwrap_or(full);
+    let root_c = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    if !full.starts_with(&root_c) {
+        return Err(AppError::msg("路径越界"));
+    }
+    Ok(full)
+}
+
+pub fn staged_diff_for_ai(path: &Path, max_chars: usize) -> AppResult<String> {
+    let diff = run_git(path, &["diff", "--cached", "--no-color"])?;
+    if diff.is_empty() {
+        return Err(AppError::msg("没有已暂存的变更，请先 Stage 文件"));
+    }
+    if diff.len() <= max_chars {
+        return Ok(diff);
+    }
+    Ok(format!(
+        "{}\n\n…(diff truncated at {} chars)",
+        &diff[..max_chars],
+        max_chars
+    ))
+}
+
+/// 解析 `git blame --porcelain`，按 commit 去重并合并连续行区间。
+pub fn blame_file(path: &Path, rel: &str) -> AppResult<BlamePayload> {
+    let _ = resolve_under(path, rel)?;
+    // --porcelain（非 line-porcelain）：组内只输出一次元数据，体积更小、解析更快
+    let raw = run_git(path, &["blame", "--porcelain", "--", rel])?;
+
+    let mut commits: HashMap<String, BlameCommitInfo> = HashMap::new();
+    let mut ranges: Vec<BlameRange> = Vec::new();
+
+    let mut commit = String::new();
+    let mut author = String::new();
+    let mut author_time: i64 = 0;
+    let mut summary = String::new();
+    let mut final_line: u32 = 0;
+
+    for line in raw.lines() {
+        if line.starts_with('\t') {
+            if commit.is_empty() {
+                continue;
+            }
+            commits.entry(commit.clone()).or_insert_with(|| {
+                let short = if commit.len() >= 8 {
+                    commit[..8].to_string()
+                } else {
+                    commit.clone()
+                };
+                BlameCommitInfo {
+                    author: author.clone(),
+                    time: format_blame_time(author_time),
+                    summary: summary.clone(),
+                    short_commit: short,
+                }
+            });
+
+            match ranges.last_mut() {
+                Some(last) if last.commit == commit && last.end + 1 == final_line => {
+                    last.end = final_line;
+                }
+                _ => {
+                    ranges.push(BlameRange {
+                        start: final_line,
+                        end: final_line,
+                        commit: commit.clone(),
+                    });
+                }
+            }
+            continue;
+        }
+
+        // header: <hash> <orig> <final> [<num>]
+        let mut parts = line.split_whitespace();
+        let hash = parts.next().unwrap_or("");
+        let _orig = parts.next();
+        let final_s = parts.next();
+        if hash.len() >= 7
+            && hash.chars().all(|c| c.is_ascii_hexdigit())
+            && final_s.is_some_and(|s| s.chars().all(|c| c.is_ascii_digit()))
+        {
+            commit = hash.to_string();
+            final_line = final_s.and_then(|s| s.parse().ok()).unwrap_or(final_line);
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix("author ") {
+            author = rest.to_string();
+        } else if let Some(rest) = line.strip_prefix("author-time ") {
+            author_time = rest.parse().unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("summary ") {
+            summary = rest.to_string();
+        }
+    }
+
+    Ok(BlamePayload { commits, ranges })
+}
+
+fn format_blame_time(ts: i64) -> String {
+    if ts <= 0 {
+        return String::new();
+    }
+    // YYYY-MM-DD — enough for JetBrains-like density; avoid chrono dep
+    let days = ts / 86_400;
+    // civil from days since 1970-01-01 (Howard Hinnant algorithm, simplified)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}

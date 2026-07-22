@@ -1,0 +1,413 @@
+import { defineStore } from "pinia";
+import { computed, ref } from "vue";
+import { open } from "@tauri-apps/plugin-dialog";
+import { createDiscreteApi } from "naive-ui";
+import { api } from "../api/tauri";
+import type { AppSettings, MainView, OpenWorkspace, ProjectRef } from "../types";
+
+const { message } = createDiscreteApi(["message"]);
+
+function emptySettings(): AppSettings {
+  return {
+    restoreSession: true,
+    scanDepth: 1,
+    diffMode: "unified",
+    externalEditor: "",
+    recentWorkspaces: [],
+    openWorkspaces: [],
+    git: {
+      pushDefault: "simple",
+      pushTagsByDefault: false,
+      allowForceWithLease: true,
+      allowForce: false,
+      fetchBeforePush: false,
+    },
+    ai: {
+      provider: "openai_compatible",
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "",
+      model: "gpt-4.1-mini",
+      format: "conventional",
+      customTemplate: "{type}({scope}): {subject}\n\n{body}",
+      language: "zh-CN",
+      verbosity: "concise",
+      maxDiffChars: 12000,
+    },
+    favoriteBranches: {},
+    compareBranches: {},
+  };
+}
+
+export const useAppStore = defineStore("app", () => {
+  const workspaces = ref<OpenWorkspace[]>([]);
+  const activeWorkspaceId = ref<string | null>(null);
+  const settings = ref<AppSettings>(emptySettings());
+  const showSettings = ref(false);
+  const settingsSection = ref("general");
+  const booting = ref(true);
+  const busy = ref(false);
+
+  const activeWorkspace = computed(
+    () => workspaces.value.find((w) => w.id === activeWorkspaceId.value) ?? null,
+  );
+
+  const activeProject = computed<ProjectRef | null>(() => {
+    const ws = activeWorkspace.value;
+    if (!ws?.selectedProjectId) return null;
+    return ws.projects.find((p) => p.id === ws.selectedProjectId) ?? null;
+  });
+
+  async function loadSettings() {
+    const loaded = await api.getSettings();
+    settings.value = {
+      ...emptySettings(),
+      ...loaded,
+      git: { ...emptySettings().git, ...(loaded.git ?? {}) },
+      ai: { ...emptySettings().ai, ...(loaded.ai ?? {}) },
+      favoriteBranches: { ...(loaded.favoriteBranches ?? {}) },
+      compareBranches: { ...(loaded.compareBranches ?? {}) },
+    };
+  }
+
+  async function persistSettings() {
+    await api.saveSettings(settings.value);
+  }
+
+  async function persistOpenList() {
+    const paths = workspaces.value.map((w) => w.rootPath);
+    settings.value = await api.setOpenWorkspaces(paths);
+  }
+
+  async function openWorkspacePath(rootPath: string, opts?: { silent?: boolean }) {
+    busy.value = true;
+    try {
+      const existing = workspaces.value.find((w) => w.rootPath === rootPath);
+      if (existing) {
+        activeWorkspaceId.value = existing.id;
+        return;
+      }
+      const scan = await api.scanWorkspace(rootPath, settings.value.scanDepth);
+      const openWs: OpenWorkspace = {
+        ...scan,
+        selectedProjectId: scan.projects[0]?.id ?? null,
+        mainView: scan.projects.length ? "changes" : "overview",
+        previewPath: null,
+        previewTitle: null,
+        previewContent: null,
+      };
+      workspaces.value.push(openWs);
+      activeWorkspaceId.value = openWs.id;
+      await persistOpenList();
+      await loadSettings();
+    } catch (e) {
+      if (!opts?.silent) {
+        message.error(`无法打开 Workspace：${String(e)}`);
+        return;
+      }
+      throw e;
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function pickAndOpenWorkspace() {
+    const selected = await open({ directory: true, multiple: false });
+    if (!selected || Array.isArray(selected)) return;
+    await openWorkspacePath(selected);
+  }
+
+  async function closeWorkspace(id: string) {
+    const idx = workspaces.value.findIndex((w) => w.id === id);
+    if (idx < 0) return;
+    workspaces.value.splice(idx, 1);
+    if (activeWorkspaceId.value === id) {
+      activeWorkspaceId.value = workspaces.value[Math.max(0, idx - 1)]?.id ?? null;
+    }
+    await persistOpenList();
+  }
+
+  function selectWorkspace(id: string) {
+    activeWorkspaceId.value = id;
+  }
+
+  function selectProject(projectId: string) {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    ws.selectedProjectId = projectId;
+    ws.mainView = "changes";
+    ws.previewPath = null;
+    ws.previewContent = null;
+  }
+
+  function setMainView(view: MainView) {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    // 兼容旧会话里可能残留的 history
+    ws.mainView = (view as string) === "history" ? "branches" : view;
+  }
+
+  async function openWorkspaceFile(filePath: string, title: string) {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    try {
+      const content = await api.readFile(ws.rootPath, relativeTo(ws.rootPath, filePath));
+      ws.selectedProjectId = null;
+      ws.mainView = "file-preview";
+      ws.previewPath = filePath;
+      ws.previewTitle = title;
+      ws.previewContent = content;
+    } catch (e) {
+      // directory or binary
+      ws.selectedProjectId = null;
+      ws.mainView = "file-preview";
+      ws.previewPath = filePath;
+      ws.previewTitle = title;
+      ws.previewContent = `（无法预览：${e}）`;
+    }
+  }
+
+  function showOverview() {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    ws.selectedProjectId = null;
+    ws.mainView = "overview";
+  }
+
+  async function refreshActiveProject() {
+    const ws = activeWorkspace.value;
+    const project = activeProject.value;
+    if (!ws || !project) return;
+    const updated = await api.refreshProject(project.path);
+    const idx = ws.projects.findIndex((p) => p.id === project.id);
+    if (idx >= 0) {
+      ws.projects[idx] = { ...updated, id: project.id };
+    }
+  }
+
+  async function refreshAllProjects() {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    const next = await Promise.all(
+      ws.projects.map(async (p) => {
+        try {
+          const updated = await api.refreshProject(p.path);
+          return { ...updated, id: p.id };
+        } catch {
+          return p;
+        }
+      }),
+    );
+    ws.projects = next;
+  }
+
+  /** 重新扫描当前 Workspace，保留已选项目（按路径对齐 id）。 */
+  async function rescanActiveWorkspace() {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    const scan = await api.scanWorkspace(ws.rootPath, settings.value.scanDepth);
+    const prevByPath = new Map(ws.projects.map((p) => [normalizePath(p.path), p.id]));
+    const selectedPath = ws.projects.find((p) => p.id === ws.selectedProjectId)?.path;
+
+    ws.name = scan.name;
+    ws.kind = scan.kind;
+    ws.isGitRoot = scan.isGitRoot;
+    ws.workspaceFiles = scan.workspaceFiles;
+    ws.projects = scan.projects.map((p) => ({
+      ...p,
+      id: prevByPath.get(normalizePath(p.path)) ?? p.id,
+    }));
+
+    if (selectedPath) {
+      const still = ws.projects.find((p) => normalizePath(p.path) === normalizePath(selectedPath));
+      ws.selectedProjectId = still?.id ?? ws.projects[0]?.id ?? null;
+    } else if (!ws.projects.some((p) => p.id === ws.selectedProjectId)) {
+      ws.selectedProjectId = ws.projects[0]?.id ?? null;
+    }
+  }
+
+  /** 将项目并入当前 Workspace 列表并选中（按路径去重）。 */
+  function upsertProject(project: ProjectRef) {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    const key = normalizePath(project.path);
+    const idx = ws.projects.findIndex((p) => normalizePath(p.path) === key);
+    if (idx >= 0) {
+      const id = ws.projects[idx].id;
+      ws.projects[idx] = { ...project, id };
+      ws.selectedProjectId = id;
+    } else {
+      ws.projects.push(project);
+      ws.selectedProjectId = project.id;
+    }
+    ws.mainView = "changes";
+    ws.previewPath = null;
+    ws.previewContent = null;
+    // 从 workspace files 中去掉已成为项目的目录
+    ws.workspaceFiles = ws.workspaceFiles.filter((f) => normalizePath(f.path) !== key);
+  }
+
+  async function addWorktreeToWorkspace(args: {
+    sourcePath: string;
+    folderName: string;
+    branch?: string | null;
+    branchIsRemote?: boolean;
+    newBranch?: string | null;
+    startPoint?: string | null;
+  }) {
+    const ws = activeWorkspace.value;
+    if (!ws) throw new Error("请先打开 Workspace");
+    busy.value = true;
+    try {
+      const project = await api.addWorktreeProject({
+        workspaceRoot: ws.rootPath,
+        ...args,
+      });
+      await rescanActiveWorkspace();
+      const key = normalizePath(project.path);
+      const found = workspaces.value
+        .find((w) => w.id === ws.id)
+        ?.projects.find((p) => normalizePath(p.path) === key);
+      if (found) {
+        selectProject(found.id);
+      } else {
+        upsertProject(project);
+      }
+      message.success(`已添加项目 ${found?.name ?? project.name}`);
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function linkExistingProject(path: string) {
+    const ws = activeWorkspace.value;
+    if (!ws) throw new Error("请先打开 Workspace");
+    busy.value = true;
+    try {
+      const project = await api.linkProject(path);
+      const underRoot = normalizePath(project.path).startsWith(
+        normalizePath(ws.rootPath).replace(/\/$/, "") + "/",
+      ) || normalizePath(project.path) === normalizePath(ws.rootPath);
+
+      if (underRoot) {
+        await rescanActiveWorkspace();
+        const found = activeWorkspace.value?.projects.find(
+          (p) => normalizePath(p.path) === normalizePath(project.path),
+        );
+        if (found) {
+          selectProject(found.id);
+        } else {
+          upsertProject(project);
+        }
+      } else {
+        upsertProject(project);
+      }
+      message.success(`已添加项目 ${project.name}`);
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function bootstrap() {
+    try {
+      await loadSettings();
+      if (settings.value.restoreSession && settings.value.openWorkspaces.length) {
+        for (const p of [...settings.value.openWorkspaces]) {
+          try {
+            await openWorkspacePath(p, { silent: true });
+          } catch {
+            // skip missing paths
+          }
+        }
+      }
+    } finally {
+      booting.value = false;
+    }
+  }
+
+  function openSettings(section = "general") {
+    settingsSection.value = section;
+    showSettings.value = true;
+  }
+
+  function closeSettings() {
+    showSettings.value = false;
+  }
+
+  function isBranchFavorite(repoKey: string, name: string): boolean {
+    return (settings.value.favoriteBranches[repoKey] ?? []).includes(name);
+  }
+
+  async function toggleBranchFavorite(repoKey: string, name: string) {
+    const prev = settings.value.favoriteBranches[repoKey] ?? [];
+    const next = prev.includes(name)
+      ? prev.filter((n) => n !== name)
+      : [...prev, name];
+    const map = { ...settings.value.favoriteBranches };
+    if (next.length) map[repoKey] = next;
+    else delete map[repoKey];
+    settings.value.favoriteBranches = map;
+    await persistSettings();
+  }
+
+  function getCompareBranches(repoKey: string): string[] {
+    return settings.value.compareBranches[repoKey] ?? [];
+  }
+
+  /** 设置当前仓库的对比分支列表（最多 5 个），并持久化。 */
+  async function setCompareBranches(repoKey: string, names: string[]) {
+    const cleaned = [...new Set(names.map((n) => n.trim()).filter(Boolean))].slice(0, 5);
+    const map = { ...settings.value.compareBranches };
+    if (cleaned.length) map[repoKey] = cleaned;
+    else delete map[repoKey];
+    settings.value.compareBranches = map;
+    await persistSettings();
+  }
+
+  return {
+    workspaces,
+    activeWorkspaceId,
+    activeWorkspace,
+    activeProject,
+    settings,
+    showSettings,
+    settingsSection,
+    booting,
+    busy,
+    loadSettings,
+    persistSettings,
+    openWorkspacePath,
+    pickAndOpenWorkspace,
+    closeWorkspace,
+    selectWorkspace,
+    selectProject,
+    setMainView,
+    openWorkspaceFile,
+    showOverview,
+    refreshActiveProject,
+    refreshAllProjects,
+    rescanActiveWorkspace,
+    upsertProject,
+    addWorktreeToWorkspace,
+    linkExistingProject,
+    bootstrap,
+    openSettings,
+    closeSettings,
+    isBranchFavorite,
+    toggleBranchFavorite,
+    getCompareBranches,
+    setCompareBranches,
+  };
+});
+
+function relativeTo(root: string, full: string): string {
+  const normRoot = root.replace(/\\/g, "/").replace(/\/$/, "");
+  const normFull = full.replace(/\\/g, "/");
+  if (normFull.startsWith(normRoot + "/")) {
+    return normFull.slice(normRoot.length + 1);
+  }
+  return full;
+}
+
+function normalizePath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/\/$/, "");
+}

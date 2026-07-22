@@ -1,0 +1,320 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import { useAppStore } from "../../stores/app";
+import { NButton, NIcon } from "naive-ui";
+import { DocumentOutline, FolderOutline } from "@vicons/ionicons5";
+import type { ProjectRef } from "../../types";
+import AddProjectModal from "./AddProjectModal.vue";
+
+const store = useAppStore();
+const addShow = ref(false);
+
+function statusText(p: ProjectRef) {
+  const s = p.summary;
+  if (s.conflicted) return "!";
+  const parts: string[] = [];
+  if (s.dirty) {
+    const n = s.stagedCount + s.unstagedCount;
+    parts.push(`● M${n || ""}`);
+  }
+  if (s.ahead) parts.push(`↑${s.ahead}`);
+  if (s.behind) parts.push(`↓${s.behind}`);
+  if (!parts.length) return "clean";
+  return parts.join(" ");
+}
+
+function statusClass(p: ProjectRef) {
+  if (p.summary.conflicted) return "danger";
+  if (p.summary.dirty || p.summary.ahead) return "warn";
+  if (p.summary.behind) return "sync";
+  return "clean";
+}
+</script>
+
+<template>
+  <aside v-if="store.activeWorkspace" class="sidebar">
+    <div class="section">
+      <div class="section-head">
+        <span>Projects</span>
+        <div class="head-actions">
+          <button type="button" class="link" @click="addShow = true">添加</button>
+          <button type="button" class="link" @click="store.refreshAllProjects()">刷新</button>
+        </div>
+      </div>
+      <div class="project-list">
+        <button
+          v-for="p in store.activeWorkspace.projects"
+          :key="p.id"
+          type="button"
+          class="project-item"
+          :class="{ active: store.activeWorkspace.selectedProjectId === p.id }"
+          @click="store.selectProject(p.id)"
+        >
+          <span class="p-name">{{ p.name }}</span>
+          <span class="p-branch">{{ p.branch || "—" }}</span>
+          <span class="p-meta">
+            <span v-if="p.isWorktree" class="tag">worktree</span>
+            <span v-if="p.summary.remoteShort" class="tag dim">{{ p.summary.remoteShort }}</span>
+            <span v-else-if="!p.summary.upstream" class="tag warn">no remote</span>
+          </span>
+          <span class="p-status" :class="statusClass(p)">{{ statusText(p) }}</span>
+        </button>
+        <div v-if="!store.activeWorkspace.projects.length" class="empty">
+          未发现 Git 项目
+        </div>
+      </div>
+    </div>
+
+    <div class="section files">
+      <div class="section-head"><span>Workspace Files</span></div>
+      <div v-if="!store.activeWorkspace.workspaceFiles.length" class="empty faint">
+        （无额外工作区文件）
+      </div>
+      <button
+        v-for="f in store.activeWorkspace.workspaceFiles"
+        :key="f.path"
+        type="button"
+        class="file-item"
+        :class="{ active: store.activeWorkspace.previewPath === f.path }"
+        @click="store.openWorkspaceFile(f.path, f.name)"
+      >
+        <NIcon
+          class="ico"
+          :component="f.isDir ? FolderOutline : DocumentOutline"
+          :size="14"
+        />
+        <span class="file-name">{{ f.name }}{{ f.isDir ? "/" : "" }}</span>
+      </button>
+    </div>
+
+    <div class="footer">
+      <NButton dashed block size="small" @click="addShow = true">
+        + 添加项目
+      </NButton>
+    </div>
+
+    <AddProjectModal v-model:show="addShow" />
+  </aside>
+</template>
+
+<style scoped>
+.sidebar {
+  width: var(--sidebar-w);
+  height: 100%;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.section {
+  padding: 12px 8px 8px;
+}
+
+.section.files {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+  padding-top: 10px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.link {
+  border: none;
+  background: none;
+  color: var(--accent-deep);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  letter-spacing: 0;
+  text-transform: none;
+  padding: 0;
+}
+
+.link:hover {
+  color: var(--accent);
+}
+
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.project-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  padding: 8px 10px 8px 12px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  color: var(--text);
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto;
+  gap: 2px 8px;
+}
+
+.project-item:hover {
+  background: var(--bg-hover);
+}
+
+.project-item.active {
+  background: var(--accent-soft);
+}
+
+.project-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
+}
+
+.p-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.p-branch {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.p-meta {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--bg-muted);
+  color: var(--text-dim);
+  margin-right: 4px;
+}
+
+.tag.dim {
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+.tag.warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.p-status {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: right;
+}
+
+.p-status.warn {
+  color: var(--warn);
+}
+
+.p-status.clean {
+  color: var(--ok);
+}
+
+.p-status.sync {
+  color: var(--text-faint);
+}
+
+.p-status.danger {
+  color: var(--danger);
+}
+
+.file-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  color: var(--text-dim);
+  border: none;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.file-item:hover,
+.file-item.active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.ico {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+.file-item:hover .ico,
+.file-item.active .ico {
+  color: var(--accent-deep);
+}
+
+.file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.empty.faint {
+  color: var(--text-faint);
+}
+
+.footer {
+  margin-top: auto;
+  padding: 10px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-panel) 88%, var(--bg-muted));
+}
+</style>

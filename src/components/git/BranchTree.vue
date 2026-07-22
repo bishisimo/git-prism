@@ -1,0 +1,269 @@
+<script setup lang="ts">
+import { NIcon } from "naive-ui";
+import { FolderOutline, Star, StarOutline } from "@vicons/ionicons5";
+import type { BranchNode } from "../../utils/branchTree";
+import { countBranchLeaves } from "../../utils/branchTree";
+import type { BranchInfo } from "../../types";
+import BranchTree from "./BranchTree.vue";
+
+const props = defineProps<{
+  nodes: BranchNode[];
+  collapsed: Record<string, boolean>;
+  selectedName: string | null;
+  favorites?: Set<string>;
+  depth?: number;
+}>();
+
+const emit = defineEmits<{
+  toggle: [key: string];
+  select: [branch: BranchInfo];
+  contextmenu: [payload: { event: MouseEvent; branch: BranchInfo }];
+  toggleFavorite: [branch: BranchInfo];
+}>();
+
+const depth = props.depth ?? 0;
+const INDENT = 16;
+
+function padStyle() {
+  return { paddingLeft: `${8 + depth * INDENT}px` };
+}
+
+function isFav(name: string) {
+  return props.favorites?.has(name) ?? false;
+}
+</script>
+
+<template>
+  <div class="tree" :class="{ root: depth === 0 }">
+    <template v-for="node in nodes" :key="node.key">
+      <template v-if="!node.branch">
+        <button
+          type="button"
+          class="folder"
+          :style="padStyle()"
+          @click="emit('toggle', node.key)"
+        >
+          <span class="twist">{{ collapsed[node.key] ? "▸" : "▾" }}</span>
+          <NIcon class="folder-ico" :component="FolderOutline" :size="14" />
+          <span class="folder-name">{{ node.label }}</span>
+          <span class="count">{{ countBranchLeaves(node) }}</span>
+        </button>
+        <BranchTree
+          v-if="!collapsed[node.key]"
+          :nodes="node.children"
+          :collapsed="collapsed"
+          :selected-name="selectedName"
+          :favorites="favorites"
+          :depth="depth + 1"
+          @toggle="emit('toggle', $event)"
+          @select="emit('select', $event)"
+          @contextmenu="emit('contextmenu', $event)"
+          @toggle-favorite="emit('toggleFavorite', $event)"
+        />
+      </template>
+      <button
+        v-else-if="node.branch"
+        type="button"
+        class="row"
+        :class="{
+          current: node.branch.isCurrent,
+          selected: selectedName === node.branch.name,
+          favorited: isFav(node.branch.name),
+        }"
+        :style="padStyle()"
+        @click="emit('select', node.branch)"
+        @contextmenu.prevent="emit('contextmenu', { event: $event, branch: node.branch })"
+      >
+        <span class="twist spacer" aria-hidden="true" />
+        <span class="mark-slot">
+          <span class="mark" />
+        </span>
+        <span class="name">{{ node.label }}</span>
+        <span v-if="node.branch.isCurrent" class="meta">current</span>
+        <button
+          type="button"
+          class="star"
+          :class="{ on: isFav(node.branch.name) }"
+          :title="isFav(node.branch.name) ? '取消收藏' : '收藏'"
+          @click.stop="emit('toggleFavorite', node.branch)"
+        >
+          <NIcon
+            :component="isFav(node.branch.name) ? Star : StarOutline"
+            :size="14"
+          />
+        </button>
+      </button>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.tree.root {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 子树不额外占一层块布局，缩进由 paddingLeft + depth 控制 */
+.tree:not(.root) {
+  display: contents;
+}
+
+.folder,
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+  text-align: left;
+}
+
+.folder {
+  padding-top: 6px;
+  padding-right: 10px;
+  padding-bottom: 6px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.folder:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.twist {
+  width: 12px;
+  flex-shrink: 0;
+  color: var(--text-faint);
+  font-size: 11px;
+  text-align: center;
+}
+
+.twist.spacer {
+  visibility: hidden;
+}
+
+.folder-ico {
+  flex-shrink: 0;
+  width: 14px;
+  color: var(--text-dim);
+}
+
+.folder-name {
+  font-family: var(--mono);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-faint);
+  font-family: var(--sans);
+}
+
+.row {
+  padding-top: 7px;
+  padding-right: 6px;
+  padding-bottom: 7px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.row:hover {
+  background: var(--bg-hover);
+}
+
+.row.selected {
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.row.current {
+  color: var(--accent-deep);
+  font-weight: 600;
+}
+
+.row.current.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.mark-slot {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.row.current .mark {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  flex-shrink: 0;
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--text-faint);
+  font-weight: 400;
+}
+
+.star {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--text-faint);
+  opacity: 0;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.row:hover .star,
+.star.on {
+  opacity: 1;
+}
+
+.star:hover {
+  background: var(--bg-muted);
+  color: var(--warn);
+}
+
+.star.on {
+  color: var(--warn);
+}
+</style>

@@ -1,0 +1,200 @@
+<script setup lang="ts">
+import { useAppStore } from "../../stores/app";
+import { NButton, NDropdown } from "naive-ui";
+import type { DropdownOption } from "naive-ui";
+import { computed } from "vue";
+import { AddOutline, SettingsOutline, GridOutline, ChevronDownOutline } from "@vicons/ionicons5";
+import { NIcon } from "naive-ui";
+
+const store = useAppStore();
+
+const recentOptions = computed<DropdownOption[]>(() =>
+  store.settings.recentWorkspaces.slice(0, 8).map((p) => ({
+    label: p.split(/[/\\]/).pop() || p,
+    key: p,
+  })),
+);
+
+function onRecentSelect(key: string) {
+  void store.openWorkspacePath(key);
+}
+
+function workspaceDirty(id: string) {
+  const ws = store.workspaces.find((w) => w.id === id);
+  return ws?.projects.some((p) => p.summary.dirty || p.summary.conflicted) ?? false;
+}
+</script>
+
+<template>
+  <div class="ws-tabs">
+    <button
+      v-for="ws in store.workspaces"
+      :key="ws.id"
+      type="button"
+      class="ws-tab"
+      :class="{ active: ws.id === store.activeWorkspaceId }"
+      @click="store.selectWorkspace(ws.id)"
+      @click.middle.prevent="store.closeWorkspace(ws.id)"
+    >
+      <span class="dot" :class="{ dirty: workspaceDirty(ws.id) }" />
+      <span class="name">{{ ws.name }}</span>
+      <span
+        class="close"
+        title="关闭"
+        @click.stop="store.closeWorkspace(ws.id)"
+      >×</span>
+    </button>
+
+    <button type="button" class="ws-add" title="打开 Workspace" @click="store.pickAndOpenWorkspace()">
+      <NIcon :component="AddOutline" :size="15" />
+    </button>
+    <NDropdown
+      v-if="recentOptions.length"
+      trigger="click"
+      :options="recentOptions"
+      @select="onRecentSelect"
+    >
+      <button type="button" class="ws-add" title="最近打开">
+        <NIcon :component="ChevronDownOutline" :size="14" />
+      </button>
+    </NDropdown>
+
+    <div class="actions">
+      <NButton
+        quaternary
+        size="tiny"
+        :disabled="!store.activeWorkspace"
+        @click="store.showOverview()"
+      >
+        <template #icon><NIcon :component="GridOutline" /></template>
+        总览
+      </NButton>
+      <NButton quaternary size="tiny" @click="store.openSettings()">
+        <template #icon><NIcon :component="SettingsOutline" /></template>
+      </NButton>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.ws-tabs {
+  height: 36px;
+  background: color-mix(in srgb, var(--bg-muted) 88%, #d9ebea);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: stretch;
+  padding: 0 8px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ws-tab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  margin-top: 5px;
+  max-width: 180px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: var(--radius) var(--radius) 0 0;
+  position: relative;
+}
+
+.ws-tab:hover {
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--text);
+}
+
+.ws-tab.active {
+  background: var(--bg-panel);
+  color: var(--text);
+  border-color: var(--border);
+  box-shadow: 0 1px 0 var(--bg-panel);
+  z-index: 1;
+}
+
+.ws-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  opacity: 0.4;
+  flex-shrink: 0;
+}
+
+.dot.dirty {
+  background: var(--warn);
+  opacity: 1;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.close {
+  opacity: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--text-faint);
+}
+
+.ws-tab:hover .close,
+.ws-tab.active .close {
+  opacity: 1;
+}
+
+.close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.ws-add {
+  width: 28px;
+  height: 26px;
+  margin: 5px 0 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  border-radius: var(--radius);
+  display: grid;
+  place-items: center;
+}
+
+.ws-add:hover {
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--text);
+}
+
+.actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 2px;
+}
+</style>

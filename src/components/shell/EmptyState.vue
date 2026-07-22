@@ -1,0 +1,131 @@
+<script setup lang="ts">
+import { useAppStore } from "../../stores/app";
+import { NButton } from "naive-ui";
+
+const store = useAppStore();
+</script>
+
+<template>
+  <div class="empty">
+    <div class="hero">
+      <span class="mark" aria-hidden="true" />
+      <div class="brand">Git Prism</div>
+    </div>
+    <p>以 Workspace 管理跨仓 Git。打开一个需求目录，或直接打开单个仓库。</p>
+    <div class="actions">
+      <NButton type="primary" @click="store.pickAndOpenWorkspace()">打开 Workspace…</NButton>
+      <NButton
+        v-if="store.settings.recentWorkspaces[0]"
+        @click="store.openWorkspacePath(store.settings.recentWorkspaces[0])"
+      >
+        打开最近
+      </NButton>
+      <NButton quaternary @click="store.openSettings('ai')">AI 设置</NButton>
+    </div>
+    <ul v-if="store.settings.recentWorkspaces.length" class="recent">
+      <li class="recent-label">最近打开</li>
+      <li
+        v-for="p in store.settings.recentWorkspaces.slice(0, 6)"
+        :key="p"
+      >
+        <button type="button" @click="store.openWorkspacePath(p)">{{ p }}</button>
+      </li>
+    </ul>
+  </div>
+</template>
+
+<style scoped>
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 48px 40px;
+  background:
+    radial-gradient(900px 420px at 50% 0%, #d9ebea 0%, transparent 60%),
+    var(--bg-window);
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 55%, #c47a12 130%);
+  box-shadow: var(--shadow-soft), 0 0 0 1px rgba(15, 143, 138, 0.18);
+}
+
+.brand {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  background: linear-gradient(120deg, #0f8f8a 0%, #1a2330 55%, #c47a12 120%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+p {
+  color: var(--text-dim);
+  font-size: 14px;
+  max-width: 400px;
+  margin: 0;
+  line-height: 1.55;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.recent {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 10px;
+  width: min(520px, 100%);
+  text-align: left;
+  background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-soft);
+}
+
+.recent-label {
+  padding: 2px 8px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.recent button {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 7px 8px;
+  border-radius: var(--radius);
+  color: var(--text-dim);
+  font-size: 12px;
+  font-family: var(--mono);
+  cursor: pointer;
+}
+
+.recent button:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+</style>

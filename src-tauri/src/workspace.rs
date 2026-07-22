@@ -1,0 +1,280 @@
+use crate::error::AppResult;
+use crate::git_cli::{
+    current_branch, git_common_dir, is_git_toplevel, is_worktree, run_git,
+};
+use crate::models::{FileEntry, ProjectGitSummary, ProjectRef, WorkspaceScan};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+pub fn scan_workspace(root: &Path, scan_depth: u32) -> AppResult<WorkspaceScan> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let name = root
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| root.to_string_lossy().to_string());
+
+    let root_is_git = is_git_toplevel(&root);
+    let mut projects = Vec::new();
+    let mut project_paths: HashSet<PathBuf> = HashSet::new();
+
+    if root_is_git {
+        let project = build_project(&root, &name)?;
+        project_paths.insert(root.clone());
+        projects.push(project);
+    }
+
+    collect_git_projects(&root, &root, scan_depth.max(1), 0, &mut projects, &mut project_paths)?;
+
+    // Single git root with no nested projects → single-project mode
+    let kind = if root_is_git && projects.len() == 1 {
+        "single-project"
+    } else {
+        "workspace"
+    };
+
+    let workspace_files = list_workspace_files(&root, &project_paths)?;
+
+    Ok(WorkspaceScan {
+        id: Uuid::new_v4().to_string(),
+        name,
+        root_path: root.to_string_lossy().to_string(),
+        kind: kind.into(),
+        is_git_root: root_is_git,
+        projects,
+        workspace_files,
+    })
+}
+
+fn collect_git_projects(
+    root: &Path,
+    dir: &Path,
+    max_depth: u32,
+    depth: u32,
+    projects: &mut Vec<ProjectRef>,
+    project_paths: &mut HashSet<PathBuf>,
+) -> AppResult<()> {
+    if depth >= max_depth {
+        return Ok(());
+    }
+
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return Ok(()),
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "node_modules" || name == "target" || name == "dist" {
+            continue;
+        }
+
+        if is_git_toplevel(&path) {
+            if !project_paths.contains(&path) {
+                let project = build_project(&path, &name)?;
+                project_paths.insert(path.clone());
+                projects.push(project);
+            }
+            // Do not descend into nested git roots
+            continue;
+        }
+
+        collect_git_projects(root, &path, max_depth, depth + 1, projects, project_paths)?;
+    }
+
+    Ok(())
+}
+
+fn build_project(path: &Path, name: &str) -> AppResult<ProjectRef> {
+    let branch = current_branch(path);
+    let repo_key = git_common_dir(path).unwrap_or_else(|| path.to_string_lossy().to_string());
+    let summary = summarize_git(path).unwrap_or_default();
+
+    Ok(ProjectRef {
+        id: Uuid::new_v4().to_string(),
+        name: name.to_string(),
+        path: path.to_string_lossy().to_string(),
+        is_worktree: is_worktree(path),
+        repo_key,
+        branch,
+        summary,
+    })
+}
+
+pub fn summarize_git(path: &Path) -> AppResult<ProjectGitSummary> {
+    let porcelain = run_git(path, &["status", "--porcelain=v1", "-b"])?;
+    let mut summary = ProjectGitSummary::default();
+    let mut staged = 0u32;
+    let mut unstaged = 0u32;
+
+    for line in porcelain.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            parse_branch_tracking(rest, &mut summary);
+            continue;
+        }
+        if line.len() < 2 {
+            continue;
+        }
+        let x = line.as_bytes()[0] as char;
+        let y = line.as_bytes()[1] as char;
+        if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+            summary.conflicted = true;
+        }
+        if x != ' ' && x != '?' {
+            staged += 1;
+        }
+        if y != ' ' {
+            unstaged += 1;
+        }
+        if x == '?' && y == '?' {
+            unstaged += 1;
+        }
+    }
+
+    summary.staged_count = staged;
+    summary.unstaged_count = unstaged;
+    summary.dirty = staged > 0 || unstaged > 0 || summary.conflicted;
+    Ok(summary)
+}
+
+fn parse_branch_tracking(header: &str, summary: &mut ProjectGitSummary) {
+    // ## main...origin/main [ahead 1, behind 2]
+    // ## feature/x...origin/feature/x
+    // ## main
+    let without_bracket = header.find('[').map(|i| &header[..i]).unwrap_or(header).trim();
+    if let Some((_, upstream)) = without_bracket.split_once("...") {
+        let upstream = upstream.trim();
+        if !upstream.is_empty() {
+            summary.upstream = Some(upstream.to_string());
+            summary.remote_short = upstream.split('/').next().map(|s| s.to_string());
+        }
+    }
+    if let Some(idx) = header.find('[') {
+        let tracking = &header[idx..];
+        if let Some(a) = extract_number(tracking, "ahead ") {
+            summary.ahead = a;
+        }
+        if let Some(b) = extract_number(tracking, "behind ") {
+            summary.behind = b;
+        }
+    }
+}
+
+fn extract_number(s: &str, key: &str) -> Option<u32> {
+    let i = s.find(key)?;
+    let rest = &s[i + key.len()..];
+    let num: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    num.parse().ok()
+}
+
+fn list_workspace_files(root: &Path, project_paths: &HashSet<PathBuf>) -> AppResult<Vec<FileEntry>> {
+    let mut files = Vec::new();
+    let entries = match fs::read_dir(root) {
+        Ok(e) => e,
+        Err(_) => return Ok(files),
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        if project_paths.contains(&path) {
+            continue;
+        }
+        // Skip if path is inside a project (shouldn't for depth-1 listing)
+        files.push(FileEntry {
+            name,
+            path: path.to_string_lossy().to_string(),
+            is_dir: path.is_dir(),
+        });
+    }
+
+    files.sort_by(|a, b| match (a.is_dir, b.is_dir) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+    });
+
+    Ok(files)
+}
+
+pub fn refresh_project(path: &Path) -> AppResult<ProjectRef> {
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "project".into());
+    build_project(path, &name)
+}
+
+/// 校验路径为 Git 工作树根，并返回项目摘要（用于添加项目前预览）。
+pub fn inspect_repo(path: &Path) -> AppResult<ProjectRef> {
+    if !is_git_toplevel(path) {
+        return Err(crate::error::AppError::msg(
+            "所选路径不是 Git 仓库工作树根目录",
+        ));
+    }
+    refresh_project(path)
+}
+
+/// 在当前 workspace 根下创建 worktree，并返回新项目。
+pub fn add_worktree_project(
+    workspace_root: &Path,
+    source_path: &Path,
+    folder_name: &str,
+    branch: Option<&str>,
+    branch_is_remote: bool,
+    new_branch: Option<&str>,
+    start_point: Option<&str>,
+) -> AppResult<ProjectRef> {
+    let folder = folder_name.trim();
+    validate_workspace_folder_name(folder)?;
+
+    let root = workspace_root
+        .canonicalize()
+        .unwrap_or_else(|_| workspace_root.to_path_buf());
+    let target = root.join(folder);
+    // 防止 `..` 等逃逸（folder 已校验无分隔符，仍做最终确认）
+    if !target.starts_with(&root) {
+        return Err(crate::error::AppError::msg("目标路径必须位于当前 Workspace 内"));
+    }
+
+    crate::git_ops::add_worktree(
+        source_path,
+        &target,
+        branch,
+        branch_is_remote,
+        new_branch,
+        start_point,
+    )?;
+    build_project(&target, folder)
+}
+
+/// 将已有 Git 目录加入会话项目列表（不要求位于 workspace 根下）。
+pub fn link_project(path: &Path) -> AppResult<ProjectRef> {
+    inspect_repo(path)
+}
+
+fn validate_workspace_folder_name(name: &str) -> AppResult<()> {
+    if name.is_empty() {
+        return Err(crate::error::AppError::msg("请填写目标文件夹名"));
+    }
+    if name == "." || name == ".." {
+        return Err(crate::error::AppError::msg("非法文件夹名"));
+    }
+    if name.contains(['/', '\\', '\0']) || name.contains("..") {
+        return Err(crate::error::AppError::msg(
+            "文件夹名不能包含路径分隔符或 ..",
+        ));
+    }
+    if name.starts_with('.') {
+        return Err(crate::error::AppError::msg("文件夹名不能以 . 开头"));
+    }
+    Ok(())
+}

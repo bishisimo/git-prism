@@ -1,0 +1,87 @@
+:root {
+  --bg-app: #e8eef2;
+  --bg-window: #f3f5f7;
+  --bg-panel: #ffffff;
+  --bg-muted: #eaeff3;
+  --bg-hover: #f0f4f7;
+  --border: #d5dee6;
+  --border-strong: #b8c5d0;
+  --text: #1a2330;
+  --text-dim: #5c6b7a;
+  --text-faint: #8a98a6;
+  --accent: #0f8f8a;
+  --accent-soft: #d8f3f1;
+  --accent-deep: #0a6e6a;
+  --warn: #c47a12;
+  --warn-soft: #f8ecd9;
+  --danger: #c23b3b;
+  --ok: #2f8a4e;
+  --ok-soft: #e4f3ea;
+  /* Changes 列表 Unstaged 等状态色 */
+  --info: #2f6bad;
+  --info-soft: #e3eef8;
+  --diff-del-bg: #fceaea;
+  --diff-add-bg: #e6f5eb;
+  --diff-hunk-bg: #eef3f7;
+  --shadow-soft: 0 1px 2px rgba(26, 35, 48, 0.04), 0 4px 12px rgba(26, 35, 48, 0.04);
+  --focus-ring: 0 0 0 2px rgba(15, 143, 138, 0.28);
+  --splitter: #d5dee6;
+  --splitter-active: #0f8f8a;
+  --sans: "Source Sans 3", "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius: 5px;
+  --sidebar-w: 268px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  font-family: var(--sans);
+  color: var(--text);
+  background:
+    radial-gradient(1200px 520px at 8% -12%, #d9ebea 0%, transparent 55%),
+    radial-gradient(900px 480px at 100% 0%, #e4ebf2 0%, transparent 50%),
+    var(--bg-window);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c5d0da;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a8b6c3;
+  background-clip: padding-box;
+}
+
+::selection {
+  background: rgba(15, 143, 138, 0.18);
+}

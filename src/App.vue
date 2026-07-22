@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import { onMounted } from "vue";
+import {
+  NConfigProvider,
+  NDialogProvider,
+  NMessageProvider,
+  zhCN,
+  dateZhCN,
+} from "naive-ui";
+import { prismThemeOverrides } from "./theme/naive";
+import { useAppStore } from "./stores/app";
+import AppShell from "./components/shell/AppShell.vue";
+import SettingsPage from "./components/shell/SettingsPage.vue";
+
+const store = useAppStore();
+
+onMounted(() => {
+  void store.bootstrap();
+});
+</script>
+
+<template>
+  <NConfigProvider
+    :theme-overrides="prismThemeOverrides"
+    :locale="zhCN"
+    :date-locale="dateZhCN"
+  >
+    <NMessageProvider>
+      <NDialogProvider>
+        <div class="app-root">
+          <SettingsPage v-if="store.showSettings" />
+          <AppShell v-else />
+        </div>
+      </NDialogProvider>
+    </NMessageProvider>
+  </NConfigProvider>
+</template>
+
+<style>
+/* Naive 包裹层也要吃满视口，否则全屏时主区高度断在内容高度 */
+html,
+body,
+#app {
+  height: 100%;
+}
+
+#app > .n-config-provider,
+.n-config-provider {
+  height: 100%;
+}
+
+.n-config-provider > .n-dialog-provider,
+.n-message-provider,
+.n-dialog-provider {
+  height: 100%;
+  display: block;
+}
+</style>
+
+<style scoped>
+.app-root {
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+</style>

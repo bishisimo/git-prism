@@ -1,0 +1,267 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { NButton, NDropdown, useDialog, useMessage } from "naive-ui";
+import type { DropdownOption } from "naive-ui";
+import { useAppStore } from "../../stores/app";
+import { api } from "../../api/tauri";
+import PushModal from "./PushModal.vue";
+import RemotesModal from "./RemotesModal.vue";
+import type { PushOptions } from "../../types";
+
+const store = useAppStore();
+const message = useMessage();
+const dialog = useDialog();
+const loading = ref<string | null>(null);
+const pushShow = ref(false);
+const pushMode = ref<"default" | "pick" | "force-with-lease" | "force">("default");
+const remotesShow = ref(false);
+
+const project = computed(() => store.activeProject);
+const summary = computed(() => project.value?.summary);
+const git = computed(() => store.settings.git);
+
+const hasUpstream = computed(() => !!summary.value?.upstream);
+const canQuickPush = computed(() => hasUpstream.value && (summary.value?.ahead ?? 0) > 0);
+const pushDisabled = computed(() => {
+  if (!project.value) return true;
+  // No upstream → still allow opening modal to set upstream
+  if (!hasUpstream.value) return false;
+  return (summary.value?.ahead ?? 0) === 0;
+});
+
+const trackingLabel = computed(() => {
+  if (!summary.value) return "";
+  if (summary.value.upstream) return summary.value.upstream;
+  return "未设置上游";
+});
+
+const pushMenu = computed<DropdownOption[]>(() => {
+  const opts: DropdownOption[] = [
+    { label: "推送到上游", key: "upstream", disabled: !hasUpstream.value },
+    { label: "推送到…", key: "pick" },
+    { label: "管理 Remotes…", key: "remotes" },
+    { type: "divider", key: "d1" },
+  ];
+  if (git.value.allowForceWithLease) {
+    opts.push({ label: "Force with lease…", key: "lease" });
+  }
+  if (git.value.allowForce) {
+    opts.push({ label: "Force…", key: "force" });
+  }
+  return opts;
+});
+
+async function run(action: "fetch" | "pull") {
+  const p = project.value;
+  if (!p) return;
+  loading.value = action;
+  try {
+    if (action === "fetch") await api.fetch(p.path);
+    if (action === "pull") await api.pull(p.path);
+    await store.refreshActiveProject();
+    message.success(`${action} 完成`);
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    loading.value = null;
+  }
+}
+
+async function quickPush() {
+  const p = project.value;
+  if (!p) return;
+  if (!hasUpstream.value) {
+    pushMode.value = "default";
+    pushShow.value = true;
+    return;
+  }
+  loading.value = "push";
+  try {
+    if (git.value.fetchBeforePush) {
+      await api.fetch(p.path);
+    }
+    const opts: PushOptions = {
+      tags: git.value.pushTagsByDefault,
+    };
+    await api.push(p.path, opts);
+    message.success("Push 完成");
+    await store.refreshActiveProject();
+  } catch (e) {
+    const err = String(e);
+    message.error(err);
+    if (/non-fast-forward|rejected/i.test(err)) {
+      dialog.warning({
+        title: "推送被拒绝",
+        content: "远程有本地没有的提交。可先 Pull，或打开 Push 选项使用 force-with-lease。",
+        positiveText: "打开 Push 选项",
+        negativeText: "关闭",
+        onPositiveClick: () => {
+          pushMode.value = git.value.allowForceWithLease ? "force-with-lease" : "pick";
+          pushShow.value = true;
+        },
+      });
+    }
+  } finally {
+    loading.value = null;
+  }
+}
+
+function onPushClick() {
+  if (!hasUpstream.value) {
+    pushMode.value = "default";
+    pushShow.value = true;
+    return;
+  }
+  void quickPush();
+}
+
+function onPushMenu(key: string | number) {
+  if (key === "upstream") {
+    void quickPush();
+    return;
+  }
+  if (key === "pick") {
+    pushMode.value = "pick";
+    pushShow.value = true;
+    return;
+  }
+  if (key === "remotes") {
+    remotesShow.value = true;
+    return;
+  }
+  if (key === "lease") {
+    pushMode.value = "force-with-lease";
+    pushShow.value = true;
+    return;
+  }
+  if (key === "force") {
+    pushMode.value = "force";
+    pushShow.value = true;
+  }
+}
+</script>
+
+<template>
+  <div v-if="project" class="chrome">
+    <div class="identity">
+      <span class="name">{{ project.name }}</span>
+      <span class="branch">{{ project.branch || "—" }}</span>
+      <span
+        class="tracking"
+        :class="{ missing: !hasUpstream }"
+        :title="trackingLabel"
+      >
+        {{ trackingLabel }}
+      </span>
+      <span class="path" :title="project.path">{{ project.path }}</span>
+    </div>
+    <div class="actions">
+      <NButton size="small" :loading="loading === 'fetch'" @click="run('fetch')">Fetch</NButton>
+      <NButton size="small" :loading="loading === 'pull'" @click="run('pull')">Pull</NButton>
+      <div class="push-group">
+        <NButton
+          size="small"
+          type="primary"
+          :loading="loading === 'push'"
+          :disabled="pushDisabled"
+          :class="{ accent: canQuickPush }"
+          @click="onPushClick"
+        >
+          {{ hasUpstream ? "Push" : "Push…" }}
+          <template v-if="summary?.ahead"> ↑{{ summary.ahead }}</template>
+        </NButton>
+        <NDropdown trigger="click" :options="pushMenu" @select="onPushMenu">
+          <NButton size="small" type="primary" secondary class="push-more" aria-label="Push 选项">
+            ▾
+          </NButton>
+        </NDropdown>
+      </div>
+    </div>
+
+    <PushModal v-model:show="pushShow" :mode="pushMode" />
+    <RemotesModal v-model:show="remotesShow" />
+  </div>
+</template>
+
+<style scoped>
+.chrome {
+  height: 42px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.identity {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.name {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.branch {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.tracking {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tracking.missing {
+  color: var(--warn);
+  font-style: italic;
+}
+
+.path {
+  font-size: 12px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.push-group {
+  display: flex;
+  gap: 0;
+}
+
+.push-group > :first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.push-more {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+  padding: 0 8px;
+  min-width: 28px;
+}
+</style>

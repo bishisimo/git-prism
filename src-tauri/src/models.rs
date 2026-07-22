@@ -1,0 +1,301 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceScan {
+    pub id: String,
+    pub name: String,
+    pub root_path: String,
+    pub kind: String,
+    pub is_git_root: bool,
+    pub projects: Vec<ProjectRef>,
+    pub workspace_files: Vec<FileEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRef {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub is_worktree: bool,
+    pub repo_key: String,
+    pub branch: Option<String>,
+    pub summary: ProjectGitSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectGitSummary {
+    pub dirty: bool,
+    pub staged_count: u32,
+    pub unstaged_count: u32,
+    pub conflicted: bool,
+    pub ahead: u32,
+    pub behind: u32,
+    /// e.g. `origin/main`
+    #[serde(default)]
+    pub upstream: Option<String>,
+    /// e.g. `origin`
+    #[serde(default)]
+    pub remote_short: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteInfo {
+    pub name: String,
+    pub fetch_url: String,
+    pub push_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PushOptions {
+    pub remote: Option<String>,
+    pub refspec: Option<String>,
+    #[serde(default)]
+    pub set_upstream: bool,
+    #[serde(default)]
+    pub tags: bool,
+    #[serde(default)]
+    pub force_with_lease: bool,
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeFile {
+    pub path: String,
+    pub status: String,
+    pub staged: bool,
+    /// True when the entry is a directory (e.g. ignored `config/`).
+    #[serde(default)]
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangesPayload {
+    pub files: Vec<ChangeFile>,
+    /// Ignored untracked paths (from `git status --ignored`); empty unless requested.
+    #[serde(default)]
+    pub ignored: Vec<ChangeFile>,
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddGitignoreResult {
+    pub pattern: String,
+    pub already_existed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchInfo {
+    pub name: String,
+    pub is_current: bool,
+    pub is_remote: bool,
+    pub upstream: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitItem {
+    pub hash: String,
+    pub short_hash: String,
+    pub subject: String,
+    pub author: String,
+    pub relative_time: String,
+    /// Full parent hashes; empty for root commits.
+    #[serde(default)]
+    pub parents: Vec<String>,
+}
+
+/// 一条 `git reflog` 记录。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReflogEntry {
+    pub hash: String,
+    pub short_hash: String,
+    /// 如 `HEAD@{3}`
+    pub selector: String,
+    /// 选择器中的序号（`HEAD@{3}` → 3）
+    pub index: u32,
+    /// reflog 动作说明，如 `commit: …` / `reset: moving to …`
+    pub action: String,
+    pub relative_time: String,
+    /// 目标提交的 subject
+    pub subject: String,
+}
+
+/// Result of cherry-picking one or more commits onto the current branch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CherryPickResult {
+    /// `ok` | `noop` | `conflict`
+    pub status: String,
+    pub message: String,
+    pub applied: usize,
+    pub skipped: usize,
+    pub conflict: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeNode {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub git_status: Option<String>,
+    pub children: Option<Vec<TreeNode>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlameCommitInfo {
+    pub author: String,
+    pub time: String,
+    pub summary: String,
+    pub short_commit: String,
+}
+
+/// Inclusive line range attributed to one commit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlameRange {
+    pub start: u32,
+    pub end: u32,
+    pub commit: String,
+}
+
+/// Compact blame result: commit metadata once, line attribution as ranges.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlamePayload {
+    pub commits: std::collections::HashMap<String, BlameCommitInfo>,
+    pub ranges: Vec<BlameRange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub restore_session: bool,
+    pub scan_depth: u32,
+    pub diff_mode: String,
+    pub external_editor: String,
+    pub recent_workspaces: Vec<String>,
+    pub open_workspaces: Vec<String>,
+    #[serde(default)]
+    pub git: GitSettings,
+    pub ai: AiSettings,
+    /// 按仓库 common-dir（repoKey）持久化的收藏分支名
+    #[serde(default)]
+    pub favorite_branches: HashMap<String, Vec<String>>,
+    /// 按仓库持久化的 Branches 对比分支名（用于提交图 tip 标注）
+    #[serde(default)]
+    pub compare_branches: HashMap<String, Vec<String>>,
+}
+
+/// App-level Git defaults (not per-repo remote URLs).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSettings {
+    /// Hint when repo has no push.default: simple | current | upstream
+    pub push_default: String,
+    pub push_tags_by_default: bool,
+    pub allow_force_with_lease: bool,
+    pub allow_force: bool,
+    pub fetch_before_push: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSettings {
+    pub provider: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    pub format: String,
+    pub custom_template: String,
+    pub language: String,
+    pub verbosity: String,
+    pub max_diff_chars: usize,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            restore_session: true,
+            scan_depth: 1,
+            diff_mode: "unified".into(),
+            external_editor: String::new(),
+            recent_workspaces: vec![],
+            open_workspaces: vec![],
+            git: GitSettings::default(),
+            ai: AiSettings::default(),
+            favorite_branches: HashMap::new(),
+            compare_branches: HashMap::new(),
+        }
+    }
+}
+
+/// 当前查看分支相对某条对比分支的位置。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareRefInfo {
+    pub name: String,
+    /// 对比分支 tip 的完整哈希
+    pub tip: String,
+    /// 当前分支有、对比分支没有的提交数
+    pub ahead: u32,
+    /// 对比分支有、当前分支没有的提交数
+    pub behind: u32,
+}
+
+/// 对比摘要：当前分支 tip + 各对比分支相对位置。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchComparePayload {
+    pub head_tip: String,
+    pub refs: Vec<CompareRefInfo>,
+}
+
+impl Default for GitSettings {
+    fn default() -> Self {
+        Self {
+            push_default: "simple".into(),
+            push_tags_by_default: false,
+            allow_force_with_lease: true,
+            allow_force: false,
+            fetch_before_push: false,
+        }
+    }
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            provider: "openai_compatible".into(),
+            base_url: "https://api.openai.com/v1".into(),
+            api_key: String::new(),
+            model: "gpt-4.1-mini".into(),
+            format: "conventional".into(),
+            custom_template: "{type}({scope}): {subject}\n\n{body}".into(),
+            language: "zh-CN".into(),
+            verbosity: "concise".into(),
+            max_diff_chars: 12_000,
+        }
+    }
+}

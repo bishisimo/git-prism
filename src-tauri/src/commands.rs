@@ -1,0 +1,328 @@
+use crate::ai;
+use crate::git_ops;
+use crate::models::{
+    AddGitignoreResult, AppSettings, BlamePayload, BranchComparePayload, BranchInfo, ChangesPayload,
+    CherryPickResult, CommitItem, ProjectGitSummary, ProjectRef, PushOptions, ReflogEntry,
+    RemoteInfo, TreeNode, WorkspaceScan,
+};
+use crate::settings;
+use crate::workspace;
+use std::path::PathBuf;
+
+fn path_buf(path: &str) -> PathBuf {
+    PathBuf::from(path)
+}
+
+#[tauri::command]
+pub fn scan_workspace(root_path: String, scan_depth: Option<u32>) -> Result<WorkspaceScan, String> {
+    let depth = scan_depth.unwrap_or_else(|| {
+        settings::load_settings()
+            .map(|s| s.scan_depth)
+            .unwrap_or(1)
+    });
+    let scan = workspace::scan_workspace(&path_buf(&root_path), depth).map_err(String::from)?;
+    let _ = settings::remember_workspace(&scan.root_path);
+    Ok(scan)
+}
+
+#[tauri::command]
+pub fn refresh_project(path: String) -> Result<ProjectRef, String> {
+    workspace::refresh_project(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn inspect_repo(path: String) -> Result<ProjectRef, String> {
+    workspace::inspect_repo(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn add_worktree_project(
+    workspace_root: String,
+    source_path: String,
+    folder_name: String,
+    branch: Option<String>,
+    branch_is_remote: Option<bool>,
+    new_branch: Option<String>,
+    start_point: Option<String>,
+) -> Result<ProjectRef, String> {
+    workspace::add_worktree_project(
+        &path_buf(&workspace_root),
+        &path_buf(&source_path),
+        &folder_name,
+        branch.as_deref(),
+        branch_is_remote.unwrap_or(false),
+        new_branch.as_deref(),
+        start_point.as_deref(),
+    )
+    .map_err(String::from)
+}
+
+#[tauri::command]
+pub fn link_project(path: String) -> Result<ProjectRef, String> {
+    workspace::link_project(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn project_summary(path: String) -> Result<ProjectGitSummary, String> {
+    workspace::summarize_git(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn get_changes(path: String, include_ignored: Option<bool>) -> Result<ChangesPayload, String> {
+    git_ops::get_changes(&path_buf(&path), include_ignored.unwrap_or(false)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn add_to_gitignore(
+    path: String,
+    rel_path: String,
+    is_dir: bool,
+) -> Result<AddGitignoreResult, String> {
+    git_ops::add_to_gitignore(&path_buf(&path), &rel_path, is_dir).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn get_diff(path: String, file: String, staged: bool) -> Result<String, String> {
+    git_ops::get_diff(&path_buf(&path), &file, staged).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn stage_files(path: String, files: Vec<String>) -> Result<(), String> {
+    git_ops::stage_files(&path_buf(&path), &files).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn unstage_files(path: String, files: Vec<String>) -> Result<(), String> {
+    git_ops::unstage_files(&path_buf(&path), &files).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn discard_files(path: String, files: Vec<String>) -> Result<(), String> {
+    git_ops::discard_files(&path_buf(&path), &files).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn commit(path: String, message: String, amend: bool) -> Result<String, String> {
+    git_ops::commit(&path_buf(&path), &message, amend).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn recent_commit_messages(path: String, limit: Option<usize>) -> Result<Vec<String>, String> {
+    git_ops::recent_commit_messages(&path_buf(&path), limit.unwrap_or(20)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn list_branches(path: String) -> Result<Vec<BranchInfo>, String> {
+    git_ops::list_branches(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn checkout_branch(path: String, name: String) -> Result<(), String> {
+    git_ops::checkout_branch(&path_buf(&path), &name).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn create_branch(
+    path: String,
+    name: String,
+    checkout: bool,
+    start_point: Option<String>,
+) -> Result<(), String> {
+    git_ops::create_branch(
+        &path_buf(&path),
+        &name,
+        checkout,
+        start_point.as_deref(),
+    )
+    .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn git_fetch(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git_ops::fetch(&path_buf(&path)))
+        .await
+        .map_err(|e| format!("fetch 任务失败：{e}"))?
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn git_pull(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git_ops::pull(&path_buf(&path)))
+        .await
+        .map_err(|e| format!("pull 任务失败：{e}"))?
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn git_push(path: String, options: Option<PushOptions>) -> Result<String, String> {
+    let opts = options.unwrap_or_default();
+    tokio::task::spawn_blocking(move || git_ops::push(&path_buf(&path), &opts))
+        .await
+        .map_err(|e| format!("push 任务失败：{e}"))?
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub fn list_remotes(path: String) -> Result<Vec<RemoteInfo>, String> {
+    git_ops::list_remotes(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn remote_add(path: String, name: String, url: String) -> Result<(), String> {
+    git_ops::remote_add(&path_buf(&path), &name, &url).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn remote_set_url(path: String, name: String, url: String) -> Result<(), String> {
+    git_ops::remote_set_url(&path_buf(&path), &name, &url).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn remote_remove(path: String, name: String) -> Result<(), String> {
+    git_ops::remote_remove(&path_buf(&path), &name).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn set_upstream(path: String, branch: String, upstream: String) -> Result<(), String> {
+    git_ops::set_upstream(&path_buf(&path), &branch, &upstream).map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn update_branch(
+    path: String,
+    name: String,
+    is_remote: bool,
+    from_ref: Option<String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        git_ops::update_branch(&path_buf(&path), &name, is_remote, from_ref.as_deref())
+    })
+    .await
+    .map_err(|e| format!("update_branch 任务失败：{e}"))?
+    .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn cherry_pick(path: String, hashes: Vec<String>) -> Result<CherryPickResult, String> {
+    tokio::task::spawn_blocking(move || git_ops::cherry_pick(&path_buf(&path), &hashes))
+        .await
+        .map_err(|e| format!("cherry-pick 任务失败：{e}"))?
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn cherry_pick_abort(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git_ops::cherry_pick_abort(&path_buf(&path)))
+        .await
+        .map_err(|e| format!("cherry-pick abort 任务失败：{e}"))?
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn reset_to(path: String, commit: String, mode: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git_ops::reset_to(&path_buf(&path), &commit, &mode))
+        .await
+        .map_err(|e| format!("reset 任务失败：{e}"))?
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub fn list_reflog(
+    path: String,
+    limit: Option<usize>,
+    git_ref: Option<String>,
+) -> Result<Vec<ReflogEntry>, String> {
+    git_ops::list_reflog(
+        &path_buf(&path),
+        limit.unwrap_or(100),
+        git_ref.as_deref(),
+    )
+    .map_err(String::from)
+}
+
+#[tauri::command]
+pub fn list_commits(
+    path: String,
+    limit: Option<usize>,
+    git_ref: Option<String>,
+    extra_refs: Option<Vec<String>>,
+) -> Result<Vec<CommitItem>, String> {
+    let extras = extra_refs.unwrap_or_default();
+    git_ops::list_commits(
+        &path_buf(&path),
+        limit.unwrap_or(50),
+        git_ref.as_deref(),
+        &extras,
+    )
+    .map_err(String::from)
+}
+
+/// 当前查看分支相对所选对比分支的 tip / ahead / behind。
+#[tauri::command]
+pub fn compare_refs(
+    path: String,
+    head: String,
+    refs: Vec<String>,
+) -> Result<BranchComparePayload, String> {
+    git_ops::compare_refs(&path_buf(&path), &head, &refs).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn show_commit(path: String, hash: String, include_patch: Option<bool>) -> Result<String, String> {
+    git_ops::show_commit_diff(&path_buf(&path), &hash, include_patch.unwrap_or(true))
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub fn list_tree(path: String, rel: Option<String>) -> Result<Vec<TreeNode>, String> {
+    git_ops::list_tree(&path_buf(&path), rel.as_deref().unwrap_or("")).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn read_file(path: String, rel: String) -> Result<String, String> {
+    git_ops::read_file(&path_buf(&path), &rel, 512_000).map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn blame_file(path: String, rel: String) -> Result<BlamePayload, String> {
+    let root = path_buf(&path);
+    tokio::task::spawn_blocking(move || git_ops::blame_file(&root, &rel))
+        .await
+        .map_err(|e| format!("blame 任务失败：{e}"))?
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub fn get_settings() -> Result<AppSettings, String> {
+    settings::load_settings().map_err(String::from)
+}
+
+#[tauri::command]
+pub fn save_settings(settings: AppSettings) -> Result<(), String> {
+    settings::save_settings(&settings).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn set_open_workspaces(paths: Vec<String>) -> Result<AppSettings, String> {
+    settings::set_open_workspaces(paths).map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn generate_commit_message(path: String) -> Result<String, String> {
+    let settings = settings::load_settings().map_err(String::from)?;
+    let diff = git_ops::staged_diff_for_ai(&path_buf(&path), settings.ai.max_diff_chars)
+        .map_err(String::from)?;
+    let branch = crate::git_cli::current_branch(&path_buf(&path));
+    ai::generate_commit_message(&settings.ai, &diff, branch.as_deref())
+        .await
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn test_ai_connection() -> Result<String, String> {
+    let settings = settings::load_settings().map_err(String::from)?;
+    let sample = "diff --git a/demo.txt b/demo.txt\n@@ -1 +1 @@\n-hello\n+hello world\n";
+    ai::generate_commit_message(&settings.ai, sample, Some("main"))
+        .await
+        .map_err(String::from)
+}
