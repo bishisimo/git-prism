@@ -420,3 +420,87 @@ impl Default for AiSettings {
         }
     }
 }
+
+/// 可复用的多仓 Workspace 模板。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Blueprint {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub members: Vec<BlueprintMember>,
+}
+
+/// 蓝图中的单个组成仓配方。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlueprintMember {
+    pub id: String,
+    pub name: String,
+    pub repo_key: String,
+    /// 本机可作为 `git worktree add` 源的路径（主仓或同仓 worktree）。
+    pub source_path: String,
+    pub default_folder_name: String,
+    /// 保留兼容；创建时固定以 default_branch 为起点并跟踪 origin/<该分支>
+    pub branch_policy: String,
+    pub default_branch: Option<String>,
+    #[serde(default)]
+    pub create_new_branch: bool,
+}
+
+/// 从当前 Workspace 项目生成蓝图成员时的输入。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlueprintProjectInput {
+    pub name: String,
+    pub path: String,
+    pub repo_key: String,
+    pub branch: Option<String>,
+}
+
+/// 实例化前对某个成员的预检结果。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlueprintMemberPreview {
+    pub member_id: String,
+    pub name: String,
+    pub folder_name: String,
+    pub source_path: String,
+    pub source_ok: bool,
+    pub source_error: Option<String>,
+    pub folder_exists: bool,
+    pub suggested_branch: Option<String>,
+    pub branch_policy: String,
+}
+
+/// 前端解析后的成员实例化规格（分支选择在 UI 完成）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlueprintInstantiateMember {
+    pub source_path: String,
+    pub folder_name: String,
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub branch_is_remote: bool,
+    pub new_branch: Option<String>,
+    pub start_point: Option<String>,
+    /// 跳过该成员。
+    #[serde(default)]
+    pub skip: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlueprintInstantiateError {
+    pub folder_name: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlueprintInstantiateResult {
+    pub workspace_root: String,
+    pub created: Vec<ProjectRef>,
+    pub errors: Vec<BlueprintInstantiateError>,
+}

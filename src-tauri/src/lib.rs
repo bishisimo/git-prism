@@ -1,4 +1,5 @@
 mod ai;
+mod blueprints;
 mod commands;
 mod error;
 mod git_cli;
@@ -72,6 +73,13 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::set_open_workspaces,
+            commands::list_blueprints,
+            commands::get_blueprint,
+            commands::upsert_blueprint,
+            commands::delete_blueprint,
+            commands::save_workspace_blueprint,
+            commands::preview_blueprint_instantiate,
+            commands::instantiate_blueprint,
             commands::generate_commit_message,
             commands::test_ai_connection,
         ])

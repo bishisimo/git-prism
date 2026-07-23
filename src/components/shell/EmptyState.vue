@@ -1,8 +1,15 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import { useAppStore } from "../../stores/app";
 import { NButton } from "naive-ui";
+import BlueprintWizardModal from "./BlueprintWizardModal.vue";
 
 const store = useAppStore();
+const wizardShow = ref(false);
+
+function openBlueprints() {
+  store.blueprintsPageOpen = true;
+}
 </script>
 
 <template>
@@ -14,6 +21,8 @@ const store = useAppStore();
     <p>以 Workspace 管理跨仓 Git。打开一个需求目录，或直接打开单个仓库。</p>
     <div class="actions">
       <NButton type="primary" @click="store.pickAndOpenWorkspace()">打开 Workspace…</NButton>
+      <NButton @click="wizardShow = true">从蓝图创建</NButton>
+      <NButton quaternary @click="openBlueprints">管理蓝图</NButton>
       <NButton
         v-if="store.settings.recentWorkspaces[0]"
         @click="store.openWorkspacePath(store.settings.recentWorkspaces[0])"
@@ -31,6 +40,8 @@ const store = useAppStore();
         <button type="button" @click="store.openWorkspacePath(p)">{{ p }}</button>
       </li>
     </ul>
+
+    <BlueprintWizardModal v-model:show="wizardShow" />
   </div>
 </template>
 

@@ -2,11 +2,13 @@
 import { useAppStore } from "../../stores/app";
 import { NButton, NDropdown } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { AddOutline, SettingsOutline, GridOutline, ChevronDownOutline } from "@vicons/ionicons5";
 import { NIcon } from "naive-ui";
+import BlueprintWizardModal from "./BlueprintWizardModal.vue";
 
 const store = useAppStore();
+const wizardShow = ref(false);
 
 const recentOptions = computed<DropdownOption[]>(() =>
   store.settings.recentWorkspaces.slice(0, 8).map((p) => ({
@@ -15,8 +17,27 @@ const recentOptions = computed<DropdownOption[]>(() =>
   })),
 );
 
+const addOptions = computed<DropdownOption[]>(() => [
+  { label: "打开 Workspace…", key: "open" },
+  { label: "从蓝图创建…", key: "blueprint" },
+  { label: "管理蓝图…", key: "manage" },
+]);
+
 function onRecentSelect(key: string) {
   void store.openWorkspacePath(key);
+}
+
+function onAddSelect(key: string) {
+  if (key === "open") void store.pickAndOpenWorkspace();
+  if (key === "blueprint") wizardShow.value = true;
+  if (key === "manage") {
+    const ws = store.activeWorkspace;
+    if (ws) {
+      ws.selectedProjectId = null;
+      ws.mainView = "blueprints";
+    }
+    store.blueprintsPageOpen = true;
+  }
 }
 
 function workspaceDirty(id: string) {
@@ -47,9 +68,11 @@ function workspaceDirty(id: string) {
       >×</span>
     </button>
 
-    <button type="button" class="ws-add" title="打开 Workspace" @click="store.pickAndOpenWorkspace()">
-      <NIcon :component="AddOutline" :size="15" />
-    </button>
+    <NDropdown trigger="click" :options="addOptions" @select="onAddSelect">
+      <button type="button" class="ws-add" title="打开 / 从蓝图创建">
+        <NIcon :component="AddOutline" :size="15" />
+      </button>
+    </NDropdown>
     <NDropdown
       v-if="recentOptions.length"
       trigger="click"
@@ -75,6 +98,8 @@ function workspaceDirty(id: string) {
         <template #icon><NIcon :component="SettingsOutline" /></template>
       </NButton>
     </div>
+
+    <BlueprintWizardModal v-model:show="wizardShow" />
   </div>
 </template>
 

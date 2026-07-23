@@ -2,6 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AppSettings,
   BlamePayload,
+  Blueprint,
+  BlueprintInstantiateMember,
+  BlueprintInstantiateResult,
+  BlueprintMemberPreview,
+  BlueprintProjectInput,
   BranchInfo,
   ChangesPayload,
   BranchComparePayload,
@@ -264,6 +269,30 @@ export const api = {
 
   setOpenWorkspaces: (paths: string[]) =>
     invoke<AppSettings>("set_open_workspaces", { paths }),
+
+  listBlueprints: () => invoke<Blueprint[]>("list_blueprints"),
+
+  getBlueprint: (id: string) => invoke<Blueprint>("get_blueprint", { id }),
+
+  upsertBlueprint: (blueprint: Blueprint) =>
+    invoke<Blueprint>("upsert_blueprint", { blueprint }),
+
+  deleteBlueprint: (id: string) => invoke<void>("delete_blueprint", { id }),
+
+  saveWorkspaceBlueprint: (name: string, projects: BlueprintProjectInput[]) =>
+    invoke<Blueprint>("save_workspace_blueprint", { name, projects }),
+
+  previewBlueprintInstantiate: (blueprintId: string, workspaceRoot: string) =>
+    invoke<BlueprintMemberPreview[]>("preview_blueprint_instantiate", {
+      blueprintId,
+      workspaceRoot,
+    }),
+
+  instantiateBlueprint: (workspaceRoot: string, members: BlueprintInstantiateMember[]) =>
+    invoke<BlueprintInstantiateResult>("instantiate_blueprint", {
+      workspaceRoot,
+      members,
+    }),
 
   generateCommitMessage: (path: string) =>
     invoke<string>("generate_commit_message", { path }),

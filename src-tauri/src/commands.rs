@@ -1,10 +1,12 @@
 use crate::ai;
+use crate::blueprints;
 use crate::git_ops;
 use crate::models::{
-    AddGitignoreResult, AppSettings, BlamePayload, BranchComparePayload, BranchInfo,
-    ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages, GrepPayload,
-    ProjectGitSummary, ProjectRef, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry,
-    RemoteInfo, RepoOpState, TreeNode, WorkspaceScan,
+    AddGitignoreResult, AppSettings, BlamePayload, Blueprint, BlueprintInstantiateMember,
+    BlueprintInstantiateResult, BlueprintMemberPreview, BlueprintProjectInput, BranchComparePayload,
+    BranchInfo, ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages,
+    GrepPayload, ProjectGitSummary, ProjectRef, PushOptions, RangeFilesPayload, RebaseResult,
+    ReflogEntry, RemoteInfo, RepoOpState, TreeNode, WorkspaceScan,
 };
 use crate::settings;
 use crate::workspace;
@@ -486,6 +488,50 @@ pub fn save_settings(settings: AppSettings) -> Result<(), String> {
 #[tauri::command]
 pub fn set_open_workspaces(paths: Vec<String>) -> Result<AppSettings, String> {
     settings::set_open_workspaces(paths).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn list_blueprints() -> Result<Vec<Blueprint>, String> {
+    blueprints::list_blueprints().map_err(String::from)
+}
+
+#[tauri::command]
+pub fn get_blueprint(id: String) -> Result<Blueprint, String> {
+    blueprints::get_blueprint(&id).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn upsert_blueprint(blueprint: Blueprint) -> Result<Blueprint, String> {
+    blueprints::upsert_blueprint(blueprint).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn delete_blueprint(id: String) -> Result<(), String> {
+    blueprints::delete_blueprint(&id).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn save_workspace_blueprint(
+    name: String,
+    projects: Vec<BlueprintProjectInput>,
+) -> Result<Blueprint, String> {
+    blueprints::save_from_projects(&name, projects).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn preview_blueprint_instantiate(
+    blueprint_id: String,
+    workspace_root: String,
+) -> Result<Vec<BlueprintMemberPreview>, String> {
+    blueprints::preview_instantiate(&blueprint_id, &path_buf(&workspace_root)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn instantiate_blueprint(
+    workspace_root: String,
+    members: Vec<BlueprintInstantiateMember>,
+) -> Result<BlueprintInstantiateResult, String> {
+    blueprints::instantiate(&path_buf(&workspace_root), members).map_err(String::from)
 }
 
 #[tauri::command]

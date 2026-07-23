@@ -1,8 +1,14 @@
 <script setup lang="ts">
+import { ref } from "vue";
+import { NButton } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import type { ProjectRef } from "../../types";
+import SaveBlueprintModal from "../shell/SaveBlueprintModal.vue";
+import BlueprintWizardModal from "../shell/BlueprintWizardModal.vue";
 
 const store = useAppStore();
+const saveShow = ref(false);
+const wizardShow = ref(false);
 
 function statusLabel(p: ProjectRef) {
   const s = p.summary;
@@ -27,13 +33,36 @@ function statusClass(p: ProjectRef) {
 function openProject(id: string) {
   store.selectProject(id);
 }
+
+/** 进入蓝图管理页（直接改 mainView，避免 store 方法 HMR 丢失）。 */
+function openBlueprints() {
+  const ws = store.activeWorkspace;
+  if (!ws) return;
+  ws.selectedProjectId = null;
+  ws.mainView = "blueprints";
+  store.blueprintsPageOpen = true;
+}
 </script>
 
 <template>
   <div v-if="store.activeWorkspace" class="overview">
     <header class="head">
-      <h2>Workspace 总览 · {{ store.activeWorkspace.name }}</h2>
-      <p class="sub">{{ store.activeWorkspace.rootPath }}</p>
+      <div class="titles">
+        <h2>Workspace 总览 · {{ store.activeWorkspace.name }}</h2>
+        <p class="sub">{{ store.activeWorkspace.rootPath }}</p>
+      </div>
+      <div class="head-actions">
+        <NButton size="small" @click="openBlueprints">管理蓝图</NButton>
+        <NButton
+          type="primary"
+          size="small"
+          :disabled="!store.activeWorkspace.projects.length"
+          @click="saveShow = true"
+        >
+          保存为蓝图
+        </NButton>
+        <NButton size="small" @click="wizardShow = true">从蓝图创建</NButton>
+      </div>
     </header>
     <table>
       <thead>
@@ -61,6 +90,9 @@ function openProject(id: string) {
         </tr>
       </tbody>
     </table>
+
+    <SaveBlueprintModal v-model:show="saveShow" />
+    <BlueprintWizardModal v-model:show="wizardShow" />
   </div>
 </template>
 
@@ -74,6 +106,23 @@ function openProject(id: string) {
 
 .head {
   margin-bottom: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.titles {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.head-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 h2 {

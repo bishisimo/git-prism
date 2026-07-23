@@ -3,12 +3,17 @@ use crate::models::AppSettings;
 use std::fs;
 use std::path::PathBuf;
 
-fn settings_path() -> AppResult<PathBuf> {
+/// 应用配置目录（`~/.config/git-prism` 等），不存在时创建。
+pub fn config_dir() -> AppResult<PathBuf> {
     let dir = dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("git-prism");
     fs::create_dir_all(&dir)?;
-    Ok(dir.join("settings.json"))
+    Ok(dir)
+}
+
+fn settings_path() -> AppResult<PathBuf> {
+    Ok(config_dir()?.join("settings.json"))
 }
 
 pub fn load_settings() -> AppResult<AppSettings> {

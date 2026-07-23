@@ -8,6 +8,7 @@ import FilesView from "./FilesView.vue";
 import ReflogView from "./ReflogView.vue";
 import OverviewView from "./OverviewView.vue";
 import FilePreviewView from "./FilePreviewView.vue";
+import BlueprintsView from "./BlueprintsView.vue";
 import { NTabs, NTabPane } from "naive-ui";
 import type { MainView } from "../../types";
 
@@ -28,7 +29,8 @@ const view = computed({
 
 <template>
   <section class="main">
-    <OverviewView v-if="store.activeWorkspace?.mainView === 'overview'" />
+    <BlueprintsView v-if="store.blueprintsPageOpen || store.activeWorkspace?.mainView === 'blueprints'" />
+    <OverviewView v-else-if="store.activeWorkspace?.mainView === 'overview'" />
     <FilePreviewView v-else-if="store.activeWorkspace?.mainView === 'file-preview'" />
     <template v-else-if="store.activeProject">
       <ProjectToolbar />

@@ -5,6 +5,7 @@ import WorkspaceTabBar from "./WorkspaceTabBar.vue";
 import ProjectSidebar from "./ProjectSidebar.vue";
 import EmptyState from "./EmptyState.vue";
 import ProjectMain from "../git/ProjectMain.vue";
+import BlueprintsView from "../git/BlueprintsView.vue";
 import ChangeBrowser from "../git/ChangeBrowser.vue";
 import { NSpin } from "naive-ui";
 import { loadWorkingTreeSession } from "../../utils/changeSession";
@@ -54,11 +55,16 @@ function onBrowserClose() {
       <WorkspaceTabBar />
 
       <NSpin :show="store.booting || store.busy" class="body-spin">
-        <div v-if="!store.activeWorkspace" class="body">
+        <div v-if="store.blueprintsPageOpen && !store.activeWorkspace" class="body">
+          <BlueprintsView />
+        </div>
+        <div v-else-if="!store.activeWorkspace" class="body">
           <EmptyState />
         </div>
         <div v-else class="body">
-          <ProjectSidebar />
+          <ProjectSidebar
+            v-if="!store.blueprintsPageOpen && store.activeWorkspace.mainView !== 'blueprints'"
+          />
           <ProjectMain />
         </div>
       </NSpin>

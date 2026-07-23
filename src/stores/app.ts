@@ -1,4 +1,4 @@
-import { defineStore } from "pinia";
+import { defineStore, acceptHMRUpdate } from "pinia";
 import { computed, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { createDiscreteApi } from "naive-ui";
@@ -59,6 +59,8 @@ export const useAppStore = defineStore("app", () => {
   const settingsSection = ref("general");
   const booting = ref(true);
   const busy = ref(false);
+  /** 蓝图管理页（可在无 Workspace 时打开）。 */
+  const blueprintsPageOpen = ref(false);
 
   /** 统一变更浏览 session（commit / range / conflict；focus 时全屏）。 */
   const changeSession = ref<ChangeSession | null>(null);
@@ -154,6 +156,7 @@ export const useAppStore = defineStore("app", () => {
   function selectProject(projectId: string) {
     const ws = activeWorkspace.value;
     if (!ws) return;
+    blueprintsPageOpen.value = false;
     ws.selectedProjectId = projectId;
     ws.mainView = "changes";
     ws.previewPath = null;
@@ -281,8 +284,29 @@ export const useAppStore = defineStore("app", () => {
   function showOverview() {
     const ws = activeWorkspace.value;
     if (!ws) return;
+    blueprintsPageOpen.value = false;
     ws.selectedProjectId = null;
     ws.mainView = "overview";
+  }
+
+  function openBlueprintsPage() {
+    blueprintsPageOpen.value = true;
+    const ws = activeWorkspace.value;
+    if (ws) {
+      ws.selectedProjectId = null;
+      ws.mainView = "blueprints";
+    }
+  }
+
+  function closeBlueprintsPage() {
+    blueprintsPageOpen.value = false;
+    const ws = activeWorkspace.value;
+    if (ws && ws.mainView === "blueprints") {
+      ws.mainView = ws.projects.length ? "changes" : "overview";
+      if (ws.projects.length && !ws.selectedProjectId) {
+        ws.selectedProjectId = ws.projects[0]?.id ?? null;
+      }
+    }
   }
 
   async function refreshActiveProject() {
@@ -502,6 +526,55 @@ export const useAppStore = defineStore("app", () => {
     await persistSettings();
   }
 
+  /** 将当前 Workspace 的项目保存为蓝图。 */
+  async function saveActiveAsBlueprint(name: string) {
+    const ws = activeWorkspace.value;
+    if (!ws) throw new Error("请先打开 Workspace");
+    if (!ws.projects.length) throw new Error("当前 Workspace 没有可保存的项目");
+    const bp = await api.saveWorkspaceBlueprint(
+      name,
+      ws.projects.map((p) => ({
+        name: p.name,
+        path: p.path,
+        repoKey: p.repoKey,
+        branch: p.branch,
+      })),
+    );
+    message.success(`已保存蓝图「${bp.name}」（${bp.members.length} 个项目）`);
+    return bp;
+  }
+
+  /** 按蓝图规格批量创建 worktree，成功后打开目标 Workspace。 */
+  async function instantiateBlueprintAndOpen(
+    workspaceRoot: string,
+    members: Parameters<typeof api.instantiateBlueprint>[1],
+  ) {
+    busy.value = true;
+    try {
+      const result = await api.instantiateBlueprint(workspaceRoot, members);
+      const ok = result.created.length;
+      const fail = result.errors.length;
+      if (fail && ok) {
+        message.warning(
+          `已创建 ${ok} 个项目，${fail} 个失败：${result.errors
+            .map((e) => `${e.folderName || "?"}: ${e.message}`)
+            .join("；")}`,
+        );
+      } else if (fail && !ok) {
+        message.error(
+          `全部失败：${result.errors.map((e) => `${e.folderName || "?"}: ${e.message}`).join("；")}`,
+        );
+        return result;
+      } else {
+        message.success(`已从蓝图创建 ${ok} 个项目`);
+      }
+      await openWorkspacePath(result.workspaceRoot);
+      return result;
+    } finally {
+      busy.value = false;
+    }
+  }
+
   return {
     workspaces,
     activeWorkspaceId,
@@ -512,6 +585,7 @@ export const useAppStore = defineStore("app", () => {
     settingsSection,
     booting,
     busy,
+    blueprintsPageOpen,
     changeSession,
     changeBrowserMode,
     changeCapabilities,
@@ -533,12 +607,16 @@ export const useAppStore = defineStore("app", () => {
     setMainView,
     openWorkspaceFile,
     showOverview,
+    openBlueprintsPage,
+    closeBlueprintsPage,
     refreshActiveProject,
     refreshAllProjects,
     rescanActiveWorkspace,
     upsertProject,
     addWorktreeToWorkspace,
     linkExistingProject,
+    saveActiveAsBlueprint,
+    instantiateBlueprintAndOpen,
     bootstrap,
     openSettings,
     closeSettings,
@@ -580,4 +658,8 @@ function resolveChangeSelection(
     if (byPath) return byPath;
   }
   return files.find((f) => !f.isDir) ?? files[0] ?? null;
+}
+
+if (import.meta.hot) {
+  import.meta.hot.accept(acceptHMRUpdate(useAppStore, import.meta.hot));
 }

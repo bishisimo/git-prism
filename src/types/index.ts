@@ -331,7 +331,14 @@ export interface AppSettings {
   compareBranches: Record<string, string[]>;
 }
 
-export type MainView = "changes" | "branches" | "files" | "reflog" | "overview" | "file-preview";
+export type MainView =
+  | "changes"
+  | "branches"
+  | "files"
+  | "reflog"
+  | "overview"
+  | "file-preview"
+  | "blueprints";
 
 export interface OpenWorkspace extends WorkspaceScan {
   selectedProjectId: string | null;
@@ -339,4 +346,60 @@ export interface OpenWorkspace extends WorkspaceScan {
   previewPath: string | null;
   previewTitle: string | null;
   previewContent: string | null;
+}
+
+/** 可复用的多仓 Workspace 模板。 */
+export interface Blueprint {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  members: BlueprintMember[];
+}
+
+export interface BlueprintMember {
+  id: string;
+  name: string;
+  repoKey: string;
+  sourcePath: string;
+  defaultFolderName: string;
+  /** 保留字段；创建流程固定用源分支作起点并跟踪，不再暴露策略选项。 */
+  branchPolicy: string;
+  defaultBranch: string | null;
+  createNewBranch: boolean;
+}
+
+export interface BlueprintProjectInput {
+  name: string;
+  path: string;
+  repoKey: string;
+  branch: string | null;
+}
+
+export interface BlueprintMemberPreview {
+  memberId: string;
+  name: string;
+  folderName: string;
+  sourcePath: string;
+  sourceOk: boolean;
+  sourceError: string | null;
+  folderExists: boolean;
+  suggestedBranch: string | null;
+  branchPolicy: string;
+}
+
+export interface BlueprintInstantiateMember {
+  sourcePath: string;
+  folderName: string;
+  branch?: string | null;
+  branchIsRemote?: boolean;
+  newBranch?: string | null;
+  startPoint?: string | null;
+  skip?: boolean;
+}
+
+export interface BlueprintInstantiateResult {
+  workspaceRoot: string;
+  created: ProjectRef[];
+  errors: { folderName: string; message: string }[];
 }
