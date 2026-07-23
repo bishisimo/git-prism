@@ -2,7 +2,7 @@ use crate::ai;
 use crate::git_ops;
 use crate::models::{
     AddGitignoreResult, AppSettings, BlamePayload, BranchComparePayload, BranchInfo,
-    ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages,
+    ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages, GrepPayload,
     ProjectGitSummary, ProjectRef, PushOptions, RangeFilesPayload, ReflogEntry, RemoteInfo,
     RepoOpState, TreeNode, WorkspaceScan,
 };
@@ -414,6 +414,40 @@ pub fn list_tree(path: String, rel: Option<String>) -> Result<Vec<TreeNode>, Str
 #[tauri::command]
 pub fn read_file(path: String, rel: String) -> Result<String, String> {
     git_ops::read_file(&path_buf(&path), &rel, 512_000).map_err(String::from)
+}
+
+/// 列出项目内可搜索文件路径（已跟踪 + 未忽略的未跟踪）。
+#[tauri::command]
+pub async fn list_project_files(path: String) -> Result<Vec<String>, String> {
+    let root = path_buf(&path);
+    tokio::task::spawn_blocking(move || git_ops::list_project_files(&root))
+        .await
+        .map_err(|e| format!("列出文件失败：{e}"))?
+        .map_err(String::from)
+}
+
+/// 在工作树中搜索正文（`git grep`）。
+#[tauri::command]
+pub async fn grep_content(
+    path: String,
+    query: String,
+    case_sensitive: Option<bool>,
+    use_regex: Option<bool>,
+    max_hits: Option<usize>,
+) -> Result<GrepPayload, String> {
+    let root = path_buf(&path);
+    tokio::task::spawn_blocking(move || {
+        git_ops::grep_content(
+            &root,
+            &query,
+            case_sensitive.unwrap_or(false),
+            use_regex.unwrap_or(false),
+            max_hits,
+        )
+    })
+    .await
+    .map_err(|e| format!("搜索失败：{e}"))?
+    .map_err(String::from)
 }
 
 #[tauri::command]

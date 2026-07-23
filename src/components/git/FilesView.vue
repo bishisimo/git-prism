@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { NSpin, NSwitch, useMessage } from "naive-ui";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { NButton, NInput, NSpin, NSwitch, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import type { BlameCommitInfo, BlamePayload, BlameRange, TreeNode } from "../../types";
+import type { BlameCommitInfo, BlamePayload, BlameRange, GrepHit, TreeNode } from "../../types";
 import { useDragWidth } from "../../composables/useDragWidth";
 import { highlightLines } from "../../utils/syntaxHighlight";
+import { fuzzyFilter } from "../../utils/fuzzyPath";
 import ProjectFileTree from "./ProjectFileTree.vue";
 
 const LINE_H = 12.5 * 1.55; // must match .code line-height
 const OVERSCAN = 40;
+const FILE_RESULT_LIMIT = 80;
+const GREP_DEBOUNCE_MS = 220;
 
 const store = useAppStore();
 const message = useMessage();
@@ -27,7 +30,7 @@ let loadGen = 0;
 const blameCache = new Map<string, BlamePayload>();
 
 const { width: treeWidth, onHandleDown: onTreeResize } = useDragWidth(280, {
-  min: 160,
+  min: 200,
   max: 560,
 });
 const { width: blameWidth, onHandleDown: onBlameResize } = useDragWidth(128, {
@@ -35,11 +38,55 @@ const { width: blameWidth, onHandleDown: onBlameResize } = useDragWidth(128, {
   max: 320,
 });
 
+/** 左侧全局搜索：文件名模糊 / 正文 grep。 */
+type SearchMode = "file" | "content";
+const searchMode = ref<SearchMode>("file");
+const searchQuery = ref("");
+const searchInput = ref<{ focus: () => void; blur?: () => void } | null>(null);
+const caseSensitive = ref(false);
+const useRegex = ref(false);
+
+const projectFiles = ref<string[]>([]);
+const filesLoading = ref(false);
+const grepHits = ref<GrepHit[]>([]);
+const grepTruncated = ref(false);
+const grepLoading = ref(false);
+let grepGen = 0;
+let grepTimer: ReturnType<typeof setTimeout> | null = null;
+
+const fileHits = computed(() => {
+  const q = searchQuery.value.trim();
+  if (searchMode.value !== "file" || !q) return [] as string[];
+  return fuzzyFilter(q, projectFiles.value, FILE_RESULT_LIMIT);
+});
+
+const searchActive = computed(() => searchQuery.value.trim().length > 0);
+const showFileResults = computed(() => searchMode.value === "file" && searchActive.value);
+const showGrepResults = computed(() => searchMode.value === "content" && searchActive.value);
+
 const previewRows = computed(() => highlightLines(previewPath.value, preview.value));
 
 const codeEl = ref<HTMLElement | null>(null);
 const scrollTop = ref(0);
 const viewportH = ref(600);
+/** 打开文件后滚到的 1-based 行号。 */
+const pendingJumpLine = ref<number | null>(null);
+
+const localSearchOpen = ref(false);
+const localSearchQuery = ref("");
+const localSearchInput = ref<{ focus: () => void } | null>(null);
+const localSearchHit = ref(0);
+
+const localMatchLines = computed(() => {
+  const q = localSearchQuery.value.trim().toLowerCase();
+  if (!q) return [] as number[];
+  const out: number[] = [];
+  const raw = preview.value.split("\n");
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i]!.toLowerCase().includes(q)) out.push(i + 1);
+  }
+  return out;
+});
 
 const virtualWindow = computed(() => {
   const total = previewRows.value.length;
@@ -115,6 +162,8 @@ type VisibleRow = {
   lineNo: number;
   stripe: string;
   label: string;
+  match: boolean;
+  matchActive: boolean;
 };
 
 const visibleRows = computed((): VisibleRow[] => {
@@ -122,6 +171,12 @@ const visibleRows = computed((): VisibleRow[] => {
   const rows = previewRows.value;
   const payload = blameOn.value ? blamePayload.value : null;
   const colors = commitColors.value;
+  const hits = localSearchOpen.value ? localMatchLines.value : [];
+  const hitSet = new Set(hits);
+  const activeLine =
+    hits.length > 0 && localSearchQuery.value.trim()
+      ? hits[localSearchHit.value] ?? null
+      : pendingJumpLine.value;
   const out: VisibleRow[] = [];
   for (let i = start; i < end; i++) {
     const lineNo = i + 1;
@@ -139,7 +194,14 @@ const visibleRows = computed((): VisibleRow[] => {
         }
       }
     }
-    out.push({ html: rows[i] ?? "", lineNo, stripe, label });
+    out.push({
+      html: rows[i] ?? "",
+      lineNo,
+      stripe,
+      label,
+      match: hitSet.has(lineNo) || pendingJumpLine.value === lineNo,
+      matchActive: activeLine === lineNo,
+    });
   }
   return out;
 });
@@ -164,12 +226,100 @@ function finishBlameLoad(gen: number) {
   if (gen === loadGen) blameLoading.value = false;
 }
 
+function fileName(path: string): string {
+  const i = path.lastIndexOf("/");
+  return i >= 0 ? path.slice(i + 1) : path;
+}
+
+function dirOf(path: string): string {
+  const i = path.lastIndexOf("/");
+  return i >= 0 ? path.slice(0, i) : "";
+}
+
+async function ensureProjectFiles() {
+  const project = store.activeProject;
+  if (!project) return;
+  if (projectFiles.value.length > 0 || filesLoading.value) return;
+  filesLoading.value = true;
+  try {
+    projectFiles.value = await api.listProjectFiles(project.path);
+  } catch (e) {
+    message.warning(`文件列表不可用：${e}`);
+    projectFiles.value = [];
+  } finally {
+    filesLoading.value = false;
+  }
+}
+
+async function runGrep() {
+  const project = store.activeProject;
+  const q = searchQuery.value.trim();
+  if (!project || searchMode.value !== "content") return;
+  if (!q) {
+    grepHits.value = [];
+    grepTruncated.value = false;
+    grepLoading.value = false;
+    return;
+  }
+  const gen = ++grepGen;
+  grepLoading.value = true;
+  try {
+    const payload = await api.grepContent(project.path, q, {
+      caseSensitive: caseSensitive.value,
+      useRegex: useRegex.value,
+    });
+    if (gen !== grepGen) return;
+    grepHits.value = payload.hits;
+    grepTruncated.value = payload.truncated;
+  } catch (e) {
+    if (gen !== grepGen) return;
+    grepHits.value = [];
+    grepTruncated.value = false;
+    message.error(String(e));
+  } finally {
+    if (gen === grepGen) grepLoading.value = false;
+  }
+}
+
+function scheduleGrep() {
+  if (grepTimer) clearTimeout(grepTimer);
+  grepTimer = setTimeout(() => {
+    grepTimer = null;
+    void runGrep();
+  }, GREP_DEBOUNCE_MS);
+}
+
+async function focusGlobalSearch(mode: SearchMode, selectAll = true) {
+  searchMode.value = mode;
+  if (mode === "file") void ensureProjectFiles();
+  await nextTick();
+  const el = searchInput.value as unknown as {
+    focus: () => void;
+    inputElRef?: HTMLInputElement;
+  } | null;
+  el?.focus?.();
+  if (selectAll) {
+    const input = el?.inputElRef;
+    input?.select?.();
+  }
+}
+
+function clearSearch() {
+  searchQuery.value = "";
+  grepHits.value = [];
+  grepTruncated.value = false;
+  grepGen += 1;
+  grepLoading.value = false;
+}
+
 async function loadRoot() {
   const project = store.activeProject;
   if (!project) return;
   bumpGen();
   blameLoading.value = false;
   loading.value = true;
+  projectFiles.value = [];
+  clearSearch();
   try {
     nodes.value = await api.listTree(project.path);
     expanded.value = {};
@@ -178,7 +328,11 @@ async function loadRoot() {
     blamePayload.value = null;
     blameHover.value = null;
     blameCache.clear();
+    pendingJumpLine.value = null;
+    localSearchOpen.value = false;
+    localSearchQuery.value = "";
     scrollTop.value = 0;
+    void ensureProjectFiles();
   } catch (e) {
     message.error(String(e));
   } finally {
@@ -218,7 +372,6 @@ async function fetchBlame(projectPath: string, rel: string, gen: number) {
     const payload = await api.blameFile(projectPath, rel);
     if (gen !== loadGen) return;
     blameCache.set(rel, payload);
-    // Clear spinner first so UI can paint before attaching blame data
     blameLoading.value = false;
     await nextTick();
     if (gen !== loadGen) return;
@@ -232,18 +385,24 @@ async function fetchBlame(projectPath: string, rel: string, gen: number) {
   }
 }
 
-async function openFile(node: TreeNode) {
-  if (node.isDir) {
-    await toggleDir(node);
-    return;
-  }
+function scrollToLine(line: number) {
+  if (!codeEl.value || line < 1) return;
+  const top = Math.max(0, (line - 1) * LINE_H - viewportH.value / 3);
+  codeEl.value.scrollTop = top;
+  scrollTop.value = top;
+}
+
+async function openPath(rel: string, line?: number) {
   const project = store.activeProject;
   if (!project) return;
 
   const gen = bumpGen();
-  const rel = node.path;
   previewPath.value = rel;
   blameHover.value = null;
+  pendingJumpLine.value = line ?? null;
+  if (line != null) {
+    localSearchOpen.value = false;
+  }
   scrollTop.value = 0;
   if (codeEl.value) codeEl.value.scrollTop = 0;
 
@@ -296,6 +455,19 @@ async function openFile(node: TreeNode) {
       preview.value = String(e);
     }
   }
+
+  if (line != null) {
+    await nextTick();
+    scrollToLine(line);
+  }
+}
+
+async function openFile(node: TreeNode) {
+  if (node.isDir) {
+    await toggleDir(node);
+    return;
+  }
+  await openPath(node.path);
 }
 
 async function onBlameToggle(v: boolean) {
@@ -358,6 +530,83 @@ function measureViewport() {
   viewportH.value = codeEl.value.clientHeight || 600;
 }
 
+function goLocalSearchHit(delta: number) {
+  const hits = localMatchLines.value;
+  if (!hits.length) return;
+  const next = ((localSearchHit.value + delta) % hits.length + hits.length) % hits.length;
+  localSearchHit.value = next;
+  scrollToLine(hits[next]!);
+}
+
+async function openLocalSearch() {
+  if (!previewPath.value) {
+    await focusGlobalSearch("file");
+    return;
+  }
+  localSearchOpen.value = true;
+  await nextTick();
+  localSearchInput.value?.focus?.();
+  if (localMatchLines.value.length) {
+    localSearchHit.value = 0;
+    scrollToLine(localMatchLines.value[0]!);
+  }
+}
+
+function onSearchKeydown(e: KeyboardEvent) {
+  if (e.key === "Escape") {
+    if (searchActive.value) {
+      clearSearch();
+      e.preventDefault();
+      return;
+    }
+    (e.target as HTMLElement)?.blur?.();
+  }
+  if (e.key === "Enter" && searchMode.value === "file") {
+    const first = fileHits.value[0];
+    if (first) {
+      e.preventDefault();
+      void openPath(first);
+    }
+  }
+}
+
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (store.activeWorkspace?.mainView !== "files") return;
+
+  const t = e.target as HTMLElement | null;
+  const tag = t?.tagName;
+  const typing =
+    tag === "INPUT" || tag === "TEXTAREA" || (t?.isContentEditable ?? false);
+
+  const meta = e.metaKey || e.ctrlKey;
+
+  // ⌘⇧F：正文搜索
+  if (meta && e.shiftKey && (e.key === "f" || e.key === "F")) {
+    e.preventDefault();
+    void focusGlobalSearch("content");
+    return;
+  }
+  // ⌘P：文件名搜索
+  if (meta && !e.shiftKey && (e.key === "p" || e.key === "P")) {
+    e.preventDefault();
+    void focusGlobalSearch("file");
+    return;
+  }
+  // ⌘F：预览内搜索；无预览时走文件名
+  if (meta && !e.shiftKey && (e.key === "f" || e.key === "F")) {
+    e.preventDefault();
+    void openLocalSearch();
+    return;
+  }
+
+  if (typing) return;
+
+  if (e.key === "/" && !meta) {
+    e.preventDefault();
+    void focusGlobalSearch(searchMode.value);
+  }
+}
+
 let ro: ResizeObserver | null = null;
 watch(codeEl, (el) => {
   ro?.disconnect();
@@ -368,8 +617,47 @@ watch(codeEl, (el) => {
   ro.observe(el);
 });
 
+watch(searchQuery, () => {
+  if (searchMode.value === "file") {
+    void ensureProjectFiles();
+    return;
+  }
+  scheduleGrep();
+});
+
+watch(searchMode, (mode) => {
+  if (mode === "file") {
+    grepGen += 1;
+    grepLoading.value = false;
+    void ensureProjectFiles();
+  } else {
+    scheduleGrep();
+  }
+});
+
+watch([caseSensitive, useRegex], () => {
+  if (searchMode.value === "content" && searchActive.value) scheduleGrep();
+});
+
+watch(localSearchQuery, () => {
+  localSearchHit.value = 0;
+  const hits = localMatchLines.value;
+  if (hits.length) scrollToLine(hits[0]!);
+});
+
+watch(previewPath, () => {
+  localSearchQuery.value = "";
+  localSearchHit.value = 0;
+});
+
+onMounted(() => {
+  window.addEventListener("keydown", onGlobalKeydown);
+});
+
 onBeforeUnmount(() => {
   ro?.disconnect();
+  window.removeEventListener("keydown", onGlobalKeydown);
+  if (grepTimer) clearTimeout(grepTimer);
 });
 
 watch(
@@ -380,10 +668,120 @@ watch(
 </script>
 
 <template>
-  <div class="files" :style="{ '--tree-w': `${treeWidth}px` }">
-    <NSpin :show="loading" class="tree-pane">
-      <ProjectFileTree :nodes="nodes" :expanded="expanded" @open="openFile" />
-    </NSpin>
+  <div class="files" :style="{ '--tree-w': `${treeWidth}px` }" tabindex="-1">
+    <div class="tree-pane">
+      <div class="search-head">
+        <div class="mode-tabs">
+          <button
+            type="button"
+            class="mode-tab"
+            :class="{ active: searchMode === 'file' }"
+            title="文件名搜索 ⌘P"
+            @click="focusGlobalSearch('file', false)"
+          >
+            文件
+          </button>
+          <button
+            type="button"
+            class="mode-tab"
+            :class="{ active: searchMode === 'content' }"
+            title="正文搜索 ⌘⇧F"
+            @click="focusGlobalSearch('content', false)"
+          >
+            正文
+          </button>
+        </div>
+        <NInput
+          ref="searchInput"
+          size="small"
+          clearable
+          :placeholder="
+            searchMode === 'file' ? '按文件名搜索… ⌘P' : '在文件中搜索… ⌘⇧F'
+          "
+          :value="searchQuery"
+          @update:value="searchQuery = $event"
+          @keydown="onSearchKeydown"
+        >
+          <template v-if="searchMode === 'content'" #suffix>
+            <div class="search-opts">
+              <button
+                type="button"
+                class="opt-btn"
+                :class="{ on: caseSensitive }"
+                title="区分大小写"
+                @mousedown.prevent
+                @click="caseSensitive = !caseSensitive"
+              >
+                Aa
+              </button>
+              <button
+                type="button"
+                class="opt-btn"
+                :class="{ on: useRegex }"
+                title="正则（扩展）"
+                @mousedown.prevent
+                @click="useRegex = !useRegex"
+              >
+                .*
+              </button>
+            </div>
+          </template>
+        </NInput>
+        <div v-if="searchActive" class="search-meta">
+          <template v-if="searchMode === 'file'">
+            {{ filesLoading ? "索引中…" : `${fileHits.length} 个文件` }}
+          </template>
+          <template v-else>
+            {{
+              grepLoading
+                ? "搜索中…"
+                : `${grepHits.length}${grepTruncated ? "+" : ""} 处`
+            }}
+          </template>
+        </div>
+      </div>
+
+      <NSpin :show="loading || (showGrepResults && grepLoading)" class="tree-body">
+        <div v-if="showFileResults" class="hit-list">
+          <button
+            v-for="path in fileHits"
+            :key="path"
+            type="button"
+            class="hit"
+            :class="{ active: previewPath === path }"
+            :title="path"
+            @click="openPath(path)"
+          >
+            <span class="hit-name">{{ fileName(path) }}</span>
+            <span class="hit-dir">{{ dirOf(path) }}</span>
+          </button>
+          <div v-if="!filesLoading && fileHits.length === 0" class="hit-empty">无匹配文件</div>
+        </div>
+
+        <div v-else-if="showGrepResults" class="hit-list grep">
+          <button
+            v-for="(hit, i) in grepHits"
+            :key="`${hit.path}:${hit.line}:${i}`"
+            type="button"
+            class="hit grep-hit"
+            :class="{ active: previewPath === hit.path && pendingJumpLine === hit.line }"
+            :title="`${hit.path}:${hit.line}`"
+            @click="openPath(hit.path, hit.line)"
+          >
+            <div class="grep-path">
+              <span class="hit-name">{{ fileName(hit.path) }}</span>
+              <span class="hit-line">:{{ hit.line }}</span>
+              <span class="hit-dir">{{ dirOf(hit.path) }}</span>
+            </div>
+            <div class="grep-text">{{ hit.text }}</div>
+          </button>
+          <div v-if="!grepLoading && grepHits.length === 0" class="hit-empty">无匹配内容</div>
+          <div v-if="grepTruncated" class="hit-note">结果已截断，请缩小范围</div>
+        </div>
+
+        <ProjectFileTree v-else :nodes="nodes" :expanded="expanded" @open="openFile" />
+      </NSpin>
+    </div>
 
     <div class="splitter" title="拖拽调整目录宽度" @mousedown="onTreeResize" />
 
@@ -391,6 +789,15 @@ watch(
       <div class="preview-head">
         <span class="path">{{ previewPath || "选择文件预览" }}</span>
         <div class="head-actions">
+          <NButton
+            size="tiny"
+            quaternary
+            :disabled="!previewPath"
+            title="在文件中搜索 ⌘F"
+            @click="openLocalSearch"
+          >
+            找
+          </NButton>
           <span class="blame-label">Blame</span>
           <NSpin v-if="blameLoading" :size="14" stroke="#64748b" />
           <NSwitch
@@ -400,6 +807,42 @@ watch(
             @update:value="onBlameToggle"
           />
         </div>
+      </div>
+
+      <div v-if="localSearchOpen" class="local-search">
+        <NInput
+          ref="localSearchInput"
+          size="small"
+          clearable
+          placeholder="在当前文件中搜索…"
+          v-model:value="localSearchQuery"
+          @keydown.enter.prevent="goLocalSearchHit(1)"
+          @keydown.esc.prevent="localSearchOpen = false"
+        />
+        <span class="local-meta">
+          {{
+            localSearchQuery.trim()
+              ? `${localMatchLines.length ? localSearchHit + 1 : 0}/${localMatchLines.length}`
+              : ""
+          }}
+        </span>
+        <NButton
+          size="tiny"
+          quaternary
+          :disabled="!localMatchLines.length"
+          @click="goLocalSearchHit(-1)"
+        >
+          ⟨
+        </NButton>
+        <NButton
+          size="tiny"
+          quaternary
+          :disabled="!localMatchLines.length"
+          @click="goLocalSearchHit(1)"
+        >
+          ⟩
+        </NButton>
+        <NButton size="tiny" quaternary @click="localSearchOpen = false">关闭</NButton>
       </div>
 
       <div class="code-spin">
@@ -421,6 +864,7 @@ watch(
               v-for="row in visibleRows"
               :key="row.lineNo"
               class="code-row"
+              :class="{ match: row.match, 'match-active': row.matchActive }"
             >
               <div
                 v-if="blameOn"
@@ -475,13 +919,191 @@ watch(
   display: grid;
   grid-template-columns: var(--tree-w, 280px) 4px 1fr;
   overflow: hidden;
+  outline: none;
 }
 
 .tree-pane {
-  overflow: auto;
-  padding: 8px;
-  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+
+.search-head {
+  flex-shrink: 0;
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mode-tabs {
+  display: flex;
+  gap: 2px;
+}
+
+.mode-tab {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.mode-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.mode-tab.active {
+  background: color-mix(in srgb, var(--accent, #3d7ea6) 16%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.search-opts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 2px;
+}
+
+.opt-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.opt-btn:hover {
+  color: var(--text-dim);
+  background: var(--bg-hover);
+}
+
+.opt-btn.on {
+  color: var(--accent, #3d7ea6);
+  background: color-mix(in srgb, var(--accent, #3d7ea6) 14%, transparent);
+  font-weight: 600;
+}
+
+.search-meta {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.tree-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 8px 8px;
+}
+
+.tree-body :deep(.n-spin-container),
+.tree-body :deep(.n-spin-content) {
+  min-height: 100%;
+}
+
+.hit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  color: var(--text);
+}
+
+.hit:hover {
+  background: var(--bg-hover);
+}
+
+.hit.active {
+  background: color-mix(in srgb, var(--accent, #3d7ea6) 14%, transparent);
+}
+
+.hit-name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.hit-dir {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.grep-hit {
+  gap: 2px;
+}
+
+.grep-path {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
+.hit-line {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.grep-path .hit-dir {
+  margin-left: auto;
+  flex-shrink: 1;
+}
+
+.grep-text {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.hit-empty,
+.hit-note {
+  padding: 16px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.hit-note {
+  padding-top: 4px;
 }
 
 .splitter {
@@ -553,6 +1175,28 @@ watch(
 .blame-label {
   font-size: 12px;
   color: var(--text-dim);
+}
+
+.local-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  flex-shrink: 0;
+}
+
+.local-search :deep(.n-input) {
+  flex: 1;
+  max-width: 360px;
+}
+
+.local-meta {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  min-width: 48px;
 }
 
 .blame-pop {
@@ -629,6 +1273,14 @@ watch(
 
 .code.withBlame .code-row {
   grid-template-columns: var(--blame-w, 128px) 44px 1fr;
+}
+
+.code-row.match {
+  background: color-mix(in srgb, #eab308 18%, transparent);
+}
+
+.code-row.match-active {
+  background: color-mix(in srgb, #ca8a04 28%, transparent);
 }
 
 .gutter {

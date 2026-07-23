@@ -1,9 +1,9 @@
 use crate::error::{AppError, AppResult};
-use crate::git_cli::{current_branch, is_git_toplevel, run_git, run_git_with_stdin};
+use crate::git_cli::{current_branch, is_git_toplevel, run_git, run_git_ok_codes, run_git_with_stdin};
 use crate::models::{
     AddGitignoreResult, BlameCommitInfo, BlamePayload, BlameRange, BranchInfo, ChangeFile,
-    ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages, PushOptions,
-    RangeFilesPayload, ReflogEntry, RemoteInfo, RepoOpState, TreeNode,
+    ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages, GrepHit,
+    GrepPayload, PushOptions, RangeFilesPayload, ReflogEntry, RemoteInfo, RepoOpState, TreeNode,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -1783,6 +1783,118 @@ pub fn read_file(path: &Path, rel: &str, max_bytes: usize) -> AppResult<String> 
         return Ok(format!("{truncated}\n\n…（已截断，文件过大）"));
     }
     Ok(String::from_utf8_lossy(&data).to_string())
+}
+
+/// 列出仓库内已跟踪与未忽略的未跟踪文件（相对路径，POSIX 分隔符）。
+pub fn list_project_files(path: &Path) -> AppResult<Vec<String>> {
+    let raw = run_git(path, &["ls-files", "-co", "--exclude-standard"])?;
+    let mut paths: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| l.replace('\\', "/"))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+const DEFAULT_GREP_MAX_HITS: usize = 500;
+const GREP_QUERY_MAX_LEN: usize = 200;
+
+/// 在工作树中搜索正文；使用 `git grep`，尊重 `.gitignore`。
+pub fn grep_content(
+    path: &Path,
+    query: &str,
+    case_sensitive: bool,
+    use_regex: bool,
+    max_hits: Option<usize>,
+) -> AppResult<GrepPayload> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(GrepPayload {
+            hits: Vec::new(),
+            truncated: false,
+            query: String::new(),
+        });
+    }
+    if q.len() > GREP_QUERY_MAX_LEN {
+        return Err(AppError::msg(format!(
+            "搜索词过长（最多 {GREP_QUERY_MAX_LEN} 字符）"
+        )));
+    }
+    let limit = max_hits
+        .unwrap_or(DEFAULT_GREP_MAX_HITS)
+        .clamp(1, 5_000);
+
+    let mut args: Vec<&str> = vec!["grep", "-nI", "--no-color"];
+    if !case_sensitive {
+        args.push("-i");
+    }
+    if use_regex {
+        args.push("-E");
+    } else {
+        args.push("-F");
+    }
+    args.push("-e");
+    args.push(q);
+    // 未跟踪文件也搜（仍排除 ignore）；旧版 git 无此选项则回退
+    args.push("--untracked");
+
+    // git grep：0=有匹配，1=无匹配
+    let raw = match run_git_ok_codes(path, &args, &[0, 1]) {
+        Ok(s) => s,
+        Err(e) => {
+            let msg = e.to_string();
+            if msg.contains("untracked") || msg.contains("unknown option") {
+                args.pop(); // drop --untracked
+                run_git_ok_codes(path, &args, &[0, 1])?
+            } else {
+                return Err(e);
+            }
+        }
+    };
+    let mut hits = Vec::new();
+    let mut truncated = false;
+    for line in raw.lines() {
+        if hits.len() >= limit {
+            truncated = true;
+            break;
+        }
+        if let Some(hit) = parse_grep_line(line) {
+            hits.push(hit);
+        }
+    }
+    Ok(GrepPayload {
+        hits,
+        truncated,
+        query: q.to_string(),
+    })
+}
+
+/// 解析 `path:line:text`（路径中可能含冒号时取首个 `:数字:`）。
+fn parse_grep_line(line: &str) -> Option<GrepHit> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b':' {
+            let path = &line[..i];
+            let rest = &line[i + 1..];
+            if let Some((num, text)) = rest.split_once(':') {
+                if let Ok(n) = num.parse::<u32>() {
+                    if n > 0 && !path.is_empty() {
+                        return Some(GrepHit {
+                            path: path.replace('\\', "/"),
+                            line: n,
+                            text: text.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 pub fn list_tree(path: &Path, rel: &str) -> AppResult<Vec<TreeNode>> {

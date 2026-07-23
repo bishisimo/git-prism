@@ -96,6 +96,7 @@ export async function loadWorkingTreeSession(
     store.openChangeSession(source, meta, files, {
       mode: mode ?? store.changeBrowserMode,
       selectedPath: store.changeSession?.selectedPath,
+      selectedStaged: store.changeSession?.selectedStaged,
       ignoreWhitespace: prevIgnore,
     });
     return;
@@ -112,6 +113,7 @@ export async function loadWorkingTreeSession(
   store.openChangeSession({ kind: "workingTree" }, meta, files, {
     mode: store.changeBrowserMode === "focus" ? "focus" : "embedded",
     selectedPath: store.changeSession?.selectedPath,
+    selectedStaged: store.changeSession?.selectedStaged,
     ignoreWhitespace: prevIgnore,
   });
 }

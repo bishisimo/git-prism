@@ -238,6 +238,20 @@ export interface TreeNode {
   children?: TreeNode[] | null;
 }
 
+/** 一次正文搜索命中。 */
+export interface GrepHit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+/** `git grep` 结果。 */
+export interface GrepPayload {
+  hits: GrepHit[];
+  truncated: boolean;
+  query: string;
+}
+
 export interface BlameCommitInfo {
   author: string;
   time: string;
@@ -267,6 +281,8 @@ export interface AiSettings {
   language: string;
   verbosity: string;
   maxDiffChars: number;
+  /** AI 请求超时（秒），默认 60。 */
+  timeoutSecs: number;
 }
 
 export interface GitSettings {

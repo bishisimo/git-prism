@@ -4,14 +4,17 @@ import {
   NButton,
   NForm,
   NFormItem,
+  NIcon,
   NInput,
   NInputNumber,
   NSelect,
   NSwitch,
   NTabs,
   NTabPane,
+  NTooltip,
   useMessage,
 } from "naive-ui";
+import { InformationCircleOutline } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { AppSettings } from "../../types";
@@ -47,6 +50,7 @@ function cloneSettings(s: AppSettings): AppSettings {
       language: "zh-CN",
       verbosity: "concise",
       maxDiffChars: 12000,
+      timeoutSecs: 60,
     },
     favoriteBranches: {},
     compareBranches: {},
@@ -156,6 +160,29 @@ const activeTab = computed({
   },
 });
 
+function pathName(p: string): string {
+  const norm = p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const i = norm.lastIndexOf("/");
+  return i >= 0 ? norm.slice(i + 1) : norm || p;
+}
+
+function pathParent(p: string): string {
+  const norm = p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const i = norm.lastIndexOf("/");
+  return i >= 0 ? norm.slice(0, i) : "";
+}
+
+function removeRecent(path: string) {
+  draft.recentWorkspaces = draft.recentWorkspaces.filter((p) => p !== path);
+}
+
+async function openRecent(path: string) {
+  await store.openWorkspacePath(path);
+  if (store.activeWorkspace?.rootPath === path) {
+    store.closeSettings();
+  }
+}
+
 async function save() {
   saving.value = true;
   try {
@@ -220,15 +247,31 @@ function close() {
         </NTabPane>
 
         <NTabPane name="workspace" tab="Workspace">
-          <div class="pane">
-            <NForm label-placement="left" label-width="140">
-              <NFormItem label="最近打开">
-                <div class="recent-list">
-                  <div v-for="p in draft.recentWorkspaces" :key="p" class="recent-item">{{ p }}</div>
-                  <div v-if="!draft.recentWorkspaces.length" class="hint">暂无</div>
-                </div>
-              </NFormItem>
-            </NForm>
+          <div class="pane pane-wide">
+            <div class="section-head">
+              <h2>最近打开</h2>
+              <p>点击卡片打开 Workspace；移除仅从列表删除，不影响磁盘文件。</p>
+            </div>
+            <div v-if="draft.recentWorkspaces.length" class="recent-grid">
+              <div v-for="p in draft.recentWorkspaces" :key="p" class="recent-card">
+                <button type="button" class="recent-main" :title="p" @click="openRecent(p)">
+                  <span class="recent-ico" aria-hidden="true" />
+                  <span class="recent-text">
+                    <span class="recent-name">{{ pathName(p) }}</span>
+                    <span class="recent-path">{{ pathParent(p) || p }}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="recent-remove"
+                  title="从列表移除"
+                  @click="removeRecent(p)"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+            <div v-else class="recent-empty">暂无最近打开的 Workspace</div>
           </div>
         </NTabPane>
 
@@ -265,52 +308,109 @@ function close() {
         </NTabPane>
 
         <NTabPane name="ai" tab="AI Commit">
-          <div class="pane">
-            <NForm label-placement="left" label-width="140">
-              <NFormItem label="Provider">
-                <NSelect v-model:value="draft.ai.provider" :options="providerOptions" />
-              </NFormItem>
-              <NFormItem label="Base URL">
-                <NInput v-model:value="draft.ai.baseUrl" :placeholder="baseUrlPlaceholder" />
-              </NFormItem>
-              <NFormItem label="API Key">
-                <NInput
-                  v-model:value="draft.ai.apiKey"
-                  type="password"
-                  show-password-on="click"
-                  placeholder="本地存储，不会上传到本应用服务器"
-                />
-              </NFormItem>
-              <NFormItem label="模型">
-                <NInput v-model:value="draft.ai.model" />
-              </NFormItem>
-              <NFormItem label="Message 格式">
-                <NSelect v-model:value="draft.ai.format" :options="formatOptions" />
-              </NFormItem>
-              <NFormItem v-if="draft.ai.format === 'custom'" label="自定义模板">
-                <NInput
-                  v-model:value="draft.ai.customTemplate"
-                  type="textarea"
-                  :rows="4"
-                />
-              </NFormItem>
-              <NFormItem label="生成语言">
-                <NSelect v-model:value="draft.ai.language" :options="languageOptions" />
-              </NFormItem>
-              <NFormItem label="简洁度">
-                <NSelect v-model:value="draft.ai.verbosity" :options="verbosityOptions" />
-              </NFormItem>
-              <NFormItem label="Diff 截断字符">
-                <NInputNumber v-model:value="draft.ai.maxDiffChars" :min="2000" :step="1000" />
-              </NFormItem>
-              <NFormItem label=" ">
-                <NButton :loading="testing" @click="testAi">测试连接</NButton>
-              </NFormItem>
-              <p class="hint note">
-                生成时会将 staged diff 摘要发送到所选 AI 服务。Anthropic 走 Messages API；OpenAI 兼容走
-                chat/completions。Ollama 可保持数据不离开本机。
-              </p>
-            </NForm>
+          <div class="pane pane-wide">
+            <div class="ai-split">
+              <section class="ai-col">
+                <div class="section-head">
+                  <h2>连接</h2>
+                  <p>Provider、密钥与模型</p>
+                </div>
+                <NForm label-placement="top" class="ai-form">
+                  <NFormItem>
+                    <template #label>
+                      <span class="label-with-tip">
+                        Provider
+                        <NTooltip placement="right" :style="{ maxWidth: '280px' }">
+                          <template #trigger>
+                            <button type="button" class="tip-btn" aria-label="Provider 说明">
+                              <NIcon :component="InformationCircleOutline" :size="15" />
+                            </button>
+                          </template>
+                          生成时会将 staged diff 摘要发送到所选 AI 服务。Anthropic 走 Messages
+                          API；OpenAI 兼容走 chat/completions。Ollama 可保持数据不离开本机。
+                        </NTooltip>
+                      </span>
+                    </template>
+                    <NSelect v-model:value="draft.ai.provider" :options="providerOptions" />
+                  </NFormItem>
+                  <NFormItem label="Base URL">
+                    <NInput v-model:value="draft.ai.baseUrl" :placeholder="baseUrlPlaceholder" />
+                  </NFormItem>
+                  <NFormItem label="API Key">
+                    <NInput
+                      v-model:value="draft.ai.apiKey"
+                      type="password"
+                      show-password-on="click"
+                      placeholder="本地存储，不会上传到本应用服务器"
+                    />
+                  </NFormItem>
+                  <NFormItem label="模型">
+                    <NInput v-model:value="draft.ai.model" />
+                  </NFormItem>
+                  <NFormItem label="请求超时（秒）">
+                    <NInputNumber
+                      v-model:value="draft.ai.timeoutSecs"
+                      :min="5"
+                      :max="600"
+                      :step="5"
+                      class="num-field"
+                    />
+                  </NFormItem>
+                  <div class="ai-actions">
+                    <NButton :loading="testing" @click="testAi">测试连接</NButton>
+                  </div>
+                </NForm>
+              </section>
+
+              <section class="ai-col">
+                <div class="section-head">
+                  <h2>生成</h2>
+                  <p>格式、语言与上下文控制</p>
+                </div>
+                <NForm label-placement="top" class="ai-form">
+                  <NFormItem label="Message 格式">
+                    <NSelect v-model:value="draft.ai.format" :options="formatOptions" />
+                  </NFormItem>
+                  <NFormItem v-if="draft.ai.format === 'custom'" label="自定义模板">
+                    <NInput
+                      v-model:value="draft.ai.customTemplate"
+                      type="textarea"
+                      :rows="5"
+                      placeholder="{type}({scope}): {subject}"
+                    />
+                  </NFormItem>
+                  <div class="ai-row">
+                    <NFormItem label="生成语言" class="ai-half">
+                      <NSelect v-model:value="draft.ai.language" :options="languageOptions" />
+                    </NFormItem>
+                    <NFormItem label="简洁度" class="ai-half">
+                      <NSelect v-model:value="draft.ai.verbosity" :options="verbosityOptions" />
+                    </NFormItem>
+                  </div>
+                  <NFormItem>
+                    <template #label>
+                      <span class="label-with-tip">
+                        Diff 截断字符
+                        <NTooltip placement="top" :style="{ maxWidth: '280px' }">
+                          <template #trigger>
+                            <button type="button" class="tip-btn" aria-label="Diff 截断说明">
+                              <NIcon :component="InformationCircleOutline" :size="15" />
+                            </button>
+                          </template>
+                          Diff 过长时只截取前部发给模型；截断越小越省 token，但可能漏掉后半段改动。
+                        </NTooltip>
+                      </span>
+                    </template>
+                    <NInputNumber
+                      v-model:value="draft.ai.maxDiffChars"
+                      :min="2000"
+                      :step="1000"
+                      class="num-field"
+                    />
+                  </NFormItem>
+                </NForm>
+              </section>
+            </div>
           </div>
         </NTabPane>
       </NTabs>
@@ -373,7 +473,7 @@ function close() {
 }
 
 .settings-tabs {
-  max-width: 920px;
+  max-width: 1080px;
   min-height: 100%;
 }
 
@@ -395,6 +495,28 @@ function close() {
   padding: 4px 8px 12px 20px;
 }
 
+.pane-wide {
+  max-width: 920px;
+}
+
+.section-head {
+  margin-bottom: 14px;
+}
+
+.section-head h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.section-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
 .hint {
   margin: 0;
   font-size: 12.5px;
@@ -403,7 +525,7 @@ function close() {
 }
 
 .hint.note {
-  margin-top: 4px;
+  margin-top: 8px;
   padding: 10px 12px;
   border-radius: var(--radius);
   background: var(--warn-soft);
@@ -411,20 +533,193 @@ function close() {
   border: 1px solid color-mix(in srgb, var(--warn) 18%, transparent);
 }
 
-.recent-list {
-  width: 100%;
-  padding: 6px 0;
+.recent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
 }
 
-.recent-item {
+.recent-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.recent-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  box-shadow:
+    var(--shadow-soft),
+    0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.recent-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 12px 36px 12px 12px;
+  cursor: pointer;
+  color: inherit;
+}
+
+.recent-ico {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 60%, #c47a12 140%);
+  opacity: 0.9;
+  margin-top: 1px;
+}
+
+.recent-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.recent-name {
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-path {
   font-family: var(--mono);
-  font-size: 12px;
-  padding: 6px 8px;
-  color: var(--text-dim);
-  border-radius: var(--radius);
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.recent-item:hover {
+.recent-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.recent-remove:hover {
   background: var(--bg-hover);
+  color: var(--danger);
+}
+
+.recent-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-faint);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-muted) 55%, transparent);
+}
+
+.ai-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.ai-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-soft);
+}
+
+.ai-form {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ai-form :deep(.n-form-item) {
+  margin-bottom: 14px;
+}
+
+.ai-form :deep(.n-form-item-label) {
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.ai-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.ai-half {
+  min-width: 0;
+}
+
+.ai-actions {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.label-with-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: help;
+  line-height: 1;
+}
+
+.tip-btn:hover {
+  color: var(--accent);
+}
+
+.num-field {
+  width: 100%;
+  max-width: 200px;
+}
+
+@media (max-width: 900px) {
+  .ai-split {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

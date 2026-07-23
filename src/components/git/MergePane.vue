@@ -70,14 +70,17 @@ async function load() {
   const project = store.activeProject;
   if (!project || !props.file) {
     text.value = "";
+    loading.value = false;
     return;
   }
   loading.value = true;
+  const path = project.path;
+  const file = props.file;
   try {
     if (side.value === "worktree") {
-      text.value = await api.readFile(project.path, props.file);
+      text.value = await api.readFile(path, file);
     } else {
-      const stages = await api.readConflictStages(project.path, props.file);
+      const stages = await api.readConflictStages(path, file);
       const map = {
         ours: stages.ours,
         theirs: stages.theirs,
@@ -88,7 +91,10 @@ async function load() {
   } catch (e) {
     text.value = String(e);
   } finally {
-    loading.value = false;
+    // 仅当仍是同一次目标时结束 loading，避免切换仓库后被旧请求卡死
+    if (store.activeProject?.path === path && props.file === file) {
+      loading.value = false;
+    }
   }
 }
 

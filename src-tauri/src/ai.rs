@@ -1,6 +1,7 @@
 use crate::error::{AppError, AppResult};
 use crate::models::AiSettings;
 use serde_json::json;
+use std::time::Duration;
 
 pub async fn generate_commit_message(ai: &AiSettings, diff: &str, branch: Option<&str>) -> AppResult<String> {
     let system = build_system_prompt(ai);
@@ -14,6 +15,30 @@ pub async fn generate_commit_message(ai: &AiSettings, diff: &str, branch: Option
         "anthropic_compatible" => call_anthropic(ai, &system, &user).await,
         "ollama" => call_openai_compatible(ai, &system, &user, true).await,
         _ => call_openai_compatible(ai, &system, &user, false).await,
+    }
+}
+
+fn request_timeout(ai: &AiSettings) -> Duration {
+    let secs = match ai.timeout_secs {
+        0 => 60,
+        n => n.clamp(5, 600),
+    };
+    Duration::from_secs(secs)
+}
+
+fn http_client(ai: &AiSettings) -> AppResult<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(request_timeout(ai))
+        .build()
+        .map_err(|e| AppError::msg(format!("创建 HTTP 客户端失败：{e}")))
+}
+
+fn map_http_err(ai: &AiSettings, err: reqwest::Error) -> AppError {
+    if err.is_timeout() {
+        let secs = request_timeout(ai).as_secs();
+        AppError::msg(format!("AI 请求超时（{secs} 秒），可在设置中调整超时时间"))
+    } else {
+        AppError::from(err)
     }
 }
 
@@ -48,7 +73,7 @@ async fn call_openai_compatible(
     };
 
     let url = format!("{base_url}/chat/completions");
-    let client = reqwest::Client::new();
+    let client = http_client(ai)?;
     let mut req = client.post(&url).json(&json!({
         "model": model,
         "temperature": 0.2,
@@ -62,14 +87,14 @@ async fn call_openai_compatible(
         req = req.bearer_auth(&ai.api_key);
     }
 
-    let resp = req.send().await?;
+    let resp = req.send().await.map_err(|e| map_http_err(ai, e))?;
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
         return Err(AppError::msg(format!("AI 请求失败 ({status}): {body}")));
     }
 
-    let value: serde_json::Value = resp.json().await?;
+    let value: serde_json::Value = resp.json().await.map_err(|e| map_http_err(ai, e))?;
     let content = value["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("")
@@ -96,7 +121,7 @@ async fn call_anthropic(ai: &AiSettings, system: &str, user: &str) -> AppResult<
     };
 
     let url = format!("{base_url}/messages");
-    let client = reqwest::Client::new();
+    let client = http_client(ai)?;
     let resp = client
         .post(&url)
         .header("x-api-key", &ai.api_key)
@@ -111,7 +136,8 @@ async fn call_anthropic(ai: &AiSettings, system: &str, user: &str) -> AppResult<
             ]
         }))
         .send()
-        .await?;
+        .await
+        .map_err(|e| map_http_err(ai, e))?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -119,7 +145,7 @@ async fn call_anthropic(ai: &AiSettings, system: &str, user: &str) -> AppResult<
         return Err(AppError::msg(format!("AI 请求失败 ({status}): {body}")));
     }
 
-    let value: serde_json::Value = resp.json().await?;
+    let value: serde_json::Value = resp.json().await.map_err(|e| map_http_err(ai, e))?;
     let content = extract_anthropic_text(&value);
     finalize_content(content)
 }

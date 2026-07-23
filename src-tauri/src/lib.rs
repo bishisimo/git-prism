@@ -65,6 +65,8 @@ pub fn run() {
             commands::unstage_hunk,
             commands::list_tree,
             commands::read_file,
+            commands::list_project_files,
+            commands::grep_content,
             commands::blame_file,
             commands::get_settings,
             commands::save_settings,

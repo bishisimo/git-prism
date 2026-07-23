@@ -28,7 +28,9 @@ export function useChangeDiff() {
     const entry = selectedEntry.value;
     const id = ++reqId;
     if (!project || !s || !entry || entry.isDir) {
+      // 递增 reqId 会使进行中的请求失效；此处必须清掉 loading，避免切换仓库后一直转圈
       diffText.value = "";
+      diffLoading.value = false;
       return;
     }
     diffLoading.value = true;

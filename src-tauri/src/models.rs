@@ -210,6 +210,24 @@ pub struct TreeNode {
     pub children: Option<Vec<TreeNode>>,
 }
 
+/// 一次正文搜索命中（路径 + 行号 + 行文本）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrepHit {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+}
+
+/// `git grep` 结果；`truncated` 表示已达命中上限。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrepPayload {
+    pub hits: Vec<GrepHit>,
+    pub truncated: bool,
+    pub query: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlameCommitInfo {
@@ -280,6 +298,13 @@ pub struct AiSettings {
     pub language: String,
     pub verbosity: String,
     pub max_diff_chars: usize,
+    /// AI 请求超时（秒）；缺省 60，范围建议 5–600。
+    #[serde(default = "default_ai_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+fn default_ai_timeout_secs() -> u64 {
+    60
 }
 
 impl Default for AppSettings {
@@ -344,6 +369,7 @@ impl Default for AiSettings {
             language: "zh-CN".into(),
             verbosity: "concise".into(),
             max_diff_chars: 12_000,
+            timeout_secs: default_ai_timeout_secs(),
         }
     }
 }

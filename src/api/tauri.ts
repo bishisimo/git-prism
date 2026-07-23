@@ -9,6 +9,7 @@ import type {
   CherryPickResult,
   CommitItem,
   ConflictStages,
+  GrepPayload,
   ProjectGitSummary,
   ProjectRef,
   PushOptions,
@@ -228,6 +229,23 @@ export const api = {
     invoke<TreeNode[]>("list_tree", { path, rel: rel ?? null }),
 
   readFile: (path: string, rel: string) => invoke<string>("read_file", { path, rel }),
+
+  /** 已跟踪 + 未忽略未跟踪文件的相对路径列表。 */
+  listProjectFiles: (path: string) => invoke<string[]>("list_project_files", { path }),
+
+  /** 工作树正文搜索（git grep）。 */
+  grepContent: (
+    path: string,
+    query: string,
+    opts?: { caseSensitive?: boolean; useRegex?: boolean; maxHits?: number },
+  ) =>
+    invoke<GrepPayload>("grep_content", {
+      path,
+      query,
+      caseSensitive: opts?.caseSensitive ?? null,
+      useRegex: opts?.useRegex ?? null,
+      maxHits: opts?.maxHits ?? null,
+    }),
 
   blameFile: (path: string, rel: string) => invoke<BlamePayload>("blame_file", { path, rel }),
 

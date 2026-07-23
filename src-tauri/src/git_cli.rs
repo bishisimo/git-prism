@@ -3,6 +3,11 @@ use std::path::Path;
 use std::process::Command;
 
 pub fn run_git(cwd: &Path, args: &[&str]) -> AppResult<String> {
+    run_git_ok_codes(cwd, args, &[0])
+}
+
+/// 执行 git；退出码落在 `ok_codes` 内视为成功（如 `git grep` 无匹配时为 1）。
+pub fn run_git_ok_codes(cwd: &Path, args: &[&str], ok_codes: &[i32]) -> AppResult<String> {
     let output = Command::new("git")
         .args(["--no-pager"])
         .args(args)
@@ -12,13 +17,14 @@ pub fn run_git(cwd: &Path, args: &[&str]) -> AppResult<String> {
         .output()
         .map_err(|e| AppError::msg(format!("无法执行 git：{e}")))?;
 
-    if output.status.success() {
+    let code = output.status.code().unwrap_or(-1);
+    if ok_codes.contains(&code) {
         return Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_string());
     }
 
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     Err(AppError::msg(if stderr.is_empty() {
-        format!("git {:?} 失败", args)
+        format!("git {:?} 失败 (exit {code})", args)
     } else {
         stderr
     }))

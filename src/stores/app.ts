@@ -44,6 +44,7 @@ function emptySettings(): AppSettings {
       language: "zh-CN",
       verbosity: "concise",
       maxDiffChars: 12000,
+      timeoutSecs: 60,
     },
     favoriteBranches: {},
     compareBranches: {},
@@ -137,12 +138,16 @@ export const useAppStore = defineStore("app", () => {
     if (idx < 0) return;
     workspaces.value.splice(idx, 1);
     if (activeWorkspaceId.value === id) {
+      closeChangeSession();
       activeWorkspaceId.value = workspaces.value[Math.max(0, idx - 1)]?.id ?? null;
     }
     await persistOpenList();
   }
 
   function selectWorkspace(id: string) {
+    if (activeWorkspaceId.value === id) return;
+    // 变更会话绑定当前仓库路径；切换 workspace 后旧选中文件无效
+    closeChangeSession();
     activeWorkspaceId.value = id;
   }
 
@@ -163,6 +168,7 @@ export const useAppStore = defineStore("app", () => {
     opts?: {
       mode?: ChangeBrowserMode;
       selectedPath?: string | null;
+      selectedStaged?: boolean | null;
       ignoreWhitespace?: boolean;
       rangeCommits?: CommitItem[];
       commitQueue?: CommitItem[];
@@ -170,13 +176,17 @@ export const useAppStore = defineStore("app", () => {
       returnToRange?: ChangeSession["returnToRange"];
     },
   ) {
-    const first = files.find((f) => !f.isDir) ?? files[0] ?? null;
+    const selected = resolveChangeSelection(
+      files,
+      opts?.selectedPath,
+      opts?.selectedStaged,
+    );
     changeSession.value = {
       source,
       meta,
       files,
-      selectedPath: opts?.selectedPath ?? first?.path ?? null,
-      selectedStaged: first?.staged ?? null,
+      selectedPath: selected?.path ?? null,
+      selectedStaged: selected?.staged ?? null,
       pathFilter: "",
       ignoreWhitespace: opts?.ignoreWhitespace ?? false,
       rangeCommits: opts?.rangeCommits ?? [],
@@ -201,22 +211,9 @@ export const useAppStore = defineStore("app", () => {
     if (!s) return;
     s.files = files;
     if (meta) s.meta = { ...s.meta, ...meta };
-    if (s.selectedPath) {
-      const still = files.find(
-        (f) =>
-          f.path === s.selectedPath &&
-          (s.selectedStaged == null || f.staged === s.selectedStaged),
-      );
-      if (!still) {
-        const next = files.find((f) => !f.isDir) ?? files[0] ?? null;
-        s.selectedPath = next?.path ?? null;
-        s.selectedStaged = next?.staged ?? null;
-      }
-    } else {
-      const next = files.find((f) => !f.isDir) ?? files[0] ?? null;
-      s.selectedPath = next?.path ?? null;
-      s.selectedStaged = next?.staged ?? null;
-    }
+    const selected = resolveChangeSelection(files, s.selectedPath, s.selectedStaged);
+    s.selectedPath = selected?.path ?? null;
+    s.selectedStaged = selected?.staged ?? null;
   }
 
   function selectChangeFile(path: string | null, staged: boolean | null = null) {
@@ -564,4 +561,23 @@ function relativeTo(root: string, full: string): string {
 
 function normalizePath(p: string): string {
   return p.replace(/\\/g, "/").replace(/\/$/, "");
+}
+
+/** 在文件列表中解析选中项；首选路径不存在时回退到首个文件。 */
+function resolveChangeSelection(
+  files: ChangeFileEntry[],
+  preferredPath?: string | null,
+  preferredStaged?: boolean | null,
+): ChangeFileEntry | null {
+  if (preferredPath) {
+    const exact = files.find(
+      (f) =>
+        f.path === preferredPath &&
+        (preferredStaged == null || f.staged === preferredStaged),
+    );
+    if (exact) return exact;
+    const byPath = files.find((f) => f.path === preferredPath);
+    if (byPath) return byPath;
+  }
+  return files.find((f) => !f.isDir) ?? files[0] ?? null;
 }
