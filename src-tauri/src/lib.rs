@@ -83,6 +83,9 @@ pub fn run() {
             commands::instantiate_blueprint,
             commands::generate_commit_message,
             commands::test_ai_connection,
+            commands::explain_conflict,
+            commands::suggest_conflict_hunk,
+            commands::draft_conflict_hunk,
         ])
         .run(tauri::generate_context!())
         .expect("error while running git-prism");

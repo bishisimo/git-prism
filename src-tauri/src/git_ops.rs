@@ -2270,9 +2270,14 @@ pub fn staged_diff_for_ai(path: &Path, max_chars: usize) -> AppResult<String> {
     if diff.len() <= max_chars {
         return Ok(diff);
     }
+    // 按字符边界截断，避免切在 UTF-8 中间导致 panic，进而让前端一直转圈。
+    let mut end = max_chars.min(diff.len());
+    while end > 0 && !diff.is_char_boundary(end) {
+        end -= 1;
+    }
     Ok(format!(
         "{}\n\n…(diff truncated at {} chars)",
-        &diff[..max_chars],
+        &diff[..end],
         max_chars
     ))
 }

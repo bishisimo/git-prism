@@ -46,6 +46,7 @@ function emptySettings(): AppSettings {
       verbosity: "concise",
       maxDiffChars: 12000,
       timeoutSecs: 60,
+      assistConflicts: true,
     },
     favoriteBranches: {},
     compareBranches: {},
@@ -71,6 +72,8 @@ export const useAppStore = defineStore("app", () => {
   const conflictOverview = ref<ConflictOverviewState | null>(null);
   /** 用户点了「稍后处理」后，避免刷新反复弹出。 */
   const conflictOverviewDeferred = ref(false);
+  /** 进入冲突流程前的主视图，操作结束后还原。 */
+  const conflictReturnView = ref<MainView | null>(null);
 
   const activeWorkspace = computed(
     () => workspaces.value.find((w) => w.id === activeWorkspaceId.value) ?? null,
@@ -266,6 +269,25 @@ export const useAppStore = defineStore("app", () => {
 
   function clearConflictOverviewDeferred() {
     conflictOverviewDeferred.value = false;
+  }
+
+  /** 记录进入冲突流程前的主视图（同一次操作只记一次）。 */
+  function rememberConflictReturnView() {
+    if (conflictReturnView.value) return;
+    const ws = activeWorkspace.value;
+    if (ws) conflictReturnView.value = ws.mainView;
+  }
+
+  /** 操作结束或中止后，回到进入冲突前的项目视图。 */
+  function restoreConflictReturnView() {
+    const view = conflictReturnView.value;
+    conflictReturnView.value = null;
+    if (!view) return;
+    if (view === "file-preview" || view === "blueprints") {
+      setMainView("branches");
+      return;
+    }
+    setMainView(view);
   }
 
   const changeCapabilities = computed(() => {
@@ -611,6 +633,7 @@ export const useAppStore = defineStore("app", () => {
     changeCapabilities,
     conflictOverview,
     conflictOverviewDeferred,
+    conflictReturnView,
     loadSettings,
     persistSettings,
     openWorkspacePath,
@@ -629,6 +652,8 @@ export const useAppStore = defineStore("app", () => {
     openConflictOverview,
     closeConflictOverview,
     clearConflictOverviewDeferred,
+    rememberConflictReturnView,
+    restoreConflictReturnView,
     setMainView,
     openWorkspaceFile,
     showOverview,

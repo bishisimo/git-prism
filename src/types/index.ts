@@ -318,6 +318,29 @@ export interface AiSettings {
   maxDiffChars: number;
   /** AI 请求超时（秒），默认 60。 */
   timeoutSecs: number;
+  /** 是否允许 AI 辅助冲突说明/建议。 */
+  assistConflicts: boolean;
+}
+
+/** AI 冲突辅助的操作上下文。 */
+export interface ConflictAiContext {
+  op: string;
+  direction: string;
+  stepLabel?: string | null;
+  currentCommit?: string | null;
+  file: string;
+}
+
+export interface ConflictExplainResult {
+  currentSide: string;
+  baselineSide: string;
+  focusPoints: string[];
+}
+
+export interface ConflictHunkSuggestion {
+  /** `take_current` | `take_baseline` | `take_both` | `manual` */
+  action: string;
+  reason: string;
 }
 
 export interface GitSettings {

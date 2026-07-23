@@ -5,6 +5,11 @@ import { CopyOutline, OpenOutline } from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { api } from "../../api/tauri";
 import { useAppStore } from "../../stores/app";
+import type {
+  ConflictAiContext,
+  ConflictExplainResult,
+  ConflictHunkSuggestion,
+} from "../../types";
 import {
   conflictMergeLayout,
   countConflictHunks,
@@ -39,17 +44,46 @@ const leftScroll = ref<HTMLElement | null>(null);
 const midScroll = ref<HTMLElement | null>(null);
 const rightScroll = ref<HTMLElement | null>(null);
 let syncingScroll = false;
+/** 当前已加载左右侧的文件；换文件时清空，解决后保留便于 review。 */
+let sidesForFile: string | null = null;
+
+/** AI：解释抽屉 */
+const explainOpen = ref(false);
+const explainLoading = ref(false);
+const explainError = ref("");
+const explainResult = ref<ConflictExplainResult | null>(null);
+
+type HunkAiState = {
+  loadingSuggest?: boolean;
+  loadingDraft?: boolean;
+  suggestion?: ConflictHunkSuggestion | null;
+  suggestError?: string;
+  draft?: string | null;
+  draftError?: string;
+};
+
+const hunkAi = ref<Record<number, HunkAiState>>({});
+const pendingDraft = ref<{ index: number; text: string } | null>(null);
 
 const conflictSource = computed(() => {
   const s = store.changeSession?.source;
   return s?.kind === "conflict" ? s : null;
 });
 
+const aiAssistEnabled = computed(() => store.settings.ai.assistConflicts);
+
 const layout = computed(() =>
   conflictMergeLayout(conflictSource.value, store.activeProject?.branch),
 );
 
 const remaining = computed(() => countConflictHunks(resultDraft.value));
+
+const fileResolved = computed(() => {
+  if (!props.file) return false;
+  const entry = store.changeSession?.files.find((f) => f.path === props.file);
+  if (entry) return !entry.conflicted;
+  return remaining.value === 0 && !!resultDraft.value;
+});
 
 const midBlocks = computed(() => {
   let conflictIndex = 0;
@@ -62,6 +96,177 @@ const midBlocks = computed(() => {
     return { ...seg, conflictIndex: idx };
   });
 });
+
+function buildAiCtx(file: string): ConflictAiContext | null {
+  const src = conflictSource.value;
+  if (!src) return null;
+  let direction = "";
+  if (src.headName && src.onto) direction = `${src.headName} → ${src.onto}`;
+  else if (src.onto) direction = `onto ${src.onto}`;
+  else if (src.headName) direction = src.headName;
+  const currentCommit = src.currentHash
+    ? src.currentSubject
+      ? `${src.currentHash} ${src.currentSubject}`
+      : src.currentHash
+    : (src.currentSubject ?? null);
+  return {
+    op: src.op,
+    direction,
+    stepLabel: src.stepLabel ?? null,
+    currentCommit,
+    file,
+  };
+}
+
+function openAiSettings() {
+  store.openSettings("ai");
+}
+
+function patchHunkAi(index: number, patch: Partial<HunkAiState>) {
+  hunkAi.value = {
+    ...hunkAi.value,
+    [index]: { ...(hunkAi.value[index] ?? {}), ...patch },
+  };
+}
+
+function suggestionActionLabel(action: string): string {
+  switch (action) {
+    case "take_current":
+      return `按建议：用${layout.value.left.shortLabel}`;
+    case "take_baseline":
+      return `按建议：用${layout.value.right.shortLabel}`;
+    case "take_both":
+      return "按建议：两侧都要";
+    default:
+      return "";
+  }
+}
+
+async function runExplain() {
+  if (!props.file || !aiAssistEnabled.value) return;
+  const ctx = buildAiCtx(props.file);
+  if (!ctx) {
+    message.warning("当前不在冲突会话中");
+    return;
+  }
+  explainOpen.value = true;
+  explainLoading.value = true;
+  explainError.value = "";
+  explainResult.value = null;
+  try {
+    explainResult.value = await api.explainConflict(
+      ctx,
+      layout.value.left.shortLabel,
+      layout.value.right.shortLabel,
+      leftText.value,
+      rightText.value,
+    );
+  } catch (e) {
+    explainError.value = String(e);
+  } finally {
+    explainLoading.value = false;
+  }
+}
+
+async function runSuggest(index: number) {
+  if (!props.file || !aiAssistEnabled.value || busy.value) return;
+  const ctx = buildAiCtx(props.file);
+  if (!ctx) return;
+  const segs = parseConflictSegments(resultDraft.value);
+  let c = 0;
+  let ours = "";
+  let theirs = "";
+  for (const seg of segs) {
+    if (seg.kind !== "conflict") continue;
+    if (c === index) {
+      ours = seg.ours;
+      theirs = seg.theirs;
+      break;
+    }
+    c += 1;
+  }
+  const currentHunk = sideText(layout.value.left.gitSide, ours, theirs);
+  const baselineHunk = sideText(layout.value.right.gitSide, ours, theirs);
+  patchHunkAi(index, {
+    loadingSuggest: true,
+    suggestError: "",
+    suggestion: null,
+  });
+  try {
+    const suggestion = await api.suggestConflictHunk(
+      ctx,
+      layout.value.left.shortLabel,
+      layout.value.right.shortLabel,
+      currentHunk,
+      baselineHunk,
+    );
+    patchHunkAi(index, { suggestion, loadingSuggest: false });
+  } catch (e) {
+    patchHunkAi(index, {
+      loadingSuggest: false,
+      suggestError: String(e),
+    });
+  }
+}
+
+async function runDraft(index: number) {
+  if (!props.file || !aiAssistEnabled.value || busy.value) return;
+  const ctx = buildAiCtx(props.file);
+  if (!ctx) return;
+  const segs = parseConflictSegments(resultDraft.value);
+  let c = 0;
+  let ours = "";
+  let theirs = "";
+  for (const seg of segs) {
+    if (seg.kind !== "conflict") continue;
+    if (c === index) {
+      ours = seg.ours;
+      theirs = seg.theirs;
+      break;
+    }
+    c += 1;
+  }
+  const currentHunk = sideText(layout.value.left.gitSide, ours, theirs);
+  const baselineHunk = sideText(layout.value.right.gitSide, ours, theirs);
+  patchHunkAi(index, { loadingDraft: true, draftError: "" });
+  try {
+    const text = await api.draftConflictHunk(
+      ctx,
+      layout.value.left.shortLabel,
+      layout.value.right.shortLabel,
+      currentHunk,
+      baselineHunk,
+    );
+    pendingDraft.value = { index, text };
+    patchHunkAi(index, { loadingDraft: false, draft: text });
+  } catch (e) {
+    patchHunkAi(index, {
+      loadingDraft: false,
+      draftError: String(e),
+    });
+  }
+}
+
+function applySuggestion(index: number) {
+  const s = hunkAi.value[index]?.suggestion;
+  if (!s) return;
+  if (s.action === "take_current") acceptHunk(index, "left");
+  else if (s.action === "take_baseline") acceptHunk(index, "right");
+  else if (s.action === "take_both") acceptHunk(index, "both");
+  else message.info("建议手改此块，请直接编辑合并结果");
+}
+
+function adoptPendingDraft() {
+  const d = pendingDraft.value;
+  if (!d) return;
+  const next = resolveConflictAt(resultDraft.value, d.index, d.text);
+  pendingDraft.value = null;
+  void applyDraft(next, "已采用草案");
+}
+
+function dismissPendingDraft() {
+  pendingDraft.value = null;
+}
 
 function sideText(side: GitConflictSide, ours: string, theirs: string) {
   return side === "ours" ? ours : theirs;
@@ -104,14 +309,19 @@ async function applyDraft(next: string, note: string) {
     const stage = countConflictHunks(next) === 0;
     await persist(next, stage);
     if (stage) {
-      message.success(`${note} · 已标记解决`);
+      message.success(`${note} · 已标记解决，可继续调整合并结果`);
+      // 刷新列表状态，但留在当前文件三栏中 review，不跳到下一冲突 / Diff
+      const path = props.file;
+      const staged = store.changeSession?.selectedStaged ?? null;
       await loadWorkingTreeSession(store);
       await store.refreshActiveProject();
-      const conflicts = store.changeSession?.files.filter((f) => f.conflicted) ?? [];
-      if (conflicts[0]) {
-        store.selectChangeFile(conflicts[0].path, conflicts[0].staged ?? null);
-      } else {
-        message.info("本提交冲突已解决，可以继续变基");
+      store.selectChangeFile(path, staged);
+      if (store.changeBrowserMode !== "focus") {
+        store.setChangeBrowserMode("focus");
+      }
+      const left = store.changeSession?.files.filter((f) => f.conflicted).length ?? 0;
+      if (left === 0) {
+        message.info("本提交冲突已解决 · 可继续 review，然后在底栏继续操作");
       }
     } else {
       message.success(note);
@@ -227,17 +437,26 @@ async function load() {
         : null,
       store.activeProject?.branch,
     );
-    leftText.value =
-      sideText(lay.left.gitSide, ours, theirs) || `（无 ${lay.left.label}）`;
-    rightText.value =
-      sideText(lay.right.gitSide, ours, theirs) || `（无 ${lay.right.label}）`;
+    const fileChanged = sidesForFile !== file;
+    if (fileChanged) {
+      sidesForFile = file;
+      leftText.value = "";
+      rightText.value = "";
+    }
+    // 标记解决后 index stage 会清空；同一文件保留左右侧，便于继续 review
+    if (ours || theirs || fileChanged) {
+      leftText.value =
+        sideText(lay.left.gitSide, ours, theirs) || `（无 ${lay.left.label}）`;
+      rightText.value =
+        sideText(lay.right.gitSide, ours, theirs) || `（无 ${lay.right.label}）`;
+    }
     if (!dirty.value) {
       resultDraft.value = worktree || "";
     }
   } catch (e) {
     const err = String(e);
-    leftText.value = err;
-    rightText.value = err;
+    if (!leftText.value) leftText.value = err;
+    if (!rightText.value) rightText.value = err;
     if (!dirty.value) resultDraft.value = err;
   } finally {
     if (store.activeProject?.path === path && props.file === file) {
@@ -251,6 +470,11 @@ watch(
   () => {
     dirty.value = false;
     editMode.value = false;
+    explainOpen.value = false;
+    explainResult.value = null;
+    explainError.value = "";
+    hunkAi.value = {};
+    pendingDraft.value = null;
     void load();
   },
   { immediate: true },
@@ -347,10 +571,29 @@ async function focusEdit() {
         >
           编辑结果
         </NButton>
+        <NButton
+          v-if="aiAssistEnabled"
+          size="tiny"
+          quaternary
+          :disabled="!file"
+          :loading="explainLoading"
+          @click="runExplain"
+        >
+          解释冲突
+        </NButton>
       </div>
       <div class="actions-right">
-        <span class="remain" :class="{ done: remaining === 0 }">
-          冲突块 {{ remaining }}
+        <span
+          class="remain"
+          :class="{ done: remaining === 0 || fileResolved }"
+        >
+          {{
+            remaining > 0
+              ? `冲突块 ${remaining}`
+              : fileResolved
+                ? "已解决 · 可调整结果"
+                : "冲突块 0"
+          }}
         </span>
         <NButton
           v-if="editMode || dirty"
@@ -369,9 +612,13 @@ async function focusEdit() {
           :disabled="!file || remaining > 0"
           @click="markResolved"
         >
-          标记已解决
+          {{ fileResolved && remaining === 0 ? "已解决" : "标记已解决" }}
         </NButton>
       </div>
+    </div>
+
+    <div v-if="fileResolved && remaining === 0" class="review-banner">
+      合并结果可继续编辑或对照左右侧。确认后请在底栏继续操作；仍有其它冲突文件可从左侧列表切换。
     </div>
 
     <NSpin :show="loading" class="body">
@@ -394,6 +641,19 @@ async function focusEdit() {
             {{ layout.resultLabel }}
             <span class="mid-hint">可按块采用左右侧</span>
           </header>
+
+          <div v-if="pendingDraft" class="draft-banner">
+            <span class="draft-pill">草案 · 未采用</span>
+            <span class="draft-meta">冲突 #{{ pendingDraft.index + 1 }}</span>
+            <div class="draft-actions">
+              <NButton size="tiny" type="primary" :disabled="busy" @click="adoptPendingDraft">
+                采用草案
+              </NButton>
+              <NButton size="tiny" quaternary :disabled="busy" @click="dismissPendingDraft">
+                丢弃
+              </NButton>
+            </div>
+          </div>
 
           <div v-if="editMode" class="edit-wrap">
             <textarea
@@ -446,7 +706,51 @@ async function focusEdit() {
                   >
                     两侧都要
                   </NButton>
+                  <template v-if="aiAssistEnabled">
+                    <NButton
+                      size="tiny"
+                      quaternary
+                      :disabled="busy"
+                      :loading="hunkAi[seg.conflictIndex]?.loadingSuggest"
+                      @click="runSuggest(seg.conflictIndex)"
+                    >
+                      AI 建议
+                    </NButton>
+                    <NButton
+                      size="tiny"
+                      quaternary
+                      :disabled="busy"
+                      :loading="hunkAi[seg.conflictIndex]?.loadingDraft"
+                      @click="runDraft(seg.conflictIndex)"
+                    >
+                      生成草案
+                    </NButton>
+                  </template>
                 </div>
+                <div
+                  v-if="hunkAi[seg.conflictIndex]?.suggestion || hunkAi[seg.conflictIndex]?.suggestError"
+                  class="ai-card"
+                >
+                  <p v-if="hunkAi[seg.conflictIndex]?.suggestError" class="ai-err">
+                    {{ hunkAi[seg.conflictIndex]?.suggestError }}
+                  </p>
+                  <template v-else-if="hunkAi[seg.conflictIndex]?.suggestion">
+                    <p class="ai-reason">{{ hunkAi[seg.conflictIndex]?.suggestion?.reason }}</p>
+                    <NButton
+                      v-if="suggestionActionLabel(hunkAi[seg.conflictIndex]?.suggestion?.action ?? '')"
+                      size="tiny"
+                      secondary
+                      :disabled="busy"
+                      @click="applySuggestion(seg.conflictIndex)"
+                    >
+                      {{ suggestionActionLabel(hunkAi[seg.conflictIndex]?.suggestion?.action ?? "") }}
+                    </NButton>
+                    <span v-else class="ai-manual">建议手改</span>
+                  </template>
+                </div>
+                <p v-if="hunkAi[seg.conflictIndex]?.draftError" class="ai-err ai-err-pad">
+                  {{ hunkAi[seg.conflictIndex]?.draftError }}
+                </p>
                 <div class="hunk-preview">
                   <div class="hunk-side left-preview">
                     <div class="hunk-side-label">{{ layout.left.shortLabel }}</div>
@@ -488,6 +792,38 @@ async function focusEdit() {
         </section>
       </div>
     </NSpin>
+
+    <aside v-if="explainOpen" class="explain-drawer">
+      <div class="explain-head">
+        <strong>冲突说明</strong>
+        <NButton size="tiny" quaternary @click="explainOpen = false">关闭</NButton>
+      </div>
+      <div class="explain-body">
+        <NSpin :show="explainLoading">
+          <p v-if="explainError" class="ai-err">{{ explainError }}</p>
+          <template v-else-if="explainResult">
+            <div class="explain-block">
+              <div class="explain-label">当前侧 · {{ layout.left.shortLabel }}</div>
+              <p>{{ explainResult.currentSide || "—" }}</p>
+            </div>
+            <div class="explain-block">
+              <div class="explain-label">基线侧 · {{ layout.right.shortLabel }}</div>
+              <p>{{ explainResult.baselineSide || "—" }}</p>
+            </div>
+            <div v-if="explainResult.focusPoints.length" class="explain-block">
+              <div class="explain-label">关注点</div>
+              <ul>
+                <li v-for="(p, i) in explainResult.focusPoints" :key="i">{{ p }}</li>
+              </ul>
+            </div>
+          </template>
+          <p v-else-if="!explainLoading" class="ai-muted">点击「解释冲突」生成说明</p>
+        </NSpin>
+        <button type="button" class="ai-settings-link" @click="openAiSettings">
+          打开 AI 设置
+        </button>
+      </div>
+    </aside>
   </div>
 </template>
 
@@ -565,6 +901,16 @@ async function focusEdit() {
   background: var(--bg-panel);
   flex-shrink: 0;
   flex-wrap: wrap;
+}
+
+.review-banner {
+  flex-shrink: 0;
+  padding: 7px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--accent-deep);
+  background: color-mix(in srgb, var(--accent-soft) 75%, #fff);
+  border-bottom: 1px solid var(--border);
 }
 
 .actions-left,
@@ -755,5 +1101,139 @@ async function focusEdit() {
   color: var(--text);
   background: #fff;
   outline: none;
+}
+
+.draft-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent-soft) 70%, #fff);
+  flex-shrink: 0;
+}
+
+.draft-pill {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.draft-meta {
+  font-size: 12px;
+  color: var(--text-dim);
+  flex: 1;
+}
+
+.draft-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.ai-card {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.ai-reason {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.ai-manual {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.ai-err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--warn);
+  line-height: 1.4;
+}
+
+.ai-err-pad {
+  padding: 6px 10px;
+}
+
+.ai-muted {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.explain-drawer {
+  flex-shrink: 0;
+  max-height: 38%;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.explain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.explain-body {
+  padding: 10px 12px 12px;
+  overflow: auto;
+  min-height: 72px;
+}
+
+.explain-block {
+  margin-bottom: 10px;
+}
+
+.explain-block p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.explain-block ul {
+  margin: 0;
+  padding-left: 1.15em;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.explain-label {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+}
+
+.ai-settings-link {
+  margin-top: 8px;
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--accent-deep);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 </style>

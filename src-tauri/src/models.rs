@@ -183,6 +183,24 @@ pub struct ConflictStages {
     pub theirs: Option<String>,
 }
 
+/// AI：单文件冲突说明（当前侧 / 基线侧 / 关注点）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictExplainResult {
+    pub current_side: String,
+    pub baseline_side: String,
+    pub focus_points: Vec<String>,
+}
+
+/// AI：单 hunk 策略建议。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictHunkSuggestion {
+    /// `take_current` | `take_baseline` | `take_both` | `manual`
+    pub action: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddGitignoreResult {
@@ -348,10 +366,17 @@ pub struct AiSettings {
     /// AI 请求超时（秒）；缺省 60，范围建议 5–600。
     #[serde(default = "default_ai_timeout_secs")]
     pub timeout_secs: u64,
+    /// 是否允许 AI 辅助冲突说明/建议（变基等）。
+    #[serde(default = "default_true")]
+    pub assist_conflicts: bool,
 }
 
 fn default_ai_timeout_secs() -> u64 {
     60
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -417,6 +442,7 @@ impl Default for AiSettings {
             verbosity: "concise".into(),
             max_diff_chars: 12_000,
             timeout_secs: default_ai_timeout_secs(),
+            assist_conflicts: true,
         }
     }
 }

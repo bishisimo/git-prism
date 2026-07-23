@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import { NButton, NInput, useDialog, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import { afterOpAdvance, overviewFromOpState } from "../../utils/conflictFlow";
+import { afterOpAdvance, finishConflictFlow, overviewFromOpState } from "../../utils/conflictFlow";
 import { loadWorkingTreeSession } from "../../utils/changeSession";
 
 const emit = defineEmits<{
@@ -70,12 +70,15 @@ async function markResolved() {
     message.success(`已解决：${path}`);
     await loadWorkingTreeSession(store);
     await store.refreshActiveProject();
-    const conflicts = store.changeSession?.files.filter((f) => f.conflicted) ?? [];
-    if (conflicts[0]) {
-      store.selectChangeFile(conflicts[0].path, conflicts[0].staged ?? null);
+    if (path) {
+      store.selectChangeFile(path, store.changeSession?.selectedStaged ?? null);
+    }
+    if (store.changeBrowserMode !== "focus") {
       store.setChangeBrowserMode("focus");
-    } else if (opKind.value) {
-      message.info(`本提交冲突已解决，可以「${continueLabel.value}」`);
+    }
+    const conflicts = store.changeSession?.files.filter((f) => f.conflicted) ?? [];
+    if (conflicts.length === 0 && opKind.value) {
+      message.info(`本提交冲突已解决 · 可继续 review，然后「${continueLabel.value}」`);
     }
   } catch (e) {
     message.error(String(e));
@@ -151,9 +154,7 @@ function abortOp() {
       try {
         const msg = await api.abortOp(project.path);
         message.success(msg || "已中止");
-        store.closeConflictOverview();
-        store.closeChangeSession();
-        store.setMainView("changes");
+        finishConflictFlow(store);
         emit("refreshed");
       } catch (e) {
         message.error(String(e));
@@ -209,7 +210,7 @@ async function reopenOverview() {
 </script>
 
 <template>
-  <div class="conflict-bar">
+  <div class="conflict-bar" :class="{ ready: unresolved === 0 && !!opKind }">
     <div class="info">
       <span class="op">{{ opTitle }}</span>
       <span v-if="stopReason && stopReason !== 'conflict'" class="reason">{{
@@ -222,6 +223,9 @@ async function reopenOverview() {
         :class="{ done: unresolved === 0 }"
       >
         冲突文件 {{ unresolved }}
+      </span>
+      <span v-else-if="unresolved === 0 && opKind" class="next-hint">
+        冲突已解决 · 下一步：{{ continueLabel }}
       </span>
     </div>
     <div class="actions">
@@ -296,6 +300,17 @@ async function reopenOverview() {
   background: var(--bg-panel);
   flex-shrink: 0;
   position: relative;
+}
+
+.conflict-bar.ready {
+  background: color-mix(in srgb, var(--accent-soft) 80%, var(--bg-panel));
+  border-top-color: color-mix(in srgb, var(--accent-deep) 28%, var(--border));
+}
+
+.next-hint {
+  color: var(--accent-deep);
+  font-weight: 550;
+  flex-shrink: 0;
 }
 
 .message-panel {

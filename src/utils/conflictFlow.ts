@@ -37,8 +37,8 @@ export function overviewFromOpState(
 }
 
 /**
- * 进入冲突暂停态：刷新 session，弹出概览（不 toast 报错）。
- * `autoFocusFirst` 为 true 时跳过弹层直接开始解决（一般不用）。
+ * 进入冲突暂停态：弹出概览（不切到 Changes）。
+ * `autoStart` 为 true 时跳过弹层直接进入冲突解决视图。
  */
 export async function presentConflictPause(
   store: AppStore,
@@ -47,15 +47,16 @@ export async function presentConflictPause(
   const project = store.activeProject;
   if (!project) return;
 
+  store.rememberConflictReturnView();
   await store.refreshActiveProject();
-  store.setMainView("changes");
 
   const state = await api.repoOpState(project.path);
   await loadWorkingTreeSession(store, { preferFocusOnConflict: false });
+  store.setChangeBrowserMode("embedded");
 
   const overview = overviewFromOpState(project.path, state);
   if (!overview) {
-    // edit / message 等：直接进 session
+    // edit / message 等：专用解决视图
     if (state.op !== "none") {
       store.setChangeBrowserMode("focus");
     }
@@ -64,22 +65,18 @@ export async function presentConflictPause(
 
   store.openConflictOverview(overview);
 
-  if (opts?.infoMessage) {
-    // 由调用方用 message.info；此处不强制
-  }
-
   if (opts?.autoStart) {
     await startResolvingConflicts(store, overview.conflictedFiles[0]);
   }
 }
 
-/** 从概览进入逐文件解决。 */
+/** 进入冲突解决视图（全屏专用，不进入 Changes）。 */
 export async function startResolvingConflicts(store: AppStore, filePath?: string) {
   const project = store.activeProject;
   if (!project) return;
 
+  store.rememberConflictReturnView();
   store.closeConflictOverview();
-  store.setMainView("changes");
   await loadWorkingTreeSession(store, { preferFocusOnConflict: true });
 
   const session = store.changeSession;
@@ -92,16 +89,30 @@ export async function startResolvingConflicts(store: AppStore, filePath?: string
   store.setChangeBrowserMode("focus");
 }
 
-/** Continue / Skip 之后：若仍暂停则再弹概览。 */
+/** 稍后处理：退出解决视图，回到项目；可从工具栏再进入。 */
+export function deferConflictResolve(store: AppStore) {
+  store.setChangeBrowserMode("embedded");
+  store.closeChangeSession();
+  store.closeConflictOverview({ defer: true });
+  store.restoreConflictReturnView();
+}
+
+/** 操作彻底结束或中止后，关掉解决视图并回到项目。 */
+export function finishConflictFlow(store: AppStore) {
+  store.closeConflictOverview();
+  store.closeChangeSession();
+  store.clearConflictOverviewDeferred();
+  store.restoreConflictReturnView();
+}
+
+/** Continue / Skip 之后：若仍暂停则再弹概览；完成则回到项目。 */
 export async function afterOpAdvance(store: AppStore): Promise<"done" | "paused" | "conflict"> {
   const project = store.activeProject;
   if (!project) return "done";
 
   const state = await api.repoOpState(project.path);
   if (state.op === "none") {
-    store.closeConflictOverview();
-    store.closeChangeSession();
-    store.setMainView("changes");
+    finishConflictFlow(store);
     await store.refreshActiveProject();
     return "done";
   }
@@ -111,8 +122,8 @@ export async function afterOpAdvance(store: AppStore): Promise<"done" | "paused"
 
   const overview = overviewFromOpState(project.path, state);
   if (overview) {
-    store.openConflictOverview(overview);
     store.setChangeBrowserMode("embedded");
+    store.openConflictOverview(overview);
     return "conflict";
   }
 

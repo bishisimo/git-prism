@@ -51,6 +51,7 @@ function cloneSettings(s: AppSettings): AppSettings {
       verbosity: "concise",
       maxDiffChars: 12000,
       timeoutSecs: 60,
+      assistConflicts: true,
     },
     favoriteBranches: {},
     compareBranches: {},
@@ -407,6 +408,22 @@ function close() {
                       :step="1000"
                       class="num-field"
                     />
+                  </NFormItem>
+                  <NFormItem>
+                    <template #label>
+                      <span class="label-with-tip">
+                        AI 辅助冲突
+                        <NTooltip placement="top" :style="{ maxWidth: '300px' }">
+                          <template #trigger>
+                            <button type="button" class="tip-btn" aria-label="AI 辅助冲突说明">
+                              <NIcon :component="InformationCircleOutline" :size="15" />
+                            </button>
+                          </template>
+                          开启后可在变基/合并冲突时请求说明、摘要与 hunk 建议/草案。仅上传冲突摘录，不会自动 Continue 或静默改文件。
+                        </NTooltip>
+                      </span>
+                    </template>
+                    <NSwitch v-model:value="draft.ai.assistConflicts" />
                   </NFormItem>
                 </NForm>
               </section>

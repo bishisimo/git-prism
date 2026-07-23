@@ -7,6 +7,7 @@ import { api } from "../../api/tauri";
 import PushModal from "./PushModal.vue";
 import RemotesModal from "./RemotesModal.vue";
 import type { PushOptions } from "../../types";
+import { presentConflictPause } from "../../utils/conflictFlow";
 
 const store = useAppStore();
 const message = useMessage();
@@ -19,6 +20,28 @@ const remotesShow = ref(false);
 const project = computed(() => store.activeProject);
 const summary = computed(() => project.value?.summary);
 const git = computed(() => store.settings.git);
+
+const opInProgress = computed(() => {
+  const op = summary.value?.op;
+  return !!op && op !== "none";
+});
+
+const opResumeLabel = computed(() => {
+  const op = summary.value?.op;
+  if (op === "rebase") return "继续处理变基";
+  if (op === "merge") return "继续处理合并";
+  if (op === "cherry-pick") return "继续 Cherry-pick";
+  return "继续处理冲突";
+});
+
+async function resumeConflictOp() {
+  store.clearConflictOverviewDeferred();
+  try {
+    await presentConflictPause(store);
+  } catch (e) {
+    message.error(String(e));
+  }
+}
 
 const hasUpstream = computed(() => !!summary.value?.upstream);
 const canQuickPush = computed(
@@ -164,6 +187,15 @@ function onPushMenu(key: string | number) {
       <span class="path" :title="project.path">{{ project.path }}</span>
     </div>
     <div class="actions">
+      <NButton
+        v-if="opInProgress"
+        size="small"
+        secondary
+        class="op-resume"
+        @click="resumeConflictOp"
+      >
+        {{ opResumeLabel }}
+      </NButton>
       <NButton size="small" :loading="loading === 'fetch'" @click="run('fetch')">Fetch</NButton>
       <NButton size="small" :loading="loading === 'pull'" @click="run('pull')">Pull</NButton>
       <div class="push-group">
@@ -254,6 +286,10 @@ function onPushMenu(key: string | number) {
   gap: 6px;
   align-items: center;
   flex-shrink: 0;
+}
+
+.op-resume {
+  color: var(--accent-deep);
 }
 
 .push-group {

@@ -1,20 +1,16 @@
+//! Provider 层：按配置调用 OpenAI 兼容 / Anthropic / Ollama，返回纯文本。
+
 use crate::error::{AppError, AppResult};
 use crate::models::AiSettings;
 use serde_json::json;
 use std::time::Duration;
 
-pub async fn generate_commit_message(ai: &AiSettings, diff: &str, branch: Option<&str>) -> AppResult<String> {
-    let system = build_system_prompt(ai);
-    let user = format!(
-        "Branch: {}\n\nStaged diff:\n```\n{}\n```",
-        branch.unwrap_or("(unknown)"),
-        diff
-    );
-
+/// 发送 system + user，返回模型正文（已去围栏）。
+pub async fn complete(ai: &AiSettings, system: &str, user: &str) -> AppResult<String> {
     match ai.provider.as_str() {
-        "anthropic_compatible" => call_anthropic(ai, &system, &user).await,
-        "ollama" => call_openai_compatible(ai, &system, &user, true).await,
-        _ => call_openai_compatible(ai, &system, &user, false).await,
+        "anthropic_compatible" => call_anthropic(ai, system, user).await,
+        "ollama" => call_openai_compatible(ai, system, user, true).await,
+        _ => call_openai_compatible(ai, system, user, false).await,
     }
 }
 
@@ -95,15 +91,9 @@ async fn call_openai_compatible(
     }
 
     let value: serde_json::Value = resp.json().await.map_err(|e| map_http_err(ai, e))?;
-    let content = value["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    finalize_content(content)
+    finalize_content(extract_message_text(&value))
 }
 
-/// Anthropic Messages API（及兼容网关）：`POST {base}/messages`，`x-api-key` 鉴权。
 async fn call_anthropic(ai: &AiSettings, system: &str, user: &str) -> AppResult<String> {
     if ai.api_key.is_empty() {
         return Err(AppError::msg("请先在设置中配置 API Key"));
@@ -146,11 +136,12 @@ async fn call_anthropic(ai: &AiSettings, system: &str, user: &str) -> AppResult<
     }
 
     let value: serde_json::Value = resp.json().await.map_err(|e| map_http_err(ai, e))?;
-    let content = extract_anthropic_text(&value);
-    finalize_content(content)
+    finalize_content(extract_message_text(&value))
 }
 
-fn extract_anthropic_text(value: &serde_json::Value) -> String {
+/// 兼容 OpenAI / Anthropic / 部分网关的 content 形态（string | text blocks | null）。
+fn extract_message_text(value: &serde_json::Value) -> String {
+    // Anthropic：顶层 content 数组
     if let Some(arr) = value["content"].as_array() {
         let text = arr
             .iter()
@@ -158,14 +149,35 @@ fn extract_anthropic_text(value: &serde_json::Value) -> String {
             .filter_map(|block| block["text"].as_str())
             .collect::<Vec<_>>()
             .join("");
+        if !text.trim().is_empty() {
+            return text.trim().to_string();
+        }
+    }
+
+    let content = &value["choices"][0]["message"]["content"];
+    if let Some(s) = content.as_str() {
+        return s.trim().to_string();
+    }
+    // 部分模型返回 content 为 [{type,text}]
+    if let Some(arr) = content.as_array() {
+        let text = arr
+            .iter()
+            .filter_map(|block| {
+                block["text"]
+                    .as_str()
+                    .or_else(|| block.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join("");
         return text.trim().to_string();
     }
-    // 少数兼容网关仍回包 OpenAI 形态
-    value["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("")
-        .trim()
-        .to_string()
+
+    // reasoning 模型偶发只填 reasoning_content
+    if let Some(s) = value["choices"][0]["message"]["reasoning_content"].as_str() {
+        return s.trim().to_string();
+    }
+
+    String::new()
 }
 
 fn finalize_content(content: String) -> AppResult<String> {
@@ -179,38 +191,14 @@ fn finalize_content(content: String) -> AppResult<String> {
 fn strip_code_fence(s: &str) -> String {
     let s = s.trim();
     if let Some(rest) = s.strip_prefix("```") {
-        let rest = rest.strip_prefix("text").unwrap_or(rest);
+        let rest = rest
+            .strip_prefix("json")
+            .or_else(|| rest.strip_prefix("text"))
+            .unwrap_or(rest);
         let rest = rest.trim_start_matches('\n');
         if let Some(end) = rest.rfind("```") {
             return rest[..end].trim().to_string();
         }
     }
     s.to_string()
-}
-
-fn build_system_prompt(ai: &AiSettings) -> String {
-    let lang = match ai.language.as_str() {
-        "en" => "Write the commit message in English.",
-        _ => "用简体中文撰写 commit message。",
-    };
-    let verbosity = match ai.verbosity.as_str() {
-        "detailed" => "详细：标题一行 + 空行 + 3-6 条要点正文。",
-        "standard" => "标准：标题一行，必要时加一行简短说明。",
-        _ => "简洁：只输出一行标题，不超过 72 字符。",
-    };
-    let format = match ai.format.as_str() {
-        "free" => "自由格式，不要强制 type(scope)。".to_string(),
-        "custom" => format!("严格按此模板输出（可省略空字段）：\n{}", ai.custom_template),
-        _ => "使用 Conventional Commits：type(scope): subject。type 取 feat|fix|refactor|docs|chore|test|perf 之一。".into(),
-    };
-
-    format!(
-        "你是资深工程师，根据 staged diff 生成 Git commit message。\n\
-         规则：\n\
-         - 只输出 commit message 正文，不要解释、不要引号包裹整段。\n\
-         - {lang}\n\
-         - {verbosity}\n\
-         - {format}\n\
-         - 准确反映 diff，不要编造未出现的改动。"
-    )
 }

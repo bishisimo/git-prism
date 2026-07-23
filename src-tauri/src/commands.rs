@@ -4,9 +4,10 @@ use crate::git_ops;
 use crate::models::{
     AddGitignoreResult, AppSettings, BlamePayload, Blueprint, BlueprintInstantiateMember,
     BlueprintInstantiateResult, BlueprintMemberPreview, BlueprintProjectInput, BranchComparePayload,
-    BranchInfo, ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages,
-    GrepPayload, ProjectGitSummary, ProjectRef, PushOptions, RangeFilesPayload, RebaseResult,
-    ReflogEntry, RemoteInfo, RepoOpState, TreeNode, WorkspaceScan,
+    BranchInfo, ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictExplainResult,
+    ConflictHunkSuggestion, ConflictStages, GrepPayload, ProjectGitSummary,
+    ProjectRef, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteInfo, RepoOpState,
+    TreeNode, WorkspaceScan,
 };
 use crate::settings;
 use crate::workspace;
@@ -548,9 +549,17 @@ pub fn instantiate_blueprint(
 #[tauri::command]
 pub async fn generate_commit_message(path: String) -> Result<String, String> {
     let settings = settings::load_settings().map_err(String::from)?;
-    let diff = git_ops::staged_diff_for_ai(&path_buf(&path), settings.ai.max_diff_chars)
-        .map_err(String::from)?;
-    let branch = crate::git_cli::current_branch(&path_buf(&path));
+    let max_chars = settings.ai.max_diff_chars;
+    let repo = path_buf(&path);
+    let (diff, branch) = tokio::task::spawn_blocking(move || {
+        let diff = git_ops::staged_diff_for_ai(&repo, max_chars)?;
+        let branch = crate::git_cli::current_branch(&repo);
+        Ok::<_, crate::error::AppError>((diff, branch))
+    })
+    .await
+    .map_err(|e| format!("读取 staged diff 失败：{e}"))?
+    .map_err(String::from)?;
+
     ai::generate_commit_message(&settings.ai, &diff, branch.as_deref())
         .await
         .map_err(String::from)
@@ -559,8 +568,106 @@ pub async fn generate_commit_message(path: String) -> Result<String, String> {
 #[tauri::command]
 pub async fn test_ai_connection() -> Result<String, String> {
     let settings = settings::load_settings().map_err(String::from)?;
-    let sample = "diff --git a/demo.txt b/demo.txt\n@@ -1 +1 @@\n-hello\n+hello world\n";
-    ai::generate_commit_message(&settings.ai, sample, Some("main"))
+    ai::test_connection(&settings.ai)
         .await
         .map_err(String::from)
+}
+
+/// AI 冲突辅助：调用方传入的操作上下文。
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictAiContext {
+    pub op: String,
+    pub direction: String,
+    pub step_label: Option<String>,
+    pub current_commit: Option<String>,
+    pub file: String,
+}
+
+fn conflict_ai_meta<'a>(ctx: &'a ConflictAiContext) -> ai::ConflictAiMeta<'a> {
+    ai::ConflictAiMeta {
+        op: &ctx.op,
+        direction: &ctx.direction,
+        step_label: ctx.step_label.as_deref(),
+        current_commit: ctx.current_commit.as_deref(),
+        file: &ctx.file,
+    }
+}
+
+fn truncate_pair(ai_max: usize, a: &str, b: &str) -> (String, String) {
+    let max = ai_max.max(2000);
+    (
+        ai::truncate_for_ai(a, max / 2),
+        ai::truncate_for_ai(b, max / 2),
+    )
+}
+
+#[tauri::command]
+pub async fn explain_conflict(
+    ctx: ConflictAiContext,
+    current_label: String,
+    baseline_label: String,
+    current_excerpt: String,
+    baseline_excerpt: String,
+) -> Result<ConflictExplainResult, String> {
+    let settings = settings::load_settings().map_err(String::from)?;
+    let (cur, base) = truncate_pair(
+        settings.ai.max_diff_chars,
+        &current_excerpt,
+        &baseline_excerpt,
+    );
+    ai::explain_conflict(
+        &settings.ai,
+        &conflict_ai_meta(&ctx),
+        &current_label,
+        &baseline_label,
+        &cur,
+        &base,
+    )
+    .await
+    .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn suggest_conflict_hunk(
+    ctx: ConflictAiContext,
+    current_label: String,
+    baseline_label: String,
+    current_hunk: String,
+    baseline_hunk: String,
+) -> Result<ConflictHunkSuggestion, String> {
+    let settings = settings::load_settings().map_err(String::from)?;
+    let (cur, base) = truncate_pair(settings.ai.max_diff_chars, &current_hunk, &baseline_hunk);
+    ai::suggest_conflict_hunk(
+        &settings.ai,
+        &conflict_ai_meta(&ctx),
+        &current_label,
+        &baseline_label,
+        &cur,
+        &base,
+    )
+    .await
+    .map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn draft_conflict_hunk(
+    ctx: ConflictAiContext,
+    current_label: String,
+    baseline_label: String,
+    current_hunk: String,
+    baseline_hunk: String,
+) -> Result<String, String> {
+    let settings = settings::load_settings().map_err(String::from)?;
+    let (cur, base) = truncate_pair(settings.ai.max_diff_chars, &current_hunk, &baseline_hunk);
+    ai::draft_conflict_hunk(
+        &settings.ai,
+        &conflict_ai_meta(&ctx),
+        &current_label,
+        &baseline_label,
+        &cur,
+        &base,
+    )
+    .await
+    .map_err(String::from)
 }

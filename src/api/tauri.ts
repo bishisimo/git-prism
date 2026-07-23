@@ -13,6 +13,9 @@ import type {
   ChangeFileEntry,
   CherryPickResult,
   CommitItem,
+  ConflictAiContext,
+  ConflictExplainResult,
+  ConflictHunkSuggestion,
   ConflictStages,
   GrepPayload,
   ProjectGitSummary,
@@ -302,4 +305,49 @@ export const api = {
     invoke<string>("generate_commit_message", { path }),
 
   testAiConnection: () => invoke<string>("test_ai_connection"),
+
+  explainConflict: (
+    ctx: ConflictAiContext,
+    currentLabel: string,
+    baselineLabel: string,
+    currentExcerpt: string,
+    baselineExcerpt: string,
+  ) =>
+    invoke<ConflictExplainResult>("explain_conflict", {
+      ctx,
+      currentLabel,
+      baselineLabel,
+      currentExcerpt,
+      baselineExcerpt,
+    }),
+
+  suggestConflictHunk: (
+    ctx: ConflictAiContext,
+    currentLabel: string,
+    baselineLabel: string,
+    currentHunk: string,
+    baselineHunk: string,
+  ) =>
+    invoke<ConflictHunkSuggestion>("suggest_conflict_hunk", {
+      ctx,
+      currentLabel,
+      baselineLabel,
+      currentHunk,
+      baselineHunk,
+    }),
+
+  draftConflictHunk: (
+    ctx: ConflictAiContext,
+    currentLabel: string,
+    baselineLabel: string,
+    currentHunk: string,
+    baselineHunk: string,
+  ) =>
+    invoke<string>("draft_conflict_hunk", {
+      ctx,
+      currentLabel,
+      baselineLabel,
+      currentHunk,
+      baselineHunk,
+    }),
 };

@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import { NButton, NModal, useDialog, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import { startResolvingConflicts } from "../../utils/conflictFlow";
+import { deferConflictResolve, finishConflictFlow, startResolvingConflicts } from "../../utils/conflictFlow";
 
 const store = useAppStore();
 const message = useMessage();
@@ -56,8 +56,8 @@ async function startResolve(file?: string) {
 }
 
 function defer() {
-  store.closeConflictOverview({ defer: true });
-  message.info("可在 Changes 底栏继续处理，或打开「冲突概览」");
+  deferConflictResolve(store);
+  message.info("可在项目工具栏「继续处理」再次打开");
 }
 
 function abortOp() {
@@ -76,9 +76,7 @@ function abortOp() {
       try {
         const msg = await api.abortOp(project.path);
         message.success(msg || "已中止");
-        store.closeConflictOverview();
-        store.closeChangeSession();
-        store.setMainView("changes");
+        finishConflictFlow(store);
         await store.refreshActiveProject();
       } catch (e) {
         message.error(String(e));

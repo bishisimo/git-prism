@@ -33,6 +33,7 @@ import {
   openQueuedCommit,
   returnToRangeSession,
 } from "../../utils/changeSession";
+import { deferConflictResolve } from "../../utils/conflictFlow";
 import type { CommitItem } from "../../types";
 
 const props = withDefaults(
@@ -181,7 +182,7 @@ const badgeLabel = computed(() => {
     case "range":
       return "Range";
     case "conflict":
-      return "Conflict";
+      return "冲突解决";
     default:
       return "Diff";
   }
@@ -647,6 +648,11 @@ function closeSession() {
 /** Esc / 头栏主操作：全屏下按来源分流。 */
 function onEscapeOrPrimaryClose() {
   if (isFocus.value) {
+    if (sourceKind.value === "conflict") {
+      deferConflictResolve(store);
+      message.info("已暂停冲突解决，可在项目工具栏继续处理");
+      return;
+    }
     if (sourceKind.value === "commit" || sourceKind.value === "range") {
       // commit/range 只能全屏看，退出即关闭
       closeSession();
@@ -664,6 +670,7 @@ function onEscapeOrPrimaryClose() {
 const focusActionLabel = computed(() => {
   if (!isFocus.value) return "全屏";
   if (sourceKind.value === "commit" || sourceKind.value === "range") return "返回";
+  if (sourceKind.value === "conflict") return "稍后处理";
   return "退出全屏";
 });
 
@@ -672,6 +679,7 @@ const focusActionTitle = computed(() => {
   if (sourceKind.value === "commit" || sourceKind.value === "range") {
     return "返回提交列表 Esc";
   }
+  if (sourceKind.value === "conflict") return "稍后处理 Esc";
   return "退出全屏 Esc";
 });
 
@@ -1054,7 +1062,12 @@ defineExpose({ showIgnored, loading });
       </aside>
 
       <MergePane
-        v-if="selectedEntry?.conflicted && (sourceKind === 'conflict' || isConflictView)"
+        v-if="session.selectedPath && sourceKind === 'conflict'"
+        :file="session.selectedPath"
+        @resolved="emit('refreshed')"
+      />
+      <MergePane
+        v-else-if="selectedEntry?.conflicted && isConflictView"
         :file="session.selectedPath"
         @resolved="emit('refreshed')"
       />
