@@ -14,6 +14,7 @@ import type {
   ProjectRef,
   PushOptions,
   RangeFilesPayload,
+  RebaseResult,
   ReflogEntry,
   RemoteInfo,
   RepoOpState,
@@ -127,6 +128,13 @@ export const api = {
   cherryPick: (path: string, hashes: string[]) =>
     invoke<CherryPickResult>("cherry_pick", { path, hashes }),
 
+  startRebase: (path: string, upstream: string, onto?: string | null) =>
+    invoke<RebaseResult>("start_rebase", {
+      path,
+      upstream,
+      onto: onto ?? null,
+    }),
+
   cherryPickAbort: (path: string) => invoke<string>("cherry_pick_abort", { path }),
 
   /** mode: soft | mixed | hard */
@@ -210,7 +218,8 @@ export const api = {
   markResolved: (path: string, files: string[]) =>
     invoke<void>("mark_resolved", { path, files }),
 
-  continueOp: (path: string) => invoke<string>("continue_op", { path }),
+  continueOp: (path: string, message?: string | null) =>
+    invoke<string>("continue_op", { path, message: message ?? null }),
 
   abortOp: (path: string) => invoke<string>("abort_op", { path }),
 

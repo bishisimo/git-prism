@@ -3,8 +3,8 @@ use crate::git_ops;
 use crate::models::{
     AddGitignoreResult, AppSettings, BlamePayload, BranchComparePayload, BranchInfo,
     ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages, GrepPayload,
-    ProjectGitSummary, ProjectRef, PushOptions, RangeFilesPayload, ReflogEntry, RemoteInfo,
-    RepoOpState, TreeNode, WorkspaceScan,
+    ProjectGitSummary, ProjectRef, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry,
+    RemoteInfo, RepoOpState, TreeNode, WorkspaceScan,
 };
 use crate::settings;
 use crate::workspace;
@@ -236,6 +236,20 @@ pub async fn cherry_pick(path: String, hashes: Vec<String>) -> Result<CherryPick
 }
 
 #[tauri::command]
+pub async fn start_rebase(
+    path: String,
+    upstream: String,
+    onto: Option<String>,
+) -> Result<RebaseResult, String> {
+    tokio::task::spawn_blocking(move || {
+        git_ops::start_rebase(&path_buf(&path), &upstream, onto.as_deref())
+    })
+    .await
+    .map_err(|e| format!("rebase 任务失败：{e}"))?
+    .map_err(String::from)
+}
+
+#[tauri::command]
 pub async fn cherry_pick_abort(path: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || git_ops::cherry_pick_abort(&path_buf(&path)))
         .await
@@ -377,8 +391,8 @@ pub fn mark_resolved(path: String, files: Vec<String>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn continue_op(path: String) -> Result<String, String> {
-    git_ops::continue_op(&path_buf(&path)).map_err(String::from)
+pub fn continue_op(path: String, message: Option<String>) -> Result<String, String> {
+    git_ops::continue_op_with_message(&path_buf(&path), message.as_deref()).map_err(String::from)
 }
 
 #[tauri::command]

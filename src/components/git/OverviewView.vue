@@ -6,7 +6,8 @@ const store = useAppStore();
 
 function statusLabel(p: ProjectRef) {
   const s = p.summary;
-  if (s.conflicted) return "conflict";
+  if (s.conflicted) return s.op && s.op !== "none" ? `conflict · ${s.op}` : "conflict";
+  if (s.op && s.op !== "none") return s.op;
   if (!s.dirty && !s.ahead && !s.behind) return "clean";
   const parts: string[] = [];
   if (s.dirty) parts.push(`dirty ${s.stagedCount + s.unstagedCount}`);
@@ -17,7 +18,7 @@ function statusLabel(p: ProjectRef) {
 
 function statusClass(p: ProjectRef) {
   const s = p.summary;
-  if (s.conflicted) return "danger";
+  if (s.conflicted || (s.op && s.op !== "none")) return "danger";
   if (!s.dirty && !s.ahead && !s.behind) return "ok";
   if (s.dirty || s.ahead) return "warn";
   return "sync";

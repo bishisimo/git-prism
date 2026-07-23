@@ -9,6 +9,8 @@ export interface ProjectGitSummary {
   upstream: string | null;
   /** e.g. origin */
   remoteShort: string | null;
+  /** `none` | `rebase` | `merge` | `cherry-pick` */
+  op?: string;
 }
 
 export interface ProjectRef {
@@ -64,6 +66,12 @@ export type ChangeSource =
       kind: "conflict";
       op: "rebase" | "merge" | "cherry-pick";
       stepLabel?: string;
+      onto?: string;
+      headName?: string;
+      currentHash?: string;
+      currentSubject?: string;
+      /** `none` | `conflict` | `edit` | `message` | `paused` */
+      stopReason?: string;
     };
 
 /** 由 source 推导，驱动头栏按钮与快捷键是否可用。 */
@@ -75,6 +83,8 @@ export interface ChangeCapabilities {
   canContinueOp: boolean;
   canAbortOp: boolean;
   canSkipOp: boolean;
+  /** Reword / squash message stop — continue needs a message. */
+  canEditOpMessage: boolean;
   canToggleDiffMode: boolean;
   canOpenEditor: boolean;
   canCopyPath: boolean;
@@ -141,6 +151,19 @@ export interface RepoOpState {
   op: string;
   stepLabel: string | null;
   conflictedFiles: string[];
+  onto?: string | null;
+  headName?: string | null;
+  currentHash?: string | null;
+  currentSubject?: string | null;
+  /** `none` | `conflict` | `edit` | `message` | `paused` */
+  stopReason?: string | null;
+}
+
+export interface RebaseResult {
+  /** `ok` | `conflict` */
+  status: string;
+  message: string;
+  conflict: boolean;
 }
 
 export interface ConflictStages {

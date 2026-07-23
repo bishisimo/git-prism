@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { NButton, NSpin, useDialog, useMessage } from "naive-ui";
+import { NButton, NInput, useDialog, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 
@@ -12,6 +12,8 @@ const store = useAppStore();
 const message = useMessage();
 const dialog = useDialog();
 const busy = ref(false);
+const messageDraft = ref("");
+const showMessage = ref(false);
 
 const session = computed(() => store.changeSession);
 const caps = computed(() => store.changeCapabilities);
@@ -21,14 +23,26 @@ const opLabel = computed(() => {
   return s.op;
 });
 
+const stopReason = computed(() => {
+  const s = session.value?.source;
+  if (!s || s.kind !== "conflict") return null;
+  return s.stopReason ?? null;
+});
+
 const unresolved = computed(
   () => session.value?.files.filter((f) => f.conflicted).length ?? 0,
 );
 
 const canMarkCurrent = computed(() => {
   const s = session.value;
-  if (!s?.selectedPath) return false;
+  if (!s?.selectedPath || !caps.value?.canMarkResolved) return false;
   return !!s.files.find((f) => f.path === s.selectedPath)?.conflicted;
+});
+
+const continueLabel = computed(() => {
+  if (stopReason.value === "edit") return "完成编辑并 Continue";
+  if (stopReason.value === "message") return "用说明 Continue";
+  return "Continue";
 });
 
 async function markResolved() {
@@ -52,7 +66,7 @@ async function markResolved() {
   }
 }
 
-async function continueOp() {
+async function doContinue(msg?: string | null) {
   const project = store.activeProject;
   if (!project || busy.value) return;
   if (unresolved.value > 0) {
@@ -61,8 +75,10 @@ async function continueOp() {
   }
   busy.value = true;
   try {
-    const msg = await api.continueOp(project.path);
-    message.success(msg || "已继续");
+    const out = await api.continueOp(project.path, msg ?? null);
+    message.success(out || "已继续");
+    showMessage.value = false;
+    messageDraft.value = "";
     emit("refreshed");
     const state = await api.repoOpState(project.path);
     if (state.op === "none") {
@@ -74,6 +90,26 @@ async function continueOp() {
   } finally {
     busy.value = false;
   }
+}
+
+function continueOp() {
+  if (caps.value?.canEditOpMessage || stopReason.value === "message") {
+    if (!showMessage.value) {
+      const s = session.value?.source;
+      messageDraft.value =
+        s && s.kind === "conflict" && s.currentSubject ? s.currentSubject : "";
+      showMessage.value = true;
+      return;
+    }
+    const text = messageDraft.value.trim();
+    if (!text) {
+      message.warning("请填写提交说明");
+      return;
+    }
+    void doContinue(text);
+    return;
+  }
+  void doContinue(null);
 }
 
 function abortOp() {
@@ -129,13 +165,21 @@ function skipRebase() {
   <div class="conflict-bar">
     <div class="info">
       <span class="op">{{ opLabel }}</span>
+      <span v-if="stopReason && stopReason !== 'conflict'" class="reason">{{
+        stopReason
+      }}</span>
       <span v-if="session?.meta.subtitle" class="sub">{{ session.meta.subtitle }}</span>
-      <span class="count" :class="{ done: unresolved === 0 }">
+      <span
+        v-if="stopReason === 'conflict' || unresolved > 0"
+        class="count"
+        :class="{ done: unresolved === 0 }"
+      >
         冲突 {{ unresolved }}
       </span>
     </div>
     <div class="actions">
       <NButton
+        v-if="caps?.canMarkResolved"
         size="small"
         :disabled="!canMarkCurrent"
         :loading="busy"
@@ -150,7 +194,7 @@ function skipRebase() {
         :loading="busy"
         @click="continueOp"
       >
-        Continue
+        {{ continueLabel }}
       </NButton>
       <NButton
         v-if="caps?.canSkipOp"
@@ -162,6 +206,29 @@ function skipRebase() {
       </NButton>
       <NButton size="small" quaternary :loading="busy" @click="abortOp">
         Abort
+      </NButton>
+    </div>
+  </div>
+  <div v-if="showMessage" class="message-panel">
+    <NInput
+      v-model:value="messageDraft"
+      type="textarea"
+      :autosize="{ minRows: 2, maxRows: 6 }"
+      placeholder="提交说明（reword / squash）"
+      :disabled="busy"
+    />
+    <div class="message-actions">
+      <NButton size="small" quaternary :disabled="busy" @click="showMessage = false">
+        取消
+      </NButton>
+      <NButton
+        size="small"
+        type="primary"
+        :loading="busy"
+        :disabled="!messageDraft.trim()"
+        @click="continueOp"
+      >
+        确认 Continue
       </NButton>
     </div>
   </div>
@@ -177,6 +244,23 @@ function skipRebase() {
   border-top: 1px solid var(--border);
   background: var(--bg-panel);
   flex-shrink: 0;
+  position: relative;
+}
+
+.message-panel {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.message-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .info {
@@ -193,6 +277,15 @@ function skipRebase() {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--danger);
+}
+
+.reason {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  padding: 1px 6px;
+  border-radius: 4px;
 }
 
 .sub {

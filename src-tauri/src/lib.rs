@@ -43,6 +43,7 @@ pub fn run() {
             commands::set_upstream,
             commands::update_branch,
             commands::cherry_pick,
+            commands::start_rebase,
             commands::cherry_pick_abort,
             commands::reset_to,
             commands::list_reflog,

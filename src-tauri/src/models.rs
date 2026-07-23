@@ -25,7 +25,7 @@ pub struct ProjectRef {
     pub summary: ProjectGitSummary,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectGitSummary {
     pub dirty: bool,
@@ -40,6 +40,29 @@ pub struct ProjectGitSummary {
     /// e.g. `origin`
     #[serde(default)]
     pub remote_short: Option<String>,
+    /// `none` | `rebase` | `merge` | `cherry-pick`
+    #[serde(default = "default_op_none")]
+    pub op: String,
+}
+
+fn default_op_none() -> String {
+    "none".into()
+}
+
+impl Default for ProjectGitSummary {
+    fn default() -> Self {
+        Self {
+            dirty: false,
+            staged_count: 0,
+            unstaged_count: 0,
+            conflicted: false,
+            ahead: 0,
+            behind: 0,
+            upstream: None,
+            remote_short: None,
+            op: "none".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,6 +149,30 @@ pub struct RepoOpState {
     pub op: String,
     pub step_label: Option<String>,
     pub conflicted_files: Vec<String>,
+    /// Rebase onto commit (short or name).
+    #[serde(default)]
+    pub onto: Option<String>,
+    /// Branch being rebased (e.g. `feature/login`).
+    #[serde(default)]
+    pub head_name: Option<String>,
+    /// Commit currently being applied / stopped on.
+    #[serde(default)]
+    pub current_hash: Option<String>,
+    #[serde(default)]
+    pub current_subject: Option<String>,
+    /// `none` | `conflict` | `edit` | `message`
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+}
+
+/// Result of starting `git rebase`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RebaseResult {
+    /// `ok` | `conflict`
+    pub status: String,
+    pub message: String,
+    pub conflict: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

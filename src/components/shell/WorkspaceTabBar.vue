@@ -21,7 +21,9 @@ function onRecentSelect(key: string) {
 
 function workspaceDirty(id: string) {
   const ws = store.workspaces.find((w) => w.id === id);
-  return ws?.projects.some((p) => p.summary.dirty || p.summary.conflicted) ?? false;
+  return ws?.projects.some(
+    (p) => p.summary.dirty || p.summary.conflicted || (p.summary.op && p.summary.op !== "none"),
+  ) ?? false;
 }
 </script>
 

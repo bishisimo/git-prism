@@ -9,6 +9,42 @@ import type { useAppStore } from "../stores/app";
 
 type AppStore = ReturnType<typeof useAppStore>;
 
+function opSessionTitle(source: Extract<ChangeSource, { kind: "conflict" }>): string {
+  const reason = source.stopReason;
+  if (reason === "edit") return `${source.op} · 编辑停顿`;
+  if (reason === "message") return `${source.op} · 编辑说明`;
+  if (reason === "conflict") return `${source.op} 冲突`;
+  if (reason === "paused") return `${source.op} 暂停`;
+  return `${source.op} 进行中`;
+}
+
+function opSessionSubtitle(
+  source: Extract<ChangeSource, { kind: "conflict" }>,
+  conflictCount: number,
+): string {
+  const parts: string[] = [];
+  if (source.headName && source.onto) {
+    parts.push(`${source.headName} → ${source.onto}`);
+  } else if (source.onto) {
+    parts.push(`onto ${source.onto}`);
+  }
+  if (source.stepLabel) parts.push(source.stepLabel);
+  if (source.currentHash) {
+    const subj = source.currentSubject ? ` ${source.currentSubject}` : "";
+    parts.push(`${source.currentHash}${subj}`);
+  }
+  if (source.stopReason === "edit") {
+    parts.push("修改后 Continue");
+  } else if (source.stopReason === "message") {
+    parts.push("填写说明后 Continue");
+  } else if (conflictCount > 0) {
+    parts.push(`${conflictCount} 个冲突 · 解决后 Continue`);
+  } else {
+    parts.push("可 Continue / Abort");
+  }
+  return parts.join(" · ");
+}
+
 function mapWorkingFiles(
   files: {
     path: string;
@@ -83,16 +119,25 @@ export async function loadWorkingTreeSession(
       kind: "conflict",
       op: op.op as "rebase" | "merge" | "cherry-pick",
       stepLabel: op.stepLabel ?? undefined,
+      onto: op.onto ?? undefined,
+      headName: op.headName ?? undefined,
+      currentHash: op.currentHash ?? undefined,
+      currentSubject: op.currentSubject ?? undefined,
+      stopReason: op.stopReason ?? undefined,
     };
     const meta: ChangeSessionMeta = {
-      title: `${op.op} 冲突`,
-      subtitle: op.stepLabel
-        ? `${op.stepLabel} · ${conflictCount} 个冲突`
-        : `${conflictCount} 个冲突文件 · 解决后 Continue`,
+      title: opSessionTitle(source),
+      subtitle: opSessionSubtitle(source, conflictCount),
       conflictCount,
     };
     const mode =
-      opts?.preferFocusOnConflict && conflictCount > 0 ? "focus" : undefined;
+      opts?.preferFocusOnConflict &&
+      (conflictCount > 0 ||
+        source.stopReason === "edit" ||
+        source.stopReason === "message" ||
+        source.stopReason === "paused")
+        ? "focus"
+        : undefined;
     store.openChangeSession(source, meta, files, {
       mode: mode ?? store.changeBrowserMode,
       selectedPath: store.changeSession?.selectedPath,

@@ -34,7 +34,13 @@ pub fn scan_workspace(root: &Path, scan_depth: u32) -> AppResult<WorkspaceScan> 
         "workspace"
     };
 
-    let workspace_files = list_workspace_files(&root, &project_paths)?;
+    // Workspace Files = orchestration layer at a multi-project root only.
+    // In single-project mode the root *is* the project; its children belong to Files.
+    let workspace_files = if kind == "workspace" {
+        list_workspace_files(&root, &project_paths)?
+    } else {
+        Vec::new()
+    };
 
     Ok(WorkspaceScan {
         id: Uuid::new_v4().to_string(),
@@ -112,6 +118,8 @@ pub fn summarize_git(path: &Path) -> AppResult<ProjectGitSummary> {
     let mut staged = 0u32;
     let mut unstaged = 0u32;
 
+    summary.op = detect_op_kind(path);
+
     for line in porcelain.lines() {
         if let Some(rest) = line.strip_prefix("## ") {
             parse_branch_tracking(rest, &mut summary);
@@ -138,8 +146,30 @@ pub fn summarize_git(path: &Path) -> AppResult<ProjectGitSummary> {
 
     summary.staged_count = staged;
     summary.unstaged_count = unstaged;
-    summary.dirty = staged > 0 || unstaged > 0 || summary.conflicted;
+    // In-progress ops count as dirty so the sidebar stays noticeable.
+    summary.dirty = staged > 0 || unstaged > 0 || summary.conflicted || summary.op != "none";
     Ok(summary)
+}
+
+fn detect_op_kind(path: &Path) -> String {
+    let Ok(gd) = run_git(path, &["rev-parse", "--git-dir"]) else {
+        return "none".into();
+    };
+    let gd = PathBuf::from(gd.trim());
+    let gd = if gd.is_absolute() {
+        gd
+    } else {
+        path.join(gd)
+    };
+    if gd.join("rebase-merge").is_dir() || gd.join("rebase-apply").is_dir() {
+        "rebase".into()
+    } else if gd.join("MERGE_HEAD").exists() {
+        "merge".into()
+    } else if gd.join("CHERRY_PICK_HEAD").exists() {
+        "cherry-pick".into()
+    } else {
+        "none".into()
+    }
 }
 
 fn parse_branch_tracking(header: &str, summary: &mut ProjectGitSummary) {
@@ -182,13 +212,12 @@ fn list_workspace_files(root: &Path, project_paths: &HashSet<PathBuf>) -> AppRes
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
+        if name.starts_with('.') || name == "node_modules" || name == "target" || name == "dist" {
             continue;
         }
         if project_paths.contains(&path) {
             continue;
         }
-        // Skip if path is inside a project (shouldn't for depth-1 listing)
         files.push(FileEntry {
             name,
             path: path.to_string_lossy().to_string(),

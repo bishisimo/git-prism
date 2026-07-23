@@ -3,7 +3,8 @@ use crate::git_cli::{current_branch, is_git_toplevel, run_git, run_git_ok_codes,
 use crate::models::{
     AddGitignoreResult, BlameCommitInfo, BlamePayload, BlameRange, BranchInfo, ChangeFile,
     ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages, GrepHit,
-    GrepPayload, PushOptions, RangeFilesPayload, ReflogEntry, RemoteInfo, RepoOpState, TreeNode,
+    GrepPayload, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteInfo,
+    RepoOpState, TreeNode,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -561,12 +562,12 @@ fn path_exists_under_git(git_dir: &Path, rel: &str) -> bool {
 /// Detect in-progress rebase / merge / cherry-pick and list conflicted paths.
 pub fn repo_op_state(path: &Path) -> AppResult<RepoOpState> {
     let gd = git_dir(path)?;
-    let (op, step_label) = if path_exists_under_git(&gd, "rebase-merge")
-        || path_exists_under_git(&gd, "rebase-apply")
-    {
-        let label = fs::read_to_string(gd.join("rebase-merge/msgnum"))
+    let rebase_merge = gd.join("rebase-merge");
+    let rebase_apply = gd.join("rebase-apply");
+    let (op, step_label) = if rebase_merge.is_dir() || rebase_apply.is_dir() {
+        let label = fs::read_to_string(rebase_merge.join("msgnum"))
             .ok()
-            .zip(fs::read_to_string(gd.join("rebase-merge/end")).ok())
+            .zip(fs::read_to_string(rebase_merge.join("end")).ok())
             .map(|(a, b)| format!("rebase {}/{}", a.trim(), b.trim()));
         ("rebase".into(), label)
     } else if path_exists_under_git(&gd, "MERGE_HEAD") {
@@ -598,11 +599,243 @@ pub fn repo_op_state(path: &Path) -> AppResult<RepoOpState> {
         files
     };
 
+    let mut onto = None;
+    let mut head_name = None;
+    let mut current_hash = None;
+    let mut current_subject = None;
+    let mut stop_reason = None;
+
+    if op == "rebase" && rebase_merge.is_dir() {
+        onto = read_rebase_onto(path, &rebase_merge);
+        head_name = fs::read_to_string(rebase_merge.join("head-name"))
+            .ok()
+            .map(|s| strip_heads_prefix(s.trim()))
+            .filter(|s| !s.is_empty());
+        current_hash = read_rebase_current_hash(path, &gd, &rebase_merge);
+        if let Some(ref hash) = current_hash {
+            current_subject = run_git(path, &["log", "-1", "--format=%s", hash])
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+        }
+        stop_reason = Some(detect_rebase_stop_reason(&rebase_merge, &conflicted_files));
+    } else if op == "merge" || op == "cherry-pick" {
+        stop_reason = Some(if conflicted_files.is_empty() {
+            "none".into()
+        } else {
+            "conflict".into()
+        });
+        if op == "cherry-pick" {
+            current_hash = run_git(path, &["rev-parse", "--short", "CHERRY_PICK_HEAD"])
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if let Some(ref hash) = current_hash {
+                current_subject = run_git(path, &["log", "-1", "--format=%s", hash])
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+            }
+        }
+    }
+
     Ok(RepoOpState {
         op,
         step_label,
         conflicted_files,
+        onto,
+        head_name,
+        current_hash,
+        current_subject,
+        stop_reason,
     })
+}
+
+fn strip_heads_prefix(name: &str) -> String {
+    name.strip_prefix("refs/heads/")
+        .unwrap_or(name)
+        .to_string()
+}
+
+fn read_rebase_onto(path: &Path, rebase_merge: &Path) -> Option<String> {
+    let raw = fs::read_to_string(rebase_merge.join("onto")).ok()?;
+    let onto = raw.trim();
+    if onto.is_empty() {
+        return None;
+    }
+    if let Ok(name) = run_git(path, &["name-rev", "--name-only", "--no-undefined", onto]) {
+        let n = name.trim();
+        if !n.is_empty() && n != "undefined" {
+            return Some(n.to_string());
+        }
+    }
+    run_git(path, &["rev-parse", "--short", onto])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| Some(onto.to_string()))
+}
+
+fn read_rebase_current_hash(path: &Path, gd: &Path, rebase_merge: &Path) -> Option<String> {
+    if let Ok(h) = run_git(path, &["rev-parse", "--short", "REBASE_HEAD"]) {
+        let t = h.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    let stopped = fs::read_to_string(rebase_merge.join("stopped-sha"))
+        .ok()
+        .or_else(|| fs::read_to_string(gd.join("rebase-apply/original-commit")).ok())?;
+    let full = stopped.trim();
+    if full.is_empty() {
+        return None;
+    }
+    run_git(path, &["rev-parse", "--short", full])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| Some(full.chars().take(7).collect()))
+}
+
+fn detect_rebase_stop_reason(rebase_merge: &Path, conflicted: &[String]) -> String {
+    if !conflicted.is_empty() {
+        return "conflict".into();
+    }
+    // `amend` is present when stopped for an `edit` step.
+    if rebase_merge.join("amend").exists() {
+        return "edit".into();
+    }
+    // Message file without conflicts usually means reword / squash / fixup message stop.
+    if rebase_merge.join("message").exists() {
+        return "message".into();
+    }
+    "paused".into()
+}
+
+/// 将当前分支变基到 `upstream`；可选 `--onto`。
+pub fn start_rebase(
+    path: &Path,
+    upstream: &str,
+    onto: Option<&str>,
+) -> AppResult<RebaseResult> {
+    let upstream = upstream.trim();
+    if upstream.is_empty() {
+        return Err(AppError::msg("请指定变基目标分支或提交"));
+    }
+    if upstream.contains("..") || upstream.starts_with('-') {
+        return Err(AppError::msg(format!("非法变基目标：{upstream}")));
+    }
+
+    let state = repo_op_state(path)?;
+    if state.op != "none" {
+        return Err(AppError::msg(format!(
+            "当前已有未完成的 {}，请先 Continue / Abort",
+            state.op
+        )));
+    }
+    if working_tree_dirty(path)? {
+        return Err(AppError::msg(
+            "工作区有未提交改动，请先提交、贮藏或丢弃后再变基",
+        ));
+    }
+
+    run_git(path, &["rev-parse", "--verify", upstream]).map_err(|e| {
+        AppError::msg(format!("无法解析变基目标「{upstream}」：{e}"))
+    })?;
+
+    if let Some(onto_ref) = onto.map(str::trim).filter(|s| !s.is_empty()) {
+        if onto_ref.contains("..") || onto_ref.starts_with('-') {
+            return Err(AppError::msg(format!("非法 onto 目标：{onto_ref}")));
+        }
+        run_git(path, &["rev-parse", "--verify", onto_ref]).map_err(|e| {
+            AppError::msg(format!("无法解析 onto「{onto_ref}」：{e}"))
+        })?;
+    }
+
+    let branch = current_branch(path).unwrap_or_else(|| "HEAD".into());
+    let onto_owned = onto
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut args: Vec<&str> = vec!["rebase"];
+    if let Some(ref onto_ref) = onto_owned {
+        args.push("--onto");
+        args.push(onto_ref.as_str());
+    }
+    args.push(upstream);
+
+    match run_git(path, &args) {
+        Ok(_) => {
+            invalidate_status_cache(path);
+            let target = onto_owned.as_deref().unwrap_or(upstream);
+            Ok(RebaseResult {
+                status: "ok".into(),
+                message: format!("已将 {branch} 变基到 {target}"),
+                conflict: false,
+            })
+        }
+        Err(e) => {
+            invalidate_status_cache(path);
+            let after = repo_op_state(path).unwrap_or(RepoOpState {
+                op: "none".into(),
+                step_label: None,
+                conflicted_files: Vec::new(),
+                onto: None,
+                head_name: None,
+                current_hash: None,
+                current_subject: None,
+                stop_reason: None,
+            });
+            if after.op == "rebase" {
+                let step = after
+                    .step_label
+                    .as_deref()
+                    .map(|s| format!("（{s}）"))
+                    .unwrap_or_default();
+                Ok(RebaseResult {
+                    status: "conflict".into(),
+                    message: format!(
+                        "变基 {branch} → {upstream} 时暂停{step}：{e}。请到 Changes 解决后 Continue，或 Abort。"
+                    ),
+                    conflict: true,
+                })
+            } else {
+                Err(AppError::msg(format!("变基失败：{e}")))
+            }
+        }
+    }
+}
+
+/// Continue with an optional commit message (reword / squash message stops).
+pub fn continue_op_with_message(path: &Path, message: Option<&str>) -> AppResult<String> {
+    let state = repo_op_state(path)?;
+    if state.op == "rebase" {
+        if let Some(msg) = message.map(str::trim).filter(|s| !s.is_empty()) {
+            let gd = git_dir(path)?;
+            let msg_path = gd.join("COMMIT_EDITMSG");
+            fs::write(&msg_path, format!("{msg}\n"))
+                .map_err(|e| AppError::msg(format!("无法写入提交说明：{e}")))?;
+            // Point editor at a no-op that keeps COMMIT_EDITMSG content.
+            let out = run_git(
+                path,
+                &[
+                    "-c",
+                    "core.editor=true",
+                    "-c",
+                    "sequence.editor=true",
+                    "rebase",
+                    "--continue",
+                ],
+            )?;
+            invalidate_status_cache(path);
+            return Ok(if out.trim().is_empty() {
+                "rebase continue 完成".into()
+            } else {
+                out
+            });
+        }
+    }
+    continue_op(path)
 }
 
 fn read_stage_blob(path: &Path, stage: u8, file: &str) -> Option<String> {

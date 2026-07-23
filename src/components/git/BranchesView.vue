@@ -86,6 +86,7 @@ const compareInfos = ref<CompareRefInfo[]>([]);
 const pickedHashes = ref<string[]>([]);
 const pickAnchorIndex = ref<number | null>(null);
 const picking = ref(false);
+const rebasing = ref(false);
 
 const commitMenuShow = ref(false);
 const commitMenuX = ref(0);
@@ -469,6 +470,47 @@ async function runCherryPick(hashes: string[]) {
   }
 }
 
+function confirmRebaseOnto(branch: BranchInfo) {
+  const project = store.activeProject;
+  if (!project || branch.isCurrent || rebasing.value) return;
+  const current = currentBranchName.value;
+  const target = branch.name;
+  dialog.warning({
+    title: "变基当前分支",
+    content: `将把当前分支「${current}」变基到「${target}」上。\n\n这会改写当前分支的提交历史；若已推送过，之后可能需要 force-with-lease 推送。工作区须干净。`,
+    positiveText: "变基",
+    negativeText: "取消",
+    onPositiveClick: () => runRebase(target),
+  });
+}
+
+async function runRebase(upstream: string) {
+  const project = store.activeProject;
+  if (!project || rebasing.value) return;
+  rebasing.value = true;
+  try {
+    const result = await api.startRebase(project.path, upstream);
+    if (result.conflict) {
+      message.warning(result.message);
+      await store.refreshActiveProject();
+      store.setMainView("changes");
+      try {
+        await loadWorkingTreeSession(store, { preferFocusOnConflict: true });
+      } catch (e) {
+        message.error(String(e));
+      }
+      return;
+    }
+    message.success(result.message);
+    await reload();
+    await store.refreshActiveProject();
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    rebasing.value = false;
+  }
+}
+
 const menuOptions = computed<DropdownOption[]>(() => {
   const branch = menuBranch.value;
   if (!branch) return [];
@@ -480,12 +522,22 @@ const menuOptions = computed<DropdownOption[]>(() => {
   opts.push({ type: "divider", key: "d0" });
   if (branch.isRemote) {
     opts.push({ label: "拉取最新", key: "update", disabled: updating.value });
+    opts.push({
+      label: `变基当前分支到「${branch.name}」上…`,
+      key: "rebase",
+      disabled: rebasing.value || picking.value || resetting.value,
+    });
     opts.push({ label: "从此创建新分支…", key: "new-from" });
     opts.push({ label: "设为当前分支上游…", key: "use-as-upstream" });
     return opts;
   }
   if (!branch.isCurrent) {
     opts.push({ label: "切换到此分支…", key: "checkout" });
+    opts.push({
+      label: `变基当前分支到「${branch.name}」上…`,
+      key: "rebase",
+      disabled: rebasing.value || picking.value || resetting.value,
+    });
   } else {
     opts.push({ label: "当前分支", key: "current", disabled: true });
   }
@@ -743,6 +795,7 @@ function onMenuSelect(key: string | number) {
     return;
   }
   if (key === "checkout") checkout(branch.name);
+  if (key === "rebase") confirmRebaseOnto(branch);
   if (key === "new-from") openCreate(branch.name);
   if (key === "rename") openRename(branch);
   if (key === "update") void runUpdateBranch(branch);

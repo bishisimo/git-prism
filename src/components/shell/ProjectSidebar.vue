@@ -11,7 +11,9 @@ const addShow = ref(false);
 
 function statusText(p: ProjectRef) {
   const s = p.summary;
-  if (s.conflicted) return "!";
+  const op = s.op && s.op !== "none" ? s.op : null;
+  if (s.conflicted) return op ? `! ${op}` : "!";
+  if (op) return op;
   const parts: string[] = [];
   if (s.dirty) {
     const n = s.stagedCount + s.unstagedCount;
@@ -24,7 +26,7 @@ function statusText(p: ProjectRef) {
 }
 
 function statusClass(p: ProjectRef) {
-  if (p.summary.conflicted) return "danger";
+  if (p.summary.conflicted || (p.summary.op && p.summary.op !== "none")) return "danger";
   if (p.summary.dirty || p.summary.ahead) return "warn";
   if (p.summary.behind) return "sync";
   return "clean";
