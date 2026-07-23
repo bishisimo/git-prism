@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   NButton,
   NCheckbox,
+  NDropdown,
   NIcon,
   NInput,
   NRadioButton,
@@ -12,6 +13,7 @@ import {
   useDialog,
   useMessage,
 } from "naive-ui";
+import type { DropdownOption } from "naive-ui";
 import { DocumentOutline } from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
@@ -22,9 +24,16 @@ import MergePane from "./MergePane.vue";
 import CommitBar from "./CommitBar.vue";
 import ConflictActionBar from "./ConflictActionBar.vue";
 import ChangeFileTree from "./ChangeFileTree.vue";
+import type { ChangeContextTarget } from "./ChangeFileTree.vue";
 import { buildChangeTree } from "../../utils/changeGroups";
 import { useDragWidth } from "../../composables/useDragWidth";
 import { navFiles, useChangeDiff } from "../../composables/useChangeDiff";
+import {
+  drillRangeCommit,
+  openQueuedCommit,
+  returnToRangeSession,
+} from "../../utils/changeSession";
+import type { CommitItem } from "../../types";
 
 const props = withDefaults(
   defineProps<{
@@ -53,6 +62,63 @@ const { width: listWidth, onHandleDown: onListResize } = useDragWidth(320, {
 });
 
 const { diffText, diffLoading, selectedEntry } = useChangeDiff();
+const diffPaneRef = ref<{
+  goHunk: (d: number) => void;
+  openDiffSearch: () => void;
+} | null>(null);
+
+const canStageHunk = computed(
+  () =>
+    sourceKind.value === "workingTree" &&
+    !!selectedEntry.value &&
+    !selectedEntry.value.conflicted &&
+    !selectedEntry.value.staged &&
+    selectedEntry.value.status !== "U",
+);
+
+const canUnstageHunk = computed(
+  () =>
+    sourceKind.value === "workingTree" &&
+    !!selectedEntry.value?.staged &&
+    !selectedEntry.value.conflicted,
+);
+
+const showRangeCommits = computed(
+  () => sourceKind.value === "range" && (session.value?.rangeCommits.length ?? 0) > 0,
+);
+
+const canReturnToRange = computed(() => !!session.value?.returnToRange);
+
+const queueInfo = computed(() => {
+  const s = session.value;
+  if (!s?.commitQueue.length || s.source.kind !== "commit") return null;
+  return {
+    index: s.commitQueueIndex,
+    total: s.commitQueue.length,
+    canPrev: s.commitQueueIndex > 0,
+    canNext: s.commitQueueIndex < s.commitQueue.length - 1,
+  };
+});
+
+async function onDrillCommit(c: CommitItem) {
+  try {
+    await drillRangeCommit(store, c);
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+function onReturnToRange() {
+  returnToRangeSession(store);
+}
+
+async function onQueueNav(delta: number) {
+  try {
+    await openQueuedCommit(store, delta);
+  } catch (e) {
+    message.error(String(e));
+  }
+}
 
 const listMode = ref<"directory" | "flat">("directory");
 const showIgnored = ref(false);
@@ -64,6 +130,21 @@ const sectionCollapsed = ref<Record<string, boolean>>({
   ignored: true,
 });
 const loading = ref(false);
+
+type MenuSection = "staged" | "unstaged" | "untracked" | "ignored";
+
+type MenuTarget = {
+  section: MenuSection;
+  kind: "file" | "dir";
+  path: string;
+  files: ChangeFile[];
+  isDir: boolean;
+};
+
+const menuShow = ref(false);
+const menuX = ref(0);
+const menuY = ref(0);
+const menuTarget = ref<MenuTarget | null>(null);
 
 const session = computed(() => store.changeSession);
 const caps = computed(() => store.changeCapabilities);
@@ -334,6 +415,167 @@ function discardFiles(list: ChangeFileEntry[], label: string) {
   });
 }
 
+async function addToGitignore(path: string, isDir: boolean) {
+  const project = store.activeProject;
+  if (!project) return;
+  try {
+    const res = await api.addToGitignore(project.path, path, isDir);
+    if (res.alreadyExisted) {
+      message.info(`已在 .gitignore 中：${res.pattern}`);
+    } else {
+      message.success(`已添加 ${res.pattern}`);
+    }
+    emit("refreshed");
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+const menuOptions = computed<DropdownOption[]>(() => {
+  const t = menuTarget.value;
+  if (!t) return [];
+  const opts: DropdownOption[] = [];
+  const isDir = t.kind === "dir" || t.isDir;
+  const emptyDir = isDir && t.files.length === 0;
+
+  if (t.section === "untracked") {
+    opts.push({
+      label: isDir ? "添加到 .gitignore（目录）" : "添加到 .gitignore",
+      key: "gitignore",
+    });
+    if (caps.value?.canStage) {
+      opts.push({
+        label: isDir ? "Stage 全部" : "Stage",
+        key: "stage",
+        disabled: emptyDir,
+      });
+    }
+  } else if (t.section === "unstaged") {
+    if (caps.value?.canStage) {
+      opts.push({
+        label: isDir ? "Stage 全部" : "Stage",
+        key: "stage",
+        disabled: emptyDir,
+      });
+    }
+    if (caps.value?.canDiscard) {
+      opts.push({
+        label: isDir ? "丢弃全部" : "丢弃更改",
+        key: "discard",
+        disabled: emptyDir,
+      });
+    }
+  } else if (t.section === "staged") {
+    if (caps.value?.canStage) {
+      opts.push({
+        label: isDir ? "Unstage 全部" : "Unstage",
+        key: "unstage",
+        disabled: emptyDir,
+      });
+    }
+  }
+
+  if (opts.length) {
+    opts.push({ type: "divider", key: "d-del" });
+  }
+  opts.push({
+    label: isDir ? "删除文件夹" : "删除文件",
+    key: "delete",
+  });
+  return opts;
+});
+
+function isMenuSection(key: SectionKey): key is MenuSection {
+  return (
+    key === "staged" ||
+    key === "unstaged" ||
+    key === "untracked" ||
+    key === "ignored"
+  );
+}
+
+function openContext(section: SectionKey, payload: ChangeContextTarget) {
+  if (sourceKind.value !== "workingTree" && sourceKind.value !== "conflict") {
+    return;
+  }
+  if (!isMenuSection(section)) return;
+
+  menuTarget.value = {
+    section,
+    kind: payload.kind,
+    path: payload.path,
+    files: payload.files,
+    isDir: payload.isDir,
+  };
+  if (payload.kind === "file" && payload.files[0] && !payload.files[0].isDir) {
+    selectFile(payload.files[0]);
+  }
+
+  menuX.value = payload.event.clientX;
+  menuY.value = payload.event.clientY;
+  menuShow.value = true;
+}
+
+function onFlatContext(e: MouseEvent, section: SectionKey, f: ChangeFileEntry) {
+  e.preventDefault();
+  openContext(section, {
+    event: e,
+    kind: "file",
+    path: f.path,
+    files: [toChangeFile(f)],
+    isDir: !!f.isDir,
+  });
+}
+
+function deletePathsConfirm(t: MenuTarget) {
+  const isDir = t.kind === "dir" || t.isDir;
+  const paths = isDir
+    ? [t.path]
+    : [...new Set(t.files.map((f) => f.path))];
+  if (!paths.length) return;
+
+  const label = isDir
+    ? `文件夹 ${t.path}`
+    : paths.length === 1
+      ? paths[0]
+      : `${paths.length} 个文件`;
+
+  dialog.error({
+    title: isDir ? "删除文件夹" : "删除文件",
+    content: `确定删除 ${label}？此操作不可撤销。`,
+    positiveText: "删除",
+    negativeText: "取消",
+    onPositiveClick: async () => {
+      const project = store.activeProject;
+      if (!project) return;
+      try {
+        await api.deletePaths(project.path, paths);
+        message.success(isDir ? "已删除文件夹" : "已删除");
+        emit("refreshed");
+      } catch (e) {
+        message.error(String(e));
+      }
+    },
+  });
+}
+
+function onMenuSelect(key: string | number) {
+  const t = menuTarget.value;
+  menuShow.value = false;
+  if (!t) return;
+  if (key === "gitignore") {
+    void addToGitignore(t.path, t.kind === "dir" || t.isDir);
+  } else if (key === "stage") {
+    void applyStage(t.files, true);
+  } else if (key === "unstage") {
+    void applyStage(t.files, false);
+  } else if (key === "discard") {
+    discardFiles(t.files, t.path);
+  } else if (key === "delete") {
+    deletePathsConfirm(t);
+  }
+}
+
 async function copyPath() {
   const p = session.value?.selectedPath;
   if (!p || !caps.value?.canCopyPath) return;
@@ -450,10 +692,14 @@ function onKeydown(e: KeyboardEvent) {
       t.tagName === "TEXTAREA" ||
       t.isContentEditable);
 
-  // ⌘/Ctrl+F：打开并聚焦文件搜索（覆盖浏览器默认查找）
+  // ⌘/Ctrl+F：文件搜索；⌘/Ctrl+Shift+F：Diff 正文搜索
   if ((e.metaKey || e.ctrlKey) && (e.key === "f" || e.key === "F")) {
     e.preventDefault();
-    void focusSearch(true);
+    if (e.shiftKey) {
+      diffPaneRef.value?.openDiffSearch();
+    } else {
+      void focusSearch(true);
+    }
     return;
   }
 
@@ -505,6 +751,26 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === "2" && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
     setDiffMode("side-by-side");
+    return;
+  }
+  if (e.key === "n" && !e.metaKey && !e.ctrlKey) {
+    e.preventDefault();
+    diffPaneRef.value?.goHunk(1);
+    return;
+  }
+  if (e.key === "p" && !e.metaKey && !e.ctrlKey) {
+    e.preventDefault();
+    diffPaneRef.value?.goHunk(-1);
+    return;
+  }
+  if (e.key === "," && !e.metaKey && !e.ctrlKey && queueInfo.value?.canPrev) {
+    e.preventDefault();
+    void onQueueNav(-1);
+    return;
+  }
+  if (e.key === "." && !e.metaKey && !e.ctrlKey && queueInfo.value?.canNext) {
+    e.preventDefault();
+    void onQueueNav(1);
     return;
   }
   if (e.key === "j" || e.key === "]" || (e.key === "ArrowDown" && e.altKey)) {
@@ -565,6 +831,37 @@ defineExpose({ showIgnored, loading });
         </div>
       </div>
       <div class="chrome-right">
+        <div v-if="queueInfo" class="nav">
+          <NButton
+            size="tiny"
+            quaternary
+            :disabled="!queueInfo.canPrev"
+            title="上一提交 ,"
+            @click="onQueueNav(-1)"
+          >
+            ⟨提交
+          </NButton>
+          <span class="nav-idx">
+            {{ queueInfo.index + 1 }}/{{ queueInfo.total }}
+          </span>
+          <NButton
+            size="tiny"
+            quaternary
+            :disabled="!queueInfo.canNext"
+            title="下一提交 ."
+            @click="onQueueNav(1)"
+          >
+            提交⟩
+          </NButton>
+        </div>
+        <NButton
+          v-if="canReturnToRange"
+          size="tiny"
+          secondary
+          @click="onReturnToRange"
+        >
+          返回 Range
+        </NButton>
         <div class="nav">
           <NButton
             size="tiny"
@@ -609,7 +906,7 @@ defineExpose({ showIgnored, loading });
       </div>
     </header>
 
-    <div class="body">
+    <div class="body" :class="{ 'with-range': showRangeCommits }">
       <div class="file-pane">
         <div class="search-bar">
           <NInput
@@ -685,6 +982,7 @@ defineExpose({ showIgnored, loading });
                     class="row"
                     :class="{ selected: isSelected(f), conflict: f.conflicted }"
                     @click="selectFile(f)"
+                    @contextmenu="onFlatContext($event, section.key, f)"
                   >
                     <NCheckbox
                       v-if="section.showCheckbox"
@@ -727,6 +1025,7 @@ defineExpose({ showIgnored, loading });
                   @toggle-files="(files, checked) => applyStage(files, checked)"
                   @discard="(file) => discardFiles([file], file.path)"
                   @toggle-dir="toggleDir"
+                  @contextmenu="(payload) => openContext(section.key, payload)"
                 />
               </template>
             </div>
@@ -739,16 +1038,37 @@ defineExpose({ showIgnored, loading });
 
       <div class="splitter" title="拖拽调整列表宽度" @mousedown="onListResize" />
 
+      <aside v-if="showRangeCommits" class="range-commits">
+        <div class="range-head">Commits · {{ session.rangeCommits.length }}</div>
+        <button
+          v-for="c in session.rangeCommits"
+          :key="c.hash"
+          type="button"
+          class="range-commit"
+          :title="c.subject"
+          @click="onDrillCommit(c)"
+        >
+          <span class="rh">{{ c.shortHash }}</span>
+          <span class="rs">{{ c.subject }}</span>
+        </button>
+      </aside>
+
       <MergePane
         v-if="selectedEntry?.conflicted && (sourceKind === 'conflict' || isConflictView)"
         :file="session.selectedPath"
+        @resolved="emit('refreshed')"
       />
       <DiffPane
         v-else
+        ref="diffPaneRef"
         :file="session.selectedPath"
         :text="diffText"
         :loading="diffLoading"
         :side-by-side="store.settings.diffMode === 'side-by-side'"
+        :can-stage-hunk="canStageHunk"
+        :can-unstage-hunk="canUnstageHunk"
+        @staged="emit('refreshed')"
+        @update:ignore-whitespace="emit('refreshed')"
       />
     </div>
 
@@ -763,6 +1083,18 @@ defineExpose({ showIgnored, loading });
     />
   </div>
   <div v-else class="empty-session">未打开变更浏览</div>
+
+  <NDropdown
+    placement="bottom-start"
+    trigger="manual"
+    :x="menuX"
+    :y="menuY"
+    :show="menuShow"
+    :options="menuOptions"
+    :on-select="onMenuSelect"
+    @clickoutside="menuShow = false"
+    @update:show="(v: boolean) => (menuShow = v)"
+  />
 </template>
 
 <style scoped>
@@ -858,6 +1190,57 @@ defineExpose({ showIgnored, loading });
   display: grid;
   grid-template-columns: var(--list-w, 320px) 3px 1fr;
   overflow: hidden;
+}
+
+.body.with-range {
+  grid-template-columns: var(--list-w, 320px) 3px 200px 1fr;
+}
+
+.range-commits {
+  overflow: auto;
+  border-right: 1px solid var(--border);
+  background: var(--bg-panel);
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.range-head {
+  padding: 4px 12px 8px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.range-commit {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 6px 12px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.range-commit:hover {
+  background: var(--bg-hover);
+}
+
+.rh {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.rs {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .file-pane {

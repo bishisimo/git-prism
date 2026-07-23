@@ -1,5 +1,5 @@
 use crate::error::{AppError, AppResult};
-use crate::git_cli::{current_branch, is_git_toplevel, run_git};
+use crate::git_cli::{current_branch, is_git_toplevel, run_git, run_git_with_stdin};
 use crate::models::{
     AddGitignoreResult, BlameCommitInfo, BlamePayload, BlameRange, BranchInfo, ChangeFile,
     ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages, PushOptions,
@@ -385,6 +385,7 @@ pub fn get_commit_file_diff(
     hash: &str,
     file: &str,
     parent_index: Option<u32>,
+    ignore_whitespace: bool,
 ) -> AppResult<String> {
     let hash = hash.trim();
     let file = file.trim();
@@ -393,16 +394,28 @@ pub fn get_commit_file_diff(
     }
     let parents = commit_parents(path, hash)?;
     if parents.is_empty() {
-        return run_git(path, &["show", "--no-color", "--format=", hash, "--", file]);
+        let mut args: Vec<&str> = vec!["show", "--no-color", "--format="];
+        if ignore_whitespace {
+            args.push("--ignore-all-space");
+        }
+        args.push(hash);
+        args.push("--");
+        args.push(file);
+        return run_git(path, &args);
     }
     let idx = parent_index.unwrap_or(0) as usize;
     let parent = parents
         .get(idx)
         .ok_or_else(|| AppError::msg(format!("parent index {idx} 超出范围")))?;
-    run_git(
-        path,
-        &["diff", "--no-color", parent, hash, "--", file],
-    )
+    let mut args: Vec<&str> = vec!["diff", "--no-color"];
+    if ignore_whitespace {
+        args.push("--ignore-all-space");
+    }
+    args.push(parent.as_str());
+    args.push(hash);
+    args.push("--");
+    args.push(file);
+    run_git(path, &args)
 }
 
 /// Aggregate files for `base...head` (merge-base three-dot).
@@ -426,7 +439,53 @@ pub fn list_range_files(path: &Path, base: &str, head: &str) -> AppResult<RangeF
     })
 }
 
-pub fn get_range_file_diff(path: &Path, base: &str, head: &str, file: &str) -> AppResult<String> {
+/// 列出 `base...head` 上的提交（旧→新），用于 Range 侧栏。
+pub fn list_range_commits(path: &Path, base: &str, head: &str) -> AppResult<Vec<CommitItem>> {
+    let base = base.trim();
+    let head = head.trim();
+    if base.is_empty() || head.is_empty() {
+        return Err(AppError::msg("base/head 为空"));
+    }
+    let range = format!("{base}...{head}");
+    let fmt = "%H%x1f%h%x1f%s%x1f%an%x1f%cr%x1f%P";
+    let format_arg = format!("--format={fmt}");
+    let raw = run_git(
+        path,
+        &["log", "--reverse", "--no-color", &format_arg, &range],
+    )?;
+    let mut items = Vec::new();
+    for line in raw.lines() {
+        let parts: Vec<&str> = line.split('\u{1f}').collect();
+        if parts.len() < 5 {
+            continue;
+        }
+        let parents = if parts.len() > 5 && !parts[5].is_empty() {
+            parts[5]
+                .split_whitespace()
+                .map(|s| s.to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        items.push(CommitItem {
+            hash: parts[0].to_string(),
+            short_hash: parts[1].to_string(),
+            subject: parts[2].to_string(),
+            author: parts[3].to_string(),
+            relative_time: parts[4].to_string(),
+            parents,
+        });
+    }
+    Ok(items)
+}
+
+pub fn get_range_file_diff(
+    path: &Path,
+    base: &str,
+    head: &str,
+    file: &str,
+    ignore_whitespace: bool,
+) -> AppResult<String> {
     let base = base.trim();
     let head = head.trim();
     let file = file.trim();
@@ -434,7 +493,54 @@ pub fn get_range_file_diff(path: &Path, base: &str, head: &str, file: &str) -> A
         return Err(AppError::msg("base/head/file 为空"));
     }
     let range = format!("{base}...{head}");
-    run_git(path, &["diff", "--no-color", &range, "--", file])
+    let mut args: Vec<&str> = vec!["diff", "--no-color"];
+    if ignore_whitespace {
+        args.push("--ignore-all-space");
+    }
+    args.push(range.as_str());
+    args.push("--");
+    args.push(file);
+    run_git(path, &args)
+}
+
+/// 采用冲突某一侧（ours / theirs）并标记已解决。
+pub fn checkout_conflict_side(path: &Path, file: &str, side: &str) -> AppResult<()> {
+    let file = file.trim();
+    let side = side.trim();
+    if file.is_empty() {
+        return Err(AppError::msg("文件路径为空"));
+    }
+    if side != "ours" && side != "theirs" {
+        return Err(AppError::msg("side 须为 ours 或 theirs"));
+    }
+    let flag = format!("--{side}");
+    run_git(path, &["checkout", &flag, "--", file])?;
+    stage_files(path, &[file.to_string()])?;
+    Ok(())
+}
+
+/// 将工作区某个 hunk 暂存（`git apply --cached`）。
+pub fn stage_hunk(path: &Path, _file: &str, patch: &str) -> AppResult<()> {
+    if patch.trim().is_empty() {
+        return Err(AppError::msg("patch 为空"));
+    }
+    run_git_with_stdin(path, &["apply", "--cached", "--unidiff-zero", "-"], patch)?;
+    invalidate_status_cache(path);
+    Ok(())
+}
+
+/// 取消暂存某个 hunk（对 cached diff 反向 apply）。
+pub fn unstage_hunk(path: &Path, _file: &str, patch: &str) -> AppResult<()> {
+    if patch.trim().is_empty() {
+        return Err(AppError::msg("patch 为空"));
+    }
+    run_git_with_stdin(
+        path,
+        &["apply", "--cached", "--reverse", "--unidiff-zero", "-"],
+        patch,
+    )?;
+    invalidate_status_cache(path);
+    Ok(())
 }
 
 fn git_dir(path: &Path) -> AppResult<PathBuf> {
@@ -586,10 +692,18 @@ pub fn skip_rebase(path: &Path) -> AppResult<String> {
     })
 }
 
-pub fn get_diff(path: &Path, file: &str, staged: bool) -> AppResult<String> {
+pub fn get_diff(
+    path: &Path,
+    file: &str,
+    staged: bool,
+    ignore_whitespace: bool,
+) -> AppResult<String> {
     let mut args = vec!["diff", "--no-color"];
     if staged {
         args.push("--cached");
+    }
+    if ignore_whitespace {
+        args.push("--ignore-all-space");
     }
     args.push("--");
     args.push(file);
@@ -654,6 +768,61 @@ pub fn discard_files(path: &Path, files: &[String]) -> AppResult<()> {
     }
     invalidate_status_cache(path);
     Ok(())
+}
+
+/// 从工作树删除相对路径（文件或目录）。已跟踪路径会 `git rm`，未跟踪则直接删磁盘。
+pub fn delete_paths(repo: &Path, rel_paths: &[String]) -> AppResult<()> {
+    if rel_paths.is_empty() {
+        return Ok(());
+    }
+    let repo_canon = fs::canonicalize(repo).map_err(|e| {
+        AppError::msg(format!("无法解析仓库路径：{e}"))
+    })?;
+
+    for rel in rel_paths {
+        let cleaned = validate_repo_rel_path(rel)?;
+        let target = repo.join(&cleaned);
+        if target.exists() || target.symlink_metadata().is_ok() {
+            let target_canon = fs::canonicalize(&target).map_err(|e| {
+                AppError::msg(format!("无法解析路径 {cleaned}：{e}"))
+            })?;
+            if !target_canon.starts_with(&repo_canon) {
+                return Err(AppError::msg(format!("拒绝删除仓库外路径：{cleaned}")));
+            }
+            // 禁止删掉仓库根
+            if target_canon == repo_canon {
+                return Err(AppError::msg("不能删除仓库根目录"));
+            }
+        }
+
+        let listed =
+            run_git(repo, &["ls-files", "--", &cleaned]).unwrap_or_default();
+        let has_tracked = listed.lines().any(|l| !l.trim().is_empty());
+        if has_tracked {
+            run_git(
+                repo,
+                &["rm", "-rf", "--ignore-unmatch", "--", &cleaned],
+            )?;
+        }
+        // 清理未跟踪残留（含空目录）
+        if target.is_dir() {
+            fs::remove_dir_all(&target)?;
+        } else if target.exists() || target.symlink_metadata().is_ok() {
+            fs::remove_file(&target)?;
+        }
+    }
+    invalidate_status_cache(repo);
+    Ok(())
+}
+
+/// 校验仓库内相对路径，拒绝 `..` 与绝对路径。
+fn validate_repo_rel_path(rel: &str) -> AppResult<String> {
+    let p = rel.replace('\\', "/");
+    let p = p.trim().trim_matches('/').to_string();
+    if p.is_empty() || p.contains("..") || Path::new(&p).is_absolute() {
+        return Err(AppError::msg("无效的路径"));
+    }
+    Ok(p)
 }
 
 pub fn commit(path: &Path, message: &str, amend: bool) -> AppResult<String> {

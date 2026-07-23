@@ -58,14 +58,18 @@ export const api = {
   addToGitignore: (path: string, relPath: string, isDir: boolean) =>
     invoke<AddGitignoreResult>("add_to_gitignore", { path, relPath, isDir }),
 
-  getDiff: (path: string, file: string, staged: boolean) =>
-    invoke<string>("get_diff", { path, file, staged }),
+  getDiff: (path: string, file: string, staged: boolean, ignoreWhitespace = false) =>
+    invoke<string>("get_diff", { path, file, staged, ignoreWhitespace }),
 
   stageFiles: (path: string, files: string[]) => invoke<void>("stage_files", { path, files }),
 
   unstageFiles: (path: string, files: string[]) => invoke<void>("unstage_files", { path, files }),
 
   discardFiles: (path: string, files: string[]) => invoke<void>("discard_files", { path, files }),
+
+  /** 从工作树删除文件或目录（已跟踪会 git rm）。 */
+  deletePaths: (path: string, paths: string[]) =>
+    invoke<void>("delete_paths", { path, paths }),
 
   commit: (path: string, message: string, amend: boolean) =>
     invoke<string>("commit", { path, message, amend }),
@@ -166,19 +170,36 @@ export const api = {
     hash: string,
     file: string,
     parentIndex?: number | null,
+    ignoreWhitespace = false,
   ) =>
     invoke<string>("get_commit_file_diff", {
       path,
       hash,
       file,
       parentIndex: parentIndex ?? null,
+      ignoreWhitespace,
     }),
 
   listRangeFiles: (path: string, base: string, head: string) =>
     invoke<RangeFilesPayload>("list_range_files", { path, base, head }),
 
-  getRangeFileDiff: (path: string, base: string, head: string, file: string) =>
-    invoke<string>("get_range_file_diff", { path, base, head, file }),
+  listRangeCommits: (path: string, base: string, head: string) =>
+    invoke<CommitItem[]>("list_range_commits", { path, base, head }),
+
+  getRangeFileDiff: (
+    path: string,
+    base: string,
+    head: string,
+    file: string,
+    ignoreWhitespace = false,
+  ) =>
+    invoke<string>("get_range_file_diff", {
+      path,
+      base,
+      head,
+      file,
+      ignoreWhitespace,
+    }),
 
   repoOpState: (path: string) => invoke<RepoOpState>("repo_op_state", { path }),
 
@@ -193,6 +214,15 @@ export const api = {
   abortOp: (path: string) => invoke<string>("abort_op", { path }),
 
   skipRebase: (path: string) => invoke<string>("skip_rebase", { path }),
+
+  checkoutConflictSide: (path: string, file: string, side: "ours" | "theirs") =>
+    invoke<void>("checkout_conflict_side", { path, file, side }),
+
+  stageHunk: (path: string, file: string, patch: string) =>
+    invoke<void>("stage_hunk", { path, file, patch }),
+
+  unstageHunk: (path: string, file: string, patch: string) =>
+    invoke<void>("unstage_hunk", { path, file, patch }),
 
   listTree: (path: string, rel?: string) =>
     invoke<TreeNode[]>("list_tree", { path, rel: rel ?? null }),

@@ -16,7 +16,7 @@ export function capabilitiesFor(source: ChangeSource): ChangeCapabilities {
         canOpenEditor: true,
         canCopyPath: true,
         fileNav: true,
-        hunkNav: false,
+        hunkNav: true,
       };
     case "conflict":
       return {
@@ -47,7 +47,7 @@ export function capabilitiesFor(source: ChangeSource): ChangeCapabilities {
         canOpenEditor: true,
         canCopyPath: true,
         fileNav: true,
-        hunkNav: false,
+        hunkNav: true,
       };
   }
 }

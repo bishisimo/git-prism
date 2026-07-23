@@ -685,7 +685,10 @@ async function openCommitInspect(c: CommitItem) {
   try {
     closeDrawer();
     lastOpenedHash.value = c.hash;
-    await openCommitSession(store, c, { mode: "focus" });
+    await openCommitSession(store, c, {
+      mode: "focus",
+      commitQueue: commits.value.length ? [...commits.value] : [c],
+    });
   } catch (e) {
     message.error(String(e));
   }

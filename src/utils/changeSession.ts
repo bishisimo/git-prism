@@ -69,6 +69,7 @@ export async function loadWorkingTreeSession(
   if (!project) return;
 
   const includeIgnored = opts?.includeIgnored ?? false;
+  const prevIgnore = store.changeSession?.ignoreWhitespace ?? false;
   const [payload, op] = await Promise.all([
     api.getChanges(project.path, includeIgnored),
     api.repoOpState(project.path),
@@ -92,18 +93,11 @@ export async function loadWorkingTreeSession(
     };
     const mode =
       opts?.preferFocusOnConflict && conflictCount > 0 ? "focus" : undefined;
-    if (
-      store.changeSession?.source.kind === "conflict" ||
-      !store.changeSession ||
-      store.changeSession.source.kind === "workingTree"
-    ) {
-      store.openChangeSession(source, meta, files, {
-        mode: mode ?? store.changeBrowserMode,
-        selectedPath: store.changeSession?.selectedPath,
-      });
-    } else {
-      store.updateChangeSessionFiles(files, meta);
-    }
+    store.openChangeSession(source, meta, files, {
+      mode: mode ?? store.changeBrowserMode,
+      selectedPath: store.changeSession?.selectedPath,
+      ignoreWhitespace: prevIgnore,
+    });
     return;
   }
 
@@ -115,36 +109,35 @@ export async function loadWorkingTreeSession(
         : `${files.filter((f) => f.section !== "ignored").length} 个变更`,
     conflictCount,
   };
-  const source: ChangeSource = { kind: "workingTree" };
-
-  if (
-    !store.changeSession ||
-    store.changeSession.source.kind === "workingTree" ||
-    store.changeSession.source.kind === "conflict"
-  ) {
-    store.openChangeSession(source, meta, files, {
-      mode: store.changeBrowserMode === "focus" ? "focus" : "embedded",
-      selectedPath: store.changeSession?.selectedPath,
-    });
-  } else {
-    // 正在看 commit/range 时不抢 session（Changes tab 会显式覆盖）
-    store.openChangeSession(source, meta, files, { mode: "embedded" });
-  }
+  store.openChangeSession({ kind: "workingTree" }, meta, files, {
+    mode: store.changeBrowserMode === "focus" ? "focus" : "embedded",
+    selectedPath: store.changeSession?.selectedPath,
+    ignoreWhitespace: prevIgnore,
+  });
 }
 
 /** 打开单 commit 变更浏览。 */
 export async function openCommitSession(
   store: AppStore,
   commit: CommitItem,
-  opts?: { mode?: "embedded" | "focus" },
+  opts?: {
+    mode?: "embedded" | "focus";
+    commitQueue?: CommitItem[];
+    returnToRange?: NonNullable<
+      import("../types").ChangeSession["returnToRange"]
+    >;
+  },
 ) {
   const project = store.activeProject;
   if (!project) return;
+  const prevIgnore = store.changeSession?.ignoreWhitespace ?? false;
   const files = await api.listCommitFiles(project.path, commit.hash, 0);
   const entries: ChangeFileEntry[] = files.map((f) => ({
     ...f,
     section: "changed" as const,
   }));
+  const queue = opts?.commitQueue ?? [];
+  const idx = queue.findIndex((c) => c.hash === commit.hash);
   store.openChangeSession(
     { kind: "commit", hash: commit.hash, parentIndex: 0 },
     {
@@ -152,7 +145,13 @@ export async function openCommitSession(
       subtitle: `${commit.author} · ${commit.relativeTime} · ${entries.length} files`,
     },
     entries,
-    { mode: opts?.mode ?? "focus" },
+    {
+      mode: opts?.mode ?? "focus",
+      ignoreWhitespace: prevIgnore,
+      commitQueue: queue,
+      commitQueueIndex: idx >= 0 ? idx : 0,
+      returnToRange: opts?.returnToRange ?? null,
+    },
   );
 }
 
@@ -165,19 +164,84 @@ export async function openRangeSession(
 ) {
   const project = store.activeProject;
   if (!project) return;
-  const payload = await api.listRangeFiles(project.path, base, head);
+  const prevIgnore = store.changeSession?.ignoreWhitespace ?? false;
+  const [payload, commits] = await Promise.all([
+    api.listRangeFiles(project.path, base, head),
+    api.listRangeCommits(project.path, base, head),
+  ]);
   const entries: ChangeFileEntry[] = payload.files.map((f) => ({
     ...f,
     section: "changed" as const,
   }));
+  const title = opts?.title ?? `${base}...${head}`;
+  const meta: ChangeSessionMeta = {
+    title,
+    subtitle: `${payload.commitCount} commits · ${entries.length} files`,
+    commitCount: payload.commitCount,
+  };
   store.openChangeSession(
     { kind: "range", base, head },
-    {
-      title: opts?.title ?? `${base}...${head}`,
-      subtitle: `${payload.commitCount} commits · ${entries.length} files`,
-      commitCount: payload.commitCount,
-    },
+    meta,
     entries,
-    { mode: opts?.mode ?? "focus" },
+    {
+      mode: opts?.mode ?? "focus",
+      ignoreWhitespace: prevIgnore,
+      rangeCommits: commits,
+      commitQueue: commits,
+    },
   );
+}
+
+/** 从 range 下钻到某个 commit，保留返回快照。 */
+export async function drillRangeCommit(store: AppStore, commit: CommitItem) {
+  const s = store.changeSession;
+  if (!s || s.source.kind !== "range") {
+    await openCommitSession(store, commit, { mode: "focus" });
+    return;
+  }
+  const src = s.source;
+  await openCommitSession(store, commit, {
+    mode: "focus",
+    commitQueue: s.rangeCommits.length ? s.rangeCommits : s.commitQueue,
+    returnToRange: {
+      base: src.base,
+      head: src.head,
+      title: s.meta.title,
+      files: s.files,
+      meta: s.meta,
+      rangeCommits: s.rangeCommits,
+    },
+  });
+}
+
+/** 从下钻的 commit 返回 range。 */
+export function returnToRangeSession(store: AppStore) {
+  const snap = store.changeSession?.returnToRange;
+  if (!snap) return;
+  const prevIgnore = store.changeSession?.ignoreWhitespace ?? false;
+  store.openChangeSession(
+    { kind: "range", base: snap.base, head: snap.head },
+    snap.meta,
+    snap.files,
+    {
+      mode: "focus",
+      ignoreWhitespace: prevIgnore,
+      rangeCommits: snap.rangeCommits,
+      commitQueue: snap.rangeCommits,
+    },
+  );
+}
+
+/** 播放队列中的相邻 commit。 */
+export async function openQueuedCommit(store: AppStore, delta: number) {
+  const s = store.changeSession;
+  if (!s?.commitQueue.length) return;
+  const next = s.commitQueueIndex + delta;
+  if (next < 0 || next >= s.commitQueue.length) return;
+  const commit = s.commitQueue[next]!;
+  await openCommitSession(store, commit, {
+    mode: store.changeBrowserMode,
+    commitQueue: s.commitQueue,
+    returnToRange: s.returnToRange ?? undefined,
+  });
 }

@@ -24,6 +24,39 @@ pub fn run_git(cwd: &Path, args: &[&str]) -> AppResult<String> {
     }))
 }
 
+/// 向 git 标准输入写入内容（如 `git apply`）。
+pub fn run_git_with_stdin(cwd: &Path, args: &[&str], stdin: &str) -> AppResult<String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new("git")
+        .args(["--no-pager"])
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_PAGER", "cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| AppError::msg(format!("无法执行 git：{e}")))?;
+    if let Some(mut inp) = child.stdin.take() {
+        inp.write_all(stdin.as_bytes())
+            .map_err(|e| AppError::msg(format!("写入 git stdin 失败：{e}")))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| AppError::msg(format!("等待 git 失败：{e}")))?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_string());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(AppError::msg(if stderr.is_empty() {
+        format!("git {:?} 失败", args)
+    } else {
+        stderr
+    }))
+}
+
 /// 该路径是否为独立的 Git 工作树根（主工作树或 worktree），而非仓库内的普通子目录。
 pub fn is_git_toplevel(path: &Path) -> bool {
     // 工作树根必有 `.git`（目录或 worktree 的 gitfile）；普通子目录没有，可跳过 git 调用

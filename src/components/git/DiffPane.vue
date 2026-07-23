@@ -1,19 +1,51 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { NButton, NIcon, NSpin, NRadioGroup, NRadioButton, useMessage } from "naive-ui";
+import { computed, nextTick, ref, watch } from "vue";
+import {
+  NButton,
+  NCheckbox,
+  NIcon,
+  NInput,
+  NSpin,
+  NRadioGroup,
+  NRadioButton,
+  useMessage,
+} from "naive-ui";
 import { CopyOutline, OpenOutline } from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
+import { api } from "../../api/tauri";
 
 const props = defineProps<{
   file: string | null;
   text: string;
   loading: boolean;
   sideBySide: boolean;
+  /** workingTree 且未暂存时可 stage hunk */
+  canStageHunk?: boolean;
+  /** workingTree 且已暂存时可 unstage hunk */
+  canUnstageHunk?: boolean;
+}>();
+
+const emit = defineEmits<{
+  staged: [];
+  "update:ignoreWhitespace": [value: boolean];
 }>();
 
 const store = useAppStore();
 const message = useMessage();
+
+const bodyRef = ref<HTMLElement | null>(null);
+const searchOpen = ref(false);
+const searchQuery = ref("");
+const searchInput = ref<{ focus: () => void } | null>(null);
+const hunkIndex = ref(0);
+const ignoreWs = computed({
+  get: () => store.changeSession?.ignoreWhitespace ?? false,
+  set: (v: boolean) => {
+    store.patchChangeSession({ ignoreWhitespace: v });
+    emit("update:ignoreWhitespace", v);
+  },
+});
 
 async function copyPath() {
   if (!props.file) return;
@@ -42,12 +74,13 @@ interface DiffLine {
   text: string;
   a?: string;
   b?: string;
+  raw?: string;
 }
 
-/** Side-by-side 成对行：旧文件 | 新文件 */
 interface SideRow {
   kind: "hunk" | "change";
   hunk?: string;
+  hunkIdx?: number;
   leftNum?: string;
   leftText?: string;
   leftType?: "del" | "ctx" | "empty";
@@ -74,12 +107,25 @@ function isMeta(raw: string): boolean {
     raw.startsWith("similarity ") ||
     raw.startsWith("rename ") ||
     raw.startsWith("old mode") ||
-    raw.startsWith("new mode")
+    raw.startsWith("new mode") ||
+    raw.startsWith("Binary files") ||
+    raw.startsWith("GIT binary")
   );
 }
 
+const isBinary = computed(() => {
+  const t = props.text;
+  return (
+    t.includes("Binary files ") ||
+    t.includes("GIT binary patch") ||
+    /\0/.test(t)
+  );
+});
+
+const isHuge = computed(() => props.text.length > 800_000);
+
 const lines = computed<DiffLine[]>(() => {
-  if (!props.text) return [];
+  if (!props.text || isBinary.value) return [];
   const out: DiffLine[] = [];
   let a = 0;
   let b = 0;
@@ -91,17 +137,16 @@ const lines = computed<DiffLine[]>(() => {
         a = Number(m[1]) - 1;
         b = Number(m[2]) - 1;
       }
-      out.push({ type: "hunk", text: raw });
+      out.push({ type: "hunk", text: raw, raw });
       continue;
     }
     if (raw.startsWith("+")) {
       b += 1;
-      out.push({ type: "add", text: stripPrefix(raw), a: "", b: String(b) });
+      out.push({ type: "add", text: stripPrefix(raw), a: "", b: String(b), raw });
     } else if (raw.startsWith("-")) {
       a += 1;
-      out.push({ type: "del", text: stripPrefix(raw), a: String(a), b: "" });
+      out.push({ type: "del", text: stripPrefix(raw), a: String(a), b: "", raw });
     } else if (raw.startsWith("\\")) {
-      // "\ No newline at end of file"
       continue;
     } else {
       a += 1;
@@ -111,20 +156,31 @@ const lines = computed<DiffLine[]>(() => {
         text: stripPrefix(raw.startsWith(" ") ? raw : ` ${raw}`),
         a: String(a),
         b: String(b),
+        raw: raw.startsWith(" ") ? raw : ` ${raw}`,
       });
     }
   }
   return out;
 });
 
+const hunkStarts = computed(() =>
+  lines.value
+    .map((l, i) => (l.type === "hunk" ? i : -1))
+    .filter((i) => i >= 0),
+);
+
+const hunkCount = computed(() => hunkStarts.value.length);
+
 const sideRows = computed<SideRow[]>(() => {
   const rows: SideRow[] = [];
   const src = lines.value;
   let i = 0;
+  let hunkIdx = 0;
   while (i < src.length) {
-    const line = src[i];
+    const line = src[i]!;
     if (line.type === "hunk") {
-      rows.push({ kind: "hunk", hunk: line.text });
+      rows.push({ kind: "hunk", hunk: line.text, hunkIdx });
+      hunkIdx += 1;
       i += 1;
       continue;
     }
@@ -141,16 +197,14 @@ const sideRows = computed<SideRow[]>(() => {
       i += 1;
       continue;
     }
-
-    // 收集连续 del / add，再按行配对
     const dels: DiffLine[] = [];
     const adds: DiffLine[] = [];
-    while (i < src.length && src[i].type === "del") {
-      dels.push(src[i]);
+    while (i < src.length && src[i]!.type === "del") {
+      dels.push(src[i]!);
       i += 1;
     }
-    while (i < src.length && src[i].type === "add") {
-      adds.push(src[i]);
+    while (i < src.length && src[i]!.type === "add") {
+      adds.push(src[i]!);
       i += 1;
     }
     const n = Math.max(dels.length, adds.length);
@@ -184,6 +238,117 @@ function signOf(type: DiffLine["type"]): string {
   if (type === "del") return "-";
   return " ";
 }
+
+function scrollToHunk(idx: number) {
+  const starts = hunkStarts.value;
+  if (!starts.length) return;
+  const i = ((idx % starts.length) + starts.length) % starts.length;
+  hunkIndex.value = i;
+  void nextTick(() => {
+    const el = bodyRef.value?.querySelector(`[data-hunk="${i}"]`);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  });
+}
+
+/** 行在统一视图中的 hunk 序号；非 hunk 行返回 -1。 */
+function hunkOrdinalAt(lineIdx: number): number {
+  return hunkStarts.value.indexOf(lineIdx);
+}
+
+function goHunk(delta: number) {
+  if (!hunkCount.value) return;
+  scrollToHunk(hunkIndex.value + delta);
+}
+
+watch(
+  () => props.text,
+  () => {
+    hunkIndex.value = 0;
+  },
+);
+
+const matchLineIndexes = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return [] as number[];
+  return lines.value
+    .map((l, i) => (l.text.toLowerCase().includes(q) ? i : -1))
+    .filter((i) => i >= 0);
+});
+
+const searchHit = ref(0);
+
+function goSearchHit(delta: number) {
+  const hits = matchLineIndexes.value;
+  if (!hits.length) return;
+  const next = ((searchHit.value + delta) % hits.length + hits.length) % hits.length;
+  searchHit.value = next;
+  const lineIdx = hits[next]!;
+  void nextTick(() => {
+    const el = bodyRef.value?.querySelector(`[data-line="${lineIdx}"]`);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  });
+}
+
+async function openDiffSearch() {
+  searchOpen.value = true;
+  await nextTick();
+  searchInput.value?.focus?.();
+}
+
+function lineClass(i: number, type: string) {
+  const hits = matchLineIndexes.value;
+  const active =
+    hits.length > 0 && hits[searchHit.value] === i && searchQuery.value.trim();
+  const matched = hits.includes(i);
+  return [type, matched ? "match" : "", active ? "match-active" : ""];
+}
+
+/** 从完整 diff 抽出第 idx 个 hunk，拼成可 apply 的 patch。 */
+function buildHunkPatch(idx: number): string | null {
+  const file = props.file;
+  if (!file || !props.text) return null;
+  const starts = hunkStarts.value;
+  if (idx < 0 || idx >= starts.length) return null;
+  const start = starts[idx]!;
+  const end = idx + 1 < starts.length ? starts[idx + 1]! : lines.value.length;
+  const hunkLines = lines.value.slice(start, end).map((l) => l.raw ?? l.text);
+  const header =
+    `diff --git a/${file} b/${file}\n` +
+    `--- a/${file}\n` +
+    `+++ b/${file}\n`;
+  return header + hunkLines.join("\n") + "\n";
+}
+
+async function stageCurrentHunk() {
+  const project = store.activeProject;
+  const file = props.file;
+  if (!project || !file) return;
+  const patch = buildHunkPatch(hunkIndex.value);
+  if (!patch) {
+    message.warning("没有可暂存的 hunk");
+    return;
+  }
+  try {
+    if (props.canUnstageHunk) {
+      await api.unstageHunk(project.path, file, patch);
+      message.success("已取消暂存当前 hunk");
+    } else {
+      await api.stageHunk(project.path, file, patch);
+      message.success("已暂存当前 hunk");
+    }
+    emit("staged");
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+defineExpose({
+  goHunk,
+  openDiffSearch,
+  goSearchHit,
+  hunkCount,
+  hunkIndex,
+});
 </script>
 
 <template>
@@ -215,88 +380,154 @@ function signOf(type: DiffLine["type"]): string {
           <NIcon :component="OpenOutline" :size="14" />
         </NButton>
       </div>
-      <NRadioGroup v-model:value="mode" size="small">
-        <NRadioButton value="unified">统一</NRadioButton>
-        <NRadioButton value="side">左右对比</NRadioButton>
-      </NRadioGroup>
-    </div>
-    <NSpin :show="loading" class="body">
-      <div v-if="!file" class="empty">选择文件查看 diff</div>
-
-      <!-- 左右各一列独立 DOM，跨行选择不会串到另一侧 -->
-      <div v-else-if="mode === 'side'" class="side">
-        <div class="pane">
-          <div class="gutter-col" aria-hidden="true">
-            <div
-              v-for="(row, i) in sideRows"
-              :key="'lg' + i"
-              class="gutter-line side-gutter"
-              :class="row.kind === 'hunk' ? 'hunk' : row.leftType"
-            >
-              <span v-if="row.kind !== 'hunk'" class="ln" :data-n="row.leftNum || ''" />
-            </div>
-          </div>
-          <div class="code-col">
-            <div
-              v-for="(row, i) in sideRows"
-              :key="'lc' + i"
-              class="code-line"
-              :class="row.kind === 'hunk' ? 'hunk' : row.leftType"
-            >
-              {{ row.kind === "hunk" ? row.hunk : (row.leftText ?? "") }}
-            </div>
-          </div>
-        </div>
-        <div class="pane pane-right">
-          <div class="gutter-col" aria-hidden="true">
-            <div
-              v-for="(row, i) in sideRows"
-              :key="'rg' + i"
-              class="gutter-line side-gutter"
-              :class="row.kind === 'hunk' ? 'hunk' : row.rightType"
-            >
-              <span v-if="row.kind !== 'hunk'" class="ln" :data-n="row.rightNum || ''" />
-            </div>
-          </div>
-          <div class="code-col">
-            <div
-              v-for="(row, i) in sideRows"
-              :key="'rc' + i"
-              class="code-line"
-              :class="row.kind === 'hunk' ? 'hunk' : row.rightType"
-            >
-              {{ row.kind === "hunk" ? row.hunk : (row.rightText ?? "") }}
-            </div>
-          </div>
-        </div>
+      <div class="header-tools">
+        <template v-if="hunkCount > 0">
+          <NButton size="tiny" quaternary title="上一 hunk p" @click="goHunk(-1)">
+            ⟨
+          </NButton>
+          <span class="hunk-meta">{{ hunkIndex + 1 }}/{{ hunkCount }}</span>
+          <NButton size="tiny" quaternary title="下一 hunk n" @click="goHunk(1)">
+            ⟩
+          </NButton>
+        </template>
+        <NButton
+          v-if="canStageHunk || canUnstageHunk"
+          size="tiny"
+          secondary
+          :disabled="!hunkCount"
+          @click="stageCurrentHunk"
+        >
+          {{ canUnstageHunk ? "Unstage hunk" : "Stage hunk" }}
+        </NButton>
+        <label class="ws-toggle" title="忽略空白">
+          <NCheckbox v-model:checked="ignoreWs" size="small" />
+          <span>忽略空白</span>
+        </label>
+        <NButton
+          size="tiny"
+          quaternary
+          title="在 Diff 中搜索"
+          @click="openDiffSearch"
+        >
+          找
+        </NButton>
+        <NRadioGroup v-model:value="mode" size="small">
+          <NRadioButton value="unified">统一</NRadioButton>
+          <NRadioButton value="side">左右对比</NRadioButton>
+        </NRadioGroup>
       </div>
+    </div>
 
-      <div v-else class="unified">
-        <div class="gutter-col" aria-hidden="true">
-          <div
-            v-for="(l, i) in lines"
-            :key="i"
-            class="gutter-line"
-            :class="l.type"
-          >
-            <template v-if="l.type === 'hunk'">
-              <span class="ln-spacer" />
-            </template>
-            <template v-else>
-              <span class="ln" :data-n="l.a || ''" />
-              <span class="ln" :data-n="l.b || ''" />
-              <span class="sign" :data-sign="signOf(l.type)" />
-            </template>
+    <div v-if="searchOpen" class="diff-search">
+      <NInput
+        ref="searchInput"
+        size="small"
+        clearable
+        placeholder="在 Diff 中搜索…"
+        v-model:value="searchQuery"
+        @keydown.enter.prevent="goSearchHit(1)"
+        @keydown.esc.prevent="searchOpen = false"
+      />
+      <span class="search-meta">
+        {{
+          searchQuery.trim()
+            ? `${matchLineIndexes.length ? searchHit + 1 : 0}/${matchLineIndexes.length}`
+            : ""
+        }}
+      </span>
+      <NButton size="tiny" quaternary :disabled="!matchLineIndexes.length" @click="goSearchHit(-1)">
+        ⟨
+      </NButton>
+      <NButton size="tiny" quaternary :disabled="!matchLineIndexes.length" @click="goSearchHit(1)">
+        ⟩
+      </NButton>
+      <NButton size="tiny" quaternary @click="searchOpen = false">关闭</NButton>
+    </div>
+
+    <NSpin :show="loading" class="body">
+      <div ref="bodyRef" class="body-scroll">
+        <div v-if="!file" class="empty">选择文件查看 diff</div>
+        <div v-else-if="isBinary" class="empty">二进制文件，无法显示文本 Diff</div>
+        <div v-else-if="isHuge" class="empty">
+          Diff 过大（{{ Math.round(text.length / 1024) }} KB），已跳过渲染以免卡顿
+        </div>
+        <div v-else-if="mode === 'side'" class="side">
+          <div class="pane">
+            <div class="gutter-col" aria-hidden="true">
+              <div
+                v-for="(row, i) in sideRows"
+                :key="'lg' + i"
+                class="gutter-line side-gutter"
+                :class="row.kind === 'hunk' ? 'hunk' : row.leftType"
+              >
+                <span v-if="row.kind !== 'hunk'" class="ln" :data-n="row.leftNum || ''" />
+              </div>
+            </div>
+            <div class="code-col">
+              <div
+                v-for="(row, i) in sideRows"
+                :key="'lc' + i"
+                class="code-line"
+                :class="row.kind === 'hunk' ? 'hunk' : row.leftType"
+                :data-hunk="row.kind === 'hunk' ? row.hunkIdx : undefined"
+              >
+                {{ row.kind === "hunk" ? row.hunk : (row.leftText ?? "") }}
+              </div>
+            </div>
+          </div>
+          <div class="pane pane-right">
+            <div class="gutter-col" aria-hidden="true">
+              <div
+                v-for="(row, i) in sideRows"
+                :key="'rg' + i"
+                class="gutter-line side-gutter"
+                :class="row.kind === 'hunk' ? 'hunk' : row.rightType"
+              >
+                <span v-if="row.kind !== 'hunk'" class="ln" :data-n="row.rightNum || ''" />
+              </div>
+            </div>
+            <div class="code-col">
+              <div
+                v-for="(row, i) in sideRows"
+                :key="'rc' + i"
+                class="code-line"
+                :class="row.kind === 'hunk' ? 'hunk' : row.rightType"
+              >
+                {{ row.kind === "hunk" ? row.hunk : (row.rightText ?? "") }}
+              </div>
+            </div>
           </div>
         </div>
-        <div class="code-col">
-          <div
-            v-for="(l, i) in lines"
-            :key="i"
-            class="code-line"
-            :class="l.type"
-          >
-            {{ l.text }}
+
+        <div v-else class="unified">
+          <div class="gutter-col" aria-hidden="true">
+            <div
+              v-for="(l, i) in lines"
+              :key="'g' + i"
+              class="gutter-line"
+              :class="l.type"
+            >
+              <template v-if="l.type === 'hunk'">
+                <span class="ln-spacer" />
+              </template>
+              <template v-else>
+                <span class="ln" :data-n="l.a || ''" />
+                <span class="ln" :data-n="l.b || ''" />
+                <span class="sign" :data-sign="signOf(l.type)" />
+              </template>
+            </div>
+          </div>
+          <div class="code-col">
+            <div
+              v-for="(l, i) in lines"
+              :key="'c' + i"
+              class="code-line"
+              :class="lineClass(i, l.type)"
+              :data-line="i"
+              :data-hunk="l.type === 'hunk' ? hunkOrdinalAt(i) : undefined"
+            >
+              {{ l.text }}
+            </div>
           </div>
         </div>
       </div>
@@ -324,6 +555,55 @@ function signOf(type: DiffLine["type"]): string {
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
   flex-shrink: 0;
+}
+
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.hunk-meta {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  min-width: 2.5em;
+  text-align: center;
+}
+
+.ws-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+
+.diff-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  flex-shrink: 0;
+}
+
+.diff-search :deep(.n-input) {
+  flex: 1;
+  max-width: 320px;
+}
+
+.search-meta {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  min-width: 3em;
 }
 
 .title {
@@ -367,14 +647,24 @@ function signOf(type: DiffLine["type"]): string {
 .body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.55;
 }
 
+.body :deep(.n-spin-container),
 .body :deep(.n-spin-content) {
+  height: 100%;
   min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.body-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 
 .unified {
@@ -448,6 +738,15 @@ function signOf(type: DiffLine["type"]): string {
 
 .code-line.add {
   background: var(--diff-add-bg);
+}
+
+.code-line.match {
+  outline: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+}
+
+.code-line.match-active {
+  outline: 2px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
 }
 
 .sign {

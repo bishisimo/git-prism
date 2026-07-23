@@ -10,11 +10,16 @@ const props = defineProps<{
   file: string | null;
 }>();
 
+const emit = defineEmits<{
+  resolved: [];
+}>();
+
 const store = useAppStore();
 const message = useMessage();
 type Side = "ours" | "theirs" | "base" | "worktree";
 const side = ref<Side>("worktree");
 const loading = ref(false);
+const busy = ref(false);
 const text = ref("");
 
 const labels: Record<Side, string> = {
@@ -43,6 +48,21 @@ async function openExternal() {
     await openPath(full, editor || undefined);
   } catch (e) {
     message.error(`无法打开：${e}`);
+  }
+}
+
+async function adopt(which: "ours" | "theirs") {
+  const project = store.activeProject;
+  if (!project || !props.file || busy.value) return;
+  busy.value = true;
+  try {
+    await api.checkoutConflictSide(project.path, props.file, which);
+    message.success(`已采用 ${which === "ours" ? "Ours" : "Theirs"}`);
+    emit("resolved");
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -80,7 +100,39 @@ watch(
   { immediate: true },
 );
 
-const lines = computed(() => text.value.split("\n"));
+type LineKind = "plain" | "marker" | "ours" | "theirs" | "base";
+
+const annotated = computed(() => {
+  const out: { text: string; kind: LineKind }[] = [];
+  let region: "none" | "ours" | "theirs" | "base" = "none";
+  for (const line of text.value.split("\n")) {
+    if (line.startsWith("<<<<<<<")) {
+      region = "ours";
+      out.push({ text: line, kind: "marker" });
+      continue;
+    }
+    if (line.startsWith("|||||||")) {
+      region = "base";
+      out.push({ text: line, kind: "marker" });
+      continue;
+    }
+    if (line.startsWith("=======")) {
+      region = "theirs";
+      out.push({ text: line, kind: "marker" });
+      continue;
+    }
+    if (line.startsWith(">>>>>>>")) {
+      region = "none";
+      out.push({ text: line, kind: "marker" });
+      continue;
+    }
+    out.push({
+      text: line,
+      kind: region === "none" ? "plain" : region,
+    });
+  }
+  return out;
+});
 </script>
 
 <template>
@@ -112,15 +164,44 @@ const lines = computed(() => text.value.split("\n"));
           <NIcon :component="OpenOutline" :size="14" />
         </NButton>
       </div>
-      <NRadioGroup v-model:value="side" size="small">
-        <NRadioButton value="worktree">工作区</NRadioButton>
-        <NRadioButton value="ours">Ours</NRadioButton>
-        <NRadioButton value="theirs">Theirs</NRadioButton>
-        <NRadioButton value="base">Base</NRadioButton>
-      </NRadioGroup>
+      <div class="header-tools">
+        <NButton
+          size="tiny"
+          secondary
+          :loading="busy"
+          :disabled="!file"
+          @click="adopt('ours')"
+        >
+          采用 Ours
+        </NButton>
+        <NButton
+          size="tiny"
+          secondary
+          :loading="busy"
+          :disabled="!file"
+          @click="adopt('theirs')"
+        >
+          采用 Theirs
+        </NButton>
+        <NRadioGroup v-model:value="side" size="small">
+          <NRadioButton value="worktree">工作区</NRadioButton>
+          <NRadioButton value="ours">Ours</NRadioButton>
+          <NRadioButton value="theirs">Theirs</NRadioButton>
+          <NRadioButton value="base">Base</NRadioButton>
+        </NRadioGroup>
+      </div>
     </div>
     <NSpin :show="loading" class="body">
-      <pre class="code">{{ lines.join("\n") }}</pre>
+      <div class="code">
+        <div
+          v-for="(line, i) in annotated"
+          :key="i"
+          class="line"
+          :class="line.kind"
+        >
+          {{ line.text || "\u00a0" }}
+        </div>
+      </div>
     </NSpin>
   </div>
 </template>
@@ -145,6 +226,15 @@ const lines = computed(() => text.value.split("\n"));
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .title {
@@ -198,7 +288,29 @@ const lines = computed(() => text.value.split("\n"));
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.55;
-  white-space: pre;
   color: var(--text);
+}
+
+.line {
+  white-space: pre;
+  min-height: 1.55em;
+}
+
+.line.marker {
+  color: var(--warn);
+  font-weight: 650;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.line.ours {
+  background: var(--diff-del-bg);
+}
+
+.line.theirs {
+  background: var(--diff-add-bg);
+}
+
+.line.base {
+  background: color-mix(in srgb, var(--info) 12%, transparent);
 }
 </style>

@@ -32,12 +32,12 @@ export function useChangeDiff() {
       return;
     }
     diffLoading.value = true;
+    const ignoreWs = !!s.ignoreWhitespace;
     try {
       let text = "";
       const src = s.source;
       if (src.kind === "workingTree" || src.kind === "conflict") {
         if (entry.conflicted) {
-          // 一期：展示工作区带冲突标记的内容；二期可切 MergePane
           const content = await api.readFile(project.path, entry.path);
           text = content
             .split("\n")
@@ -54,6 +54,7 @@ export function useChangeDiff() {
             project.path,
             entry.path,
             !!entry.staged,
+            ignoreWs,
           );
         }
       } else if (src.kind === "commit") {
@@ -62,6 +63,7 @@ export function useChangeDiff() {
           src.hash,
           entry.path,
           src.parentIndex ?? 0,
+          ignoreWs,
         );
       } else if (src.kind === "range") {
         text = await api.getRangeFileDiff(
@@ -69,6 +71,7 @@ export function useChangeDiff() {
           src.base,
           src.head,
           entry.path,
+          ignoreWs,
         );
       }
       if (id === reqId) diffText.value = text;
@@ -85,6 +88,7 @@ export function useChangeDiff() {
       store.changeSession?.source,
       store.changeSession?.selectedPath,
       store.changeSession?.selectedStaged,
+      store.changeSession?.ignoreWhitespace,
     ],
     () => {
       void loadDiff();

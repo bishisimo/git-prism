@@ -10,6 +10,7 @@ import type {
   ChangeSession,
   ChangeSessionMeta,
   ChangeSource,
+  CommitItem,
   MainView,
   OpenWorkspace,
   ProjectRef,
@@ -159,7 +160,15 @@ export const useAppStore = defineStore("app", () => {
     source: ChangeSource,
     meta: ChangeSessionMeta,
     files: ChangeFileEntry[] = [],
-    opts?: { mode?: ChangeBrowserMode; selectedPath?: string | null },
+    opts?: {
+      mode?: ChangeBrowserMode;
+      selectedPath?: string | null;
+      ignoreWhitespace?: boolean;
+      rangeCommits?: CommitItem[];
+      commitQueue?: CommitItem[];
+      commitQueueIndex?: number;
+      returnToRange?: ChangeSession["returnToRange"];
+    },
   ) {
     const first = files.find((f) => !f.isDir) ?? files[0] ?? null;
     changeSession.value = {
@@ -169,8 +178,19 @@ export const useAppStore = defineStore("app", () => {
       selectedPath: opts?.selectedPath ?? first?.path ?? null,
       selectedStaged: first?.staged ?? null,
       pathFilter: "",
+      ignoreWhitespace: opts?.ignoreWhitespace ?? false,
+      rangeCommits: opts?.rangeCommits ?? [],
+      commitQueue: opts?.commitQueue ?? [],
+      commitQueueIndex: opts?.commitQueueIndex ?? 0,
+      returnToRange: opts?.returnToRange ?? null,
     };
     changeBrowserMode.value = opts?.mode ?? "embedded";
+  }
+
+  function patchChangeSession(patch: Partial<ChangeSession>) {
+    const s = changeSession.value;
+    if (!s) return;
+    Object.assign(s, patch);
   }
 
   function updateChangeSessionFiles(
@@ -507,6 +527,7 @@ export const useAppStore = defineStore("app", () => {
     selectProject,
     openChangeSession,
     updateChangeSessionFiles,
+    patchChangeSession,
     selectChangeFile,
     setChangePathFilter,
     setChangeBrowserMode,

@@ -118,6 +118,22 @@ export interface ChangeSession {
   /** workingTree 下区分同路径 staged/unstaged。 */
   selectedStaged: boolean | null;
   pathFilter: string;
+  /** 忽略空白的 diff。 */
+  ignoreWhitespace: boolean;
+  /** Range 侧栏 commits（旧→新）。 */
+  rangeCommits: CommitItem[];
+  /** 相邻 commit 播放队列。 */
+  commitQueue: CommitItem[];
+  commitQueueIndex: number;
+  /** 从 range 下钻到 commit 前的快照，用于返回。 */
+  returnToRange: {
+    base: string;
+    head: string;
+    title: string;
+    files: ChangeFileEntry[];
+    meta: ChangeSessionMeta;
+    rangeCommits: CommitItem[];
+  } | null;
 }
 
 export interface RepoOpState {

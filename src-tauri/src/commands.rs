@@ -83,8 +83,19 @@ pub fn add_to_gitignore(
 }
 
 #[tauri::command]
-pub fn get_diff(path: String, file: String, staged: bool) -> Result<String, String> {
-    git_ops::get_diff(&path_buf(&path), &file, staged).map_err(String::from)
+pub fn get_diff(
+    path: String,
+    file: String,
+    staged: bool,
+    ignore_whitespace: Option<bool>,
+) -> Result<String, String> {
+    git_ops::get_diff(
+        &path_buf(&path),
+        &file,
+        staged,
+        ignore_whitespace.unwrap_or(false),
+    )
+    .map_err(String::from)
 }
 
 #[tauri::command]
@@ -100,6 +111,11 @@ pub fn unstage_files(path: String, files: Vec<String>) -> Result<(), String> {
 #[tauri::command]
 pub fn discard_files(path: String, files: Vec<String>) -> Result<(), String> {
     git_ops::discard_files(&path_buf(&path), &files).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn delete_paths(path: String, paths: Vec<String>) -> Result<(), String> {
+    git_ops::delete_paths(&path_buf(&path), &paths).map_err(String::from)
 }
 
 #[tauri::command]
@@ -297,9 +313,16 @@ pub fn get_commit_file_diff(
     hash: String,
     file: String,
     parent_index: Option<u32>,
+    ignore_whitespace: Option<bool>,
 ) -> Result<String, String> {
-    git_ops::get_commit_file_diff(&path_buf(&path), &hash, &file, parent_index)
-        .map_err(String::from)
+    git_ops::get_commit_file_diff(
+        &path_buf(&path),
+        &hash,
+        &file,
+        parent_index,
+        ignore_whitespace.unwrap_or(false),
+    )
+    .map_err(String::from)
 }
 
 #[tauri::command]
@@ -312,13 +335,30 @@ pub fn list_range_files(
 }
 
 #[tauri::command]
+pub fn list_range_commits(
+    path: String,
+    base: String,
+    head: String,
+) -> Result<Vec<CommitItem>, String> {
+    git_ops::list_range_commits(&path_buf(&path), &base, &head).map_err(String::from)
+}
+
+#[tauri::command]
 pub fn get_range_file_diff(
     path: String,
     base: String,
     head: String,
     file: String,
+    ignore_whitespace: Option<bool>,
 ) -> Result<String, String> {
-    git_ops::get_range_file_diff(&path_buf(&path), &base, &head, &file).map_err(String::from)
+    git_ops::get_range_file_diff(
+        &path_buf(&path),
+        &base,
+        &head,
+        &file,
+        ignore_whitespace.unwrap_or(false),
+    )
+    .map_err(String::from)
 }
 
 #[tauri::command]
@@ -349,6 +389,21 @@ pub fn abort_op(path: String) -> Result<String, String> {
 #[tauri::command]
 pub fn skip_rebase(path: String) -> Result<String, String> {
     git_ops::skip_rebase(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn checkout_conflict_side(path: String, file: String, side: String) -> Result<(), String> {
+    git_ops::checkout_conflict_side(&path_buf(&path), &file, &side).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn stage_hunk(path: String, file: String, patch: String) -> Result<(), String> {
+    git_ops::stage_hunk(&path_buf(&path), &file, &patch).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn unstage_hunk(path: String, file: String, patch: String) -> Result<(), String> {
+    git_ops::unstage_hunk(&path_buf(&path), &file, &patch).map_err(String::from)
 }
 
 #[tauri::command]
