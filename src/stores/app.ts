@@ -3,7 +3,18 @@ import { computed, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { createDiscreteApi } from "naive-ui";
 import { api } from "../api/tauri";
-import type { AppSettings, MainView, OpenWorkspace, ProjectRef } from "../types";
+import type {
+  AppSettings,
+  ChangeBrowserMode,
+  ChangeFileEntry,
+  ChangeSession,
+  ChangeSessionMeta,
+  ChangeSource,
+  MainView,
+  OpenWorkspace,
+  ProjectRef,
+} from "../types";
+import { capabilitiesFor } from "../utils/changeCapabilities";
 
 const { message } = createDiscreteApi(["message"]);
 
@@ -46,6 +57,10 @@ export const useAppStore = defineStore("app", () => {
   const settingsSection = ref("general");
   const booting = ref(true);
   const busy = ref(false);
+
+  /** 统一变更浏览 session（commit / range / conflict；focus 时全屏）。 */
+  const changeSession = ref<ChangeSession | null>(null);
+  const changeBrowserMode = ref<ChangeBrowserMode>("embedded");
 
   const activeWorkspace = computed(
     () => workspaces.value.find((w) => w.id === activeWorkspaceId.value) ?? null,
@@ -137,7 +152,87 @@ export const useAppStore = defineStore("app", () => {
     ws.mainView = "changes";
     ws.previewPath = null;
     ws.previewContent = null;
+    closeChangeSession();
   }
+
+  function openChangeSession(
+    source: ChangeSource,
+    meta: ChangeSessionMeta,
+    files: ChangeFileEntry[] = [],
+    opts?: { mode?: ChangeBrowserMode; selectedPath?: string | null },
+  ) {
+    const first = files.find((f) => !f.isDir) ?? files[0] ?? null;
+    changeSession.value = {
+      source,
+      meta,
+      files,
+      selectedPath: opts?.selectedPath ?? first?.path ?? null,
+      selectedStaged: first?.staged ?? null,
+      pathFilter: "",
+    };
+    changeBrowserMode.value = opts?.mode ?? "embedded";
+  }
+
+  function updateChangeSessionFiles(
+    files: ChangeFileEntry[],
+    meta?: Partial<ChangeSessionMeta>,
+  ) {
+    const s = changeSession.value;
+    if (!s) return;
+    s.files = files;
+    if (meta) s.meta = { ...s.meta, ...meta };
+    if (s.selectedPath) {
+      const still = files.find(
+        (f) =>
+          f.path === s.selectedPath &&
+          (s.selectedStaged == null || f.staged === s.selectedStaged),
+      );
+      if (!still) {
+        const next = files.find((f) => !f.isDir) ?? files[0] ?? null;
+        s.selectedPath = next?.path ?? null;
+        s.selectedStaged = next?.staged ?? null;
+      }
+    } else {
+      const next = files.find((f) => !f.isDir) ?? files[0] ?? null;
+      s.selectedPath = next?.path ?? null;
+      s.selectedStaged = next?.staged ?? null;
+    }
+  }
+
+  function selectChangeFile(path: string | null, staged: boolean | null = null) {
+    const s = changeSession.value;
+    if (!s) return;
+    s.selectedPath = path;
+    s.selectedStaged = staged;
+  }
+
+  function setChangePathFilter(q: string) {
+    const s = changeSession.value;
+    if (!s) return;
+    s.pathFilter = q;
+  }
+
+  function setChangeBrowserMode(mode: ChangeBrowserMode) {
+    if (!changeSession.value && mode === "focus") return;
+    changeBrowserMode.value = mode;
+  }
+
+  function toggleChangeBrowserFocus() {
+    if (!changeSession.value) return;
+    changeBrowserMode.value =
+      changeBrowserMode.value === "focus" ? "embedded" : "focus";
+  }
+
+  function closeChangeSession() {
+    changeSession.value = null;
+    changeBrowserMode.value = "embedded";
+  }
+
+  const changeCapabilities = computed(() => {
+    const s = changeSession.value;
+    if (!s) return null;
+    return capabilitiesFor(s.source);
+  });
 
   function setMainView(view: MainView) {
     const ws = activeWorkspace.value;
@@ -400,6 +495,9 @@ export const useAppStore = defineStore("app", () => {
     settingsSection,
     booting,
     busy,
+    changeSession,
+    changeBrowserMode,
+    changeCapabilities,
     loadSettings,
     persistSettings,
     openWorkspacePath,
@@ -407,6 +505,13 @@ export const useAppStore = defineStore("app", () => {
     closeWorkspace,
     selectWorkspace,
     selectProject,
+    openChangeSession,
+    updateChangeSessionFiles,
+    selectChangeFile,
+    setChangePathFilter,
+    setChangeBrowserMode,
+    toggleChangeBrowserFocus,
+    closeChangeSession,
     setMainView,
     openWorkspaceFile,
     showOverview,

@@ -29,6 +29,7 @@ import {
 } from "../../utils/branchTree";
 import { layoutCommitGraph, type GraphRow } from "../../utils/commitGraph";
 import { useDragWidth } from "../../composables/useDragWidth";
+import { openCommitSession, openRangeSession, loadWorkingTreeSession } from "../../utils/changeSession";
 
 const LANE_W = 14;
 const ROW_H = 36;
@@ -97,6 +98,13 @@ const { width: listWidth, onHandleDown: onListResize } = useDragWidth(300, {
   min: 200,
   max: 560,
 });
+
+/** 最近全屏查看过变更的 commit（高亮辅助）。 */
+const lastOpenedHash = ref<string | null>(null);
+
+const activeCommitHash = computed(
+  () => drawerCommit.value?.hash ?? lastOpenedHash.value,
+);
 
 const filteredBranches = computed(() => {
   const q = branchFilter.value.trim().toLowerCase();
@@ -267,7 +275,11 @@ const commitMenuOptions = computed<DropdownOption[]>(() => {
   }
 
   if (target) {
-    if (opts.length) opts.push({ type: "divider", key: "d-reset" });
+    opts.push({
+      label: `查看变更 ${target.shortHash}`,
+      key: "inspect",
+    });
+    opts.push({ type: "divider", key: "d-reset" });
     opts.push({
       label: `重置当前分支到 ${target.shortHash}…`,
       key: "reset",
@@ -329,7 +341,7 @@ function onCommitClick(c: CommitItem, index: number, e: MouseEvent) {
     pickAnchorIndex.value = index;
     return;
   }
-  // Plain click: open detail and clear multi-pick
+  // Plain click: 打开提交元数据抽屉
   clearPicked();
   pickAnchorIndex.value = index;
   void openCommit(c);
@@ -349,6 +361,9 @@ function onCommitContext(c: CommitItem, index: number, e: MouseEvent) {
 
 function onCommitMenuSelect(key: string | number) {
   commitMenuShow.value = false;
+  if (key === "inspect" && menuCommit.value) {
+    void openCommitInspect(menuCommit.value);
+  }
   if (key === "cherry-pick") confirmCherryPick();
   if (key === "clear-pick") clearPicked();
   if (key === "reset-soft") confirmReset("soft");
@@ -402,7 +417,7 @@ async function runReset(hash: string, mode: ResetMode) {
     message.success(msg);
     clearPicked();
     menuCommit.value = null;
-    closeDrawer();
+    closeInspector();
     await reload();
     await store.refreshActiveProject();
   } catch (e) {
@@ -433,22 +448,14 @@ async function runCherryPick(hashes: string[]) {
   try {
     const result = await api.cherryPick(project.path, hashes);
     if (result.conflict) {
-      dialog.error({
-        title: "Cherry-pick 冲突",
-        content: result.message,
-        positiveText: "中止 Cherry-pick",
-        negativeText: "稍后处理",
-        onPositiveClick: async () => {
-          try {
-            const msg = await api.cherryPickAbort(project.path);
-            message.success(msg);
-            await store.refreshActiveProject();
-          } catch (e) {
-            message.error(String(e));
-          }
-        },
-      });
+      message.warning(result.message);
       await store.refreshActiveProject();
+      store.setMainView("changes");
+      try {
+        await loadWorkingTreeSession(store, { preferFocusOnConflict: true });
+      } catch (e) {
+        message.error(String(e));
+      }
       return;
     }
     message.success(result.message);
@@ -549,7 +556,7 @@ async function loadHistory(branchName: string) {
   if (!project) return;
   const seq = ++historyReqId;
   historyLoading.value = true;
-  closeDrawer();
+  closeInspector();
   const extras = store
     .getCompareBranches(project.repoKey)
     .filter((n) => n && n !== branchName)
@@ -672,6 +679,37 @@ function closeDrawer() {
   drawerShow.value = false;
   drawerCommit.value = null;
   drawerDetail.value = "";
+}
+
+async function openCommitInspect(c: CommitItem) {
+  try {
+    closeDrawer();
+    lastOpenedHash.value = c.hash;
+    await openCommitSession(store, c, { mode: "focus" });
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+function closeInspector() {
+  closeDrawer();
+  const s = store.changeSession?.source.kind;
+  if (s === "commit" || s === "range") {
+    store.closeChangeSession();
+  }
+}
+
+async function openRangeAgainst(base: string) {
+  const head = selected.value?.name;
+  if (!head) return;
+  try {
+    await openRangeSession(store, base, head, {
+      mode: "focus",
+      title: `${base}...${head}`,
+    });
+  } catch (e) {
+    message.error(String(e));
+  }
 }
 
 function onBranchContext({ event, branch }: { event: MouseEvent; branch: BranchInfo }) {
@@ -820,7 +858,7 @@ async function reload() {
   const project = store.activeProject;
   if (!project) return;
   loading.value = true;
-  closeDrawer();
+  closeInspector();
   clearPicked();
   try {
     await refreshBranchList({ resetCollapse: true });
@@ -1084,7 +1122,7 @@ watch(
               清除
             </NButton>
           </div>
-          <span v-else class="head-hint">⌘/Ctrl 多选 · Shift 范围 · 右键 Cherry-pick / Reset</span>
+          <span v-else class="head-hint">单击查看详情 · 右键查看变更 · ⌘/Ctrl 多选 · Shift 范围</span>
         </div>
         <div v-if="selected" class="compare-row">
           <span
@@ -1092,14 +1130,16 @@ watch(
             :key="r.name"
             class="compare-chip"
             :class="tipToneClass(r.name)"
-            :title="`vs ${r.name}：↑${r.ahead} ↓${r.behind}`"
+            :title="`vs ${r.name}：↑${r.ahead} ↓${r.behind} · 点击查看总和变更`"
+            role="button"
+            @click="openRangeAgainst(r.name)"
           >
             <span class="chip-name">{{ r.name }}</span>
             <button
               type="button"
               class="chip-x"
               :aria-label="`移除对比 ${r.name}`"
-              @click="removeCompare(r.name)"
+              @click.stop="removeCompare(r.name)"
             >
               ×
             </button>
@@ -1128,7 +1168,7 @@ watch(
               type="button"
               class="commit-row"
               :class="{
-                active: drawerCommit?.hash === c.hash,
+                active: activeCommitHash === c.hash,
                 picked: isPicked(c.hash),
                 'has-tips': tipLabelsFor(c.hash).length > 0,
               }"
@@ -1535,6 +1575,7 @@ watch(
   font-size: 11px;
   font-family: var(--mono);
   font-weight: 600;
+  cursor: pointer;
 }
 
 .compare-chip.tone-a,

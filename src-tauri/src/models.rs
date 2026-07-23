@@ -82,6 +82,12 @@ pub struct ChangeFile {
     /// True when the entry is a directory (e.g. ignored `config/`).
     #[serde(default)]
     pub is_dir: bool,
+    /// Unmerged / conflict path.
+    #[serde(default)]
+    pub conflicted: bool,
+    /// Rename/copy source path.
+    #[serde(default)]
+    pub old_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +98,42 @@ pub struct ChangesPayload {
     #[serde(default)]
     pub ignored: Vec<ChangeFile>,
     pub branch: Option<String>,
+}
+
+/// Structured file change for commit / range browsers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeFileEntry {
+    pub path: String,
+    pub status: String,
+    #[serde(default)]
+    pub old_path: Option<String>,
+    #[serde(default)]
+    pub conflicted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RangeFilesPayload {
+    pub files: Vec<ChangeFileEntry>,
+    pub commit_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoOpState {
+    /// `none` | `rebase` | `merge` | `cherry-pick`
+    pub op: String,
+    pub step_label: Option<String>,
+    pub conflicted_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictStages {
+    pub base: Option<String>,
+    pub ours: Option<String>,
+    pub theirs: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

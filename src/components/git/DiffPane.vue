@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { NSpin, NRadioGroup, NRadioButton } from "naive-ui";
+import { NButton, NIcon, NSpin, NRadioGroup, NRadioButton, useMessage } from "naive-ui";
+import { CopyOutline, OpenOutline } from "@vicons/ionicons5";
+import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
 
 const props = defineProps<{
@@ -11,6 +13,29 @@ const props = defineProps<{
 }>();
 
 const store = useAppStore();
+const message = useMessage();
+
+async function copyPath() {
+  if (!props.file) return;
+  try {
+    await navigator.clipboard.writeText(props.file);
+    message.success("已复制路径");
+  } catch {
+    message.error("复制失败");
+  }
+}
+
+async function openExternal() {
+  const project = store.activeProject;
+  if (!project || !props.file) return;
+  const full = `${project.path.replace(/\/$/, "")}/${props.file}`;
+  const editor = store.settings.externalEditor.trim();
+  try {
+    await openPath(full, editor || undefined);
+  } catch (e) {
+    message.error(`无法打开：${e}`);
+  }
+}
 
 interface DiffLine {
   type: "hunk" | "add" | "del" | "ctx";
@@ -165,11 +190,34 @@ function signOf(type: DiffLine["type"]): string {
   <div class="diff-pane">
     <div class="header">
       <div class="title">
-        Diff · <strong>{{ file || "选择文件查看 diff" }}</strong>
+        <span class="title-label">Diff</span>
+        <strong class="path" :title="file || undefined">{{
+          file || "选择文件查看 diff"
+        }}</strong>
+        <NButton
+          v-if="file"
+          size="tiny"
+          quaternary
+          class="path-action"
+          title="复制路径"
+          @click="copyPath"
+        >
+          <NIcon :component="CopyOutline" :size="14" />
+        </NButton>
+        <NButton
+          v-if="file"
+          size="tiny"
+          quaternary
+          class="path-action"
+          title="外部打开"
+          @click="openExternal"
+        >
+          <NIcon :component="OpenOutline" :size="14" />
+        </NButton>
       </div>
       <NRadioGroup v-model:value="mode" size="small">
-        <NRadioButton value="unified">Unified</NRadioButton>
-        <NRadioButton value="side">Side-by-side</NRadioButton>
+        <NRadioButton value="unified">统一</NRadioButton>
+        <NRadioButton value="side">左右对比</NRadioButton>
       </NRadioGroup>
     </div>
     <NSpin :show="loading" class="body">
@@ -279,17 +327,41 @@ function signOf(type: DiffLine["type"]): string {
 }
 
 .title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   font-size: 12.5px;
   color: var(--text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.title strong {
+.title-label {
+  flex-shrink: 0;
+}
+
+.title-label::after {
+  content: "·";
+  margin-left: 6px;
+  color: var(--text-faint);
+}
+
+.path {
   color: var(--text);
   font-family: var(--mono);
   font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.path-action {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+.path-action:hover {
+  color: var(--text);
 }
 
 .body {

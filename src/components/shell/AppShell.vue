@@ -1,27 +1,68 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { useAppStore } from "../../stores/app";
 import WorkspaceTabBar from "./WorkspaceTabBar.vue";
 import ProjectSidebar from "./ProjectSidebar.vue";
 import EmptyState from "./EmptyState.vue";
 import ProjectMain from "../git/ProjectMain.vue";
+import ChangeBrowser from "../git/ChangeBrowser.vue";
 import { NSpin } from "naive-ui";
+import { loadWorkingTreeSession } from "../../utils/changeSession";
 
 const store = useAppStore();
+
+const appFocus = computed(
+  () => !!store.changeSession && store.changeBrowserMode === "focus",
+);
+
+const focusWorkingChrome = computed(() => {
+  const k = store.changeSession?.source.kind;
+  return k === "workingTree" || k === "conflict";
+});
+
+async function onFocusRefreshed() {
+  const kind = store.changeSession?.source.kind;
+  if (kind === "workingTree" || kind === "conflict") {
+    try {
+      await loadWorkingTreeSession(store);
+      await store.refreshActiveProject();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/** AppShell 收到 close 时 session 多半已关；仅兜底退出 focus。 */
+function onBrowserClose() {
+  if (store.changeBrowserMode === "focus") {
+    store.setChangeBrowserMode("embedded");
+  }
+}
 </script>
 
 <template>
   <div class="shell">
-    <WorkspaceTabBar />
+    <div v-if="appFocus" class="app-focus">
+      <ChangeBrowser
+        :working-tree-chrome="focusWorkingChrome"
+        :show-close="false"
+        @refreshed="onFocusRefreshed"
+        @close="onBrowserClose"
+      />
+    </div>
+    <template v-else>
+      <WorkspaceTabBar />
 
-    <NSpin :show="store.booting || store.busy" class="body-spin">
-      <div v-if="!store.activeWorkspace" class="body">
-        <EmptyState />
-      </div>
-      <div v-else class="body">
-        <ProjectSidebar />
-        <ProjectMain />
-      </div>
-    </NSpin>
+      <NSpin :show="store.booting || store.busy" class="body-spin">
+        <div v-if="!store.activeWorkspace" class="body">
+          <EmptyState />
+        </div>
+        <div v-else class="body">
+          <ProjectSidebar />
+          <ProjectMain />
+        </div>
+      </NSpin>
+    </template>
   </div>
 </template>
 
@@ -31,6 +72,16 @@ const store = useAppStore();
   display: flex;
   flex-direction: column;
   background: transparent;
+}
+
+.app-focus {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-window);
 }
 
 .body-spin {

@@ -5,13 +5,17 @@ import type {
   BranchInfo,
   ChangesPayload,
   BranchComparePayload,
+  ChangeFileEntry,
   CherryPickResult,
   CommitItem,
+  ConflictStages,
   ProjectGitSummary,
   ProjectRef,
   PushOptions,
+  RangeFilesPayload,
   ReflogEntry,
   RemoteInfo,
+  RepoOpState,
   AddGitignoreResult,
   TreeNode,
   WorkspaceScan,
@@ -149,6 +153,46 @@ export const api = {
 
   showCommit: (path: string, hash: string, includePatch = true) =>
     invoke<string>("show_commit", { path, hash, includePatch }),
+
+  listCommitFiles: (path: string, hash: string, parentIndex?: number | null) =>
+    invoke<ChangeFileEntry[]>("list_commit_files", {
+      path,
+      hash,
+      parentIndex: parentIndex ?? null,
+    }),
+
+  getCommitFileDiff: (
+    path: string,
+    hash: string,
+    file: string,
+    parentIndex?: number | null,
+  ) =>
+    invoke<string>("get_commit_file_diff", {
+      path,
+      hash,
+      file,
+      parentIndex: parentIndex ?? null,
+    }),
+
+  listRangeFiles: (path: string, base: string, head: string) =>
+    invoke<RangeFilesPayload>("list_range_files", { path, base, head }),
+
+  getRangeFileDiff: (path: string, base: string, head: string, file: string) =>
+    invoke<string>("get_range_file_diff", { path, base, head, file }),
+
+  repoOpState: (path: string) => invoke<RepoOpState>("repo_op_state", { path }),
+
+  readConflictStages: (path: string, file: string) =>
+    invoke<ConflictStages>("read_conflict_stages", { path, file }),
+
+  markResolved: (path: string, files: string[]) =>
+    invoke<void>("mark_resolved", { path, files }),
+
+  continueOp: (path: string) => invoke<string>("continue_op", { path }),
+
+  abortOp: (path: string) => invoke<string>("abort_op", { path }),
+
+  skipRebase: (path: string) => invoke<string>("skip_rebase", { path }),
 
   listTree: (path: string, rel?: string) =>
     invoke<TreeNode[]>("list_tree", { path, rel: rel ?? null }),

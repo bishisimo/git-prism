@@ -43,12 +43,99 @@ export interface ChangeFile {
   staged: boolean;
   /** True when the entry is a directory (e.g. ignored `config/`). */
   isDir?: boolean;
+  /** Unmerged / conflict path from porcelain. */
+  conflicted?: boolean;
+  /** Rename/copy source path when status is R/C. */
+  oldPath?: string;
 }
 
 export interface ChangesPayload {
   files: ChangeFile[];
   ignored?: ChangeFile[];
   branch: string | null;
+}
+
+/** ChangeBrowser 数据源。 */
+export type ChangeSource =
+  | { kind: "workingTree" }
+  | { kind: "commit"; hash: string; parentIndex?: number }
+  | { kind: "range"; base: string; head: string }
+  | {
+      kind: "conflict";
+      op: "rebase" | "merge" | "cherry-pick";
+      stepLabel?: string;
+    };
+
+/** 由 source 推导，驱动头栏按钮与快捷键是否可用。 */
+export interface ChangeCapabilities {
+  canStage: boolean;
+  canDiscard: boolean;
+  canCommit: boolean;
+  canMarkResolved: boolean;
+  canContinueOp: boolean;
+  canAbortOp: boolean;
+  canSkipOp: boolean;
+  canToggleDiffMode: boolean;
+  canOpenEditor: boolean;
+  canCopyPath: boolean;
+  fileNav: boolean;
+  hunkNav: boolean;
+}
+
+export type ChangeFileSection =
+  | "conflicts"
+  | "staged"
+  | "unstaged"
+  | "untracked"
+  | "ignored"
+  | "changed";
+
+/** 统一文件条目（workingTree / commit / range / conflict）。 */
+export interface ChangeFileEntry {
+  path: string;
+  status: string;
+  oldPath?: string;
+  section?: ChangeFileSection;
+  staged?: boolean;
+  isDir?: boolean;
+  conflicted?: boolean;
+}
+
+export interface ChangeSessionMeta {
+  title: string;
+  subtitle?: string;
+  commitCount?: number;
+  conflictCount?: number;
+}
+
+export type ChangeBrowserMode = "embedded" | "focus";
+
+export interface ChangeSession {
+  source: ChangeSource;
+  meta: ChangeSessionMeta;
+  files: ChangeFileEntry[];
+  selectedPath: string | null;
+  /** workingTree 下区分同路径 staged/unstaged。 */
+  selectedStaged: boolean | null;
+  pathFilter: string;
+}
+
+export interface RepoOpState {
+  /** `none` | `rebase` | `merge` | `cherry-pick` */
+  op: string;
+  stepLabel: string | null;
+  conflictedFiles: string[];
+}
+
+export interface ConflictStages {
+  base: string | null;
+  ours: string | null;
+  theirs: string | null;
+}
+
+export interface RangeFilesPayload {
+  files: ChangeFileEntry[];
+  commitCount: number;
 }
 
 export interface AddGitignoreResult {

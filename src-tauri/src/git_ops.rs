@@ -2,7 +2,8 @@ use crate::error::{AppError, AppResult};
 use crate::git_cli::{current_branch, is_git_toplevel, run_git};
 use crate::models::{
     AddGitignoreResult, BlameCommitInfo, BlamePayload, BlameRange, BranchInfo, ChangeFile,
-    ChangesPayload, CherryPickResult, CommitItem, PushOptions, ReflogEntry, RemoteInfo, TreeNode,
+    ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages, PushOptions,
+    RangeFilesPayload, ReflogEntry, RemoteInfo, RepoOpState, TreeNode,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -93,11 +94,29 @@ pub fn get_changes(path: &Path, include_ignored: bool) -> AppResult<ChangesPaylo
                 status: "I".into(),
                 staged: false,
                 is_dir,
+                conflicted: false,
+                old_path: None,
             });
             continue;
         }
 
         let file_path = normalize_status_path(raw_path);
+
+        // Unmerged / conflict: single conflicted entry.
+        if is_unmerged(x, y) {
+            if file_path.is_empty() {
+                continue;
+            }
+            files.push(ChangeFile {
+                path: file_path,
+                status: unmerged_status(x, y),
+                staged: false,
+                is_dir: false,
+                conflicted: true,
+                old_path: None,
+            });
+            continue;
+        }
 
         if x == '?' && y == '?' {
             let (path, is_dir) = normalize_status_path_dir(raw_path);
@@ -109,6 +128,8 @@ pub fn get_changes(path: &Path, include_ignored: bool) -> AppResult<ChangesPaylo
                 status: "U".into(),
                 staged: false,
                 is_dir,
+                conflicted: false,
+                old_path: None,
             });
             continue;
         }
@@ -116,12 +137,15 @@ pub fn get_changes(path: &Path, include_ignored: bool) -> AppResult<ChangesPaylo
         if file_path.is_empty() {
             continue;
         }
+        let old_path = rename_old_path(raw_path);
         if x != ' ' && x != '?' {
             files.push(ChangeFile {
                 path: file_path.clone(),
                 status: status_letter(x),
                 staged: true,
                 is_dir: false,
+                conflicted: false,
+                old_path: old_path.clone(),
             });
         }
         if y != ' ' && y != '?' {
@@ -130,6 +154,8 @@ pub fn get_changes(path: &Path, include_ignored: bool) -> AppResult<ChangesPaylo
                 status: status_letter(y),
                 staged: false,
                 is_dir: false,
+                conflicted: false,
+                old_path,
             });
         }
     }
@@ -227,6 +253,337 @@ fn status_letter(c: char) -> String {
         _ => "M",
     }
     .into()
+}
+
+fn is_unmerged(x: char, y: char) -> bool {
+    matches!(
+        (x, y),
+        ('D', 'D')
+            | ('A', 'U')
+            | ('U', 'D')
+            | ('U', 'A')
+            | ('D', 'U')
+            | ('A', 'A')
+            | ('U', 'U')
+    )
+}
+
+fn unmerged_status(x: char, y: char) -> String {
+    format!("{x}{y}")
+}
+
+fn rename_old_path(raw: &str) -> Option<String> {
+    let (old, _) = raw.split_once(" -> ")?;
+    let old = strip_quotes(old.trim()).trim_end_matches('/').to_string();
+    if old.is_empty() {
+        None
+    } else {
+        Some(old)
+    }
+}
+
+/// Parse `git ... --name-status -z` output into structured entries.
+fn parse_name_status_z(raw: &str) -> Vec<ChangeFileEntry> {
+    let parts: Vec<&str> = raw.split('\0').filter(|s| !s.is_empty()).collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < parts.len() {
+        let status_raw = parts[i].trim();
+        if status_raw.is_empty() {
+            i += 1;
+            continue;
+        }
+        let status_char = status_raw.chars().next().unwrap_or('M');
+        let status = match status_char {
+            'A' => "A",
+            'M' => "M",
+            'D' => "D",
+            'R' => "R",
+            'C' => "C",
+            'T' => "M",
+            'U' => "U",
+            _ => "M",
+        }
+        .to_string();
+        i += 1;
+        if status_char == 'R' || status_char == 'C' {
+            if i + 1 >= parts.len() {
+                break;
+            }
+            let old = parts[i].to_string();
+            let new = parts[i + 1].to_string();
+            i += 2;
+            out.push(ChangeFileEntry {
+                path: new,
+                status,
+                old_path: Some(old),
+                conflicted: false,
+            });
+        } else {
+            if i >= parts.len() {
+                break;
+            }
+            let path = parts[i].to_string();
+            i += 1;
+            out.push(ChangeFileEntry {
+                path,
+                status,
+                old_path: None,
+                conflicted: false,
+            });
+        }
+    }
+    out
+}
+
+fn commit_parents(path: &Path, hash: &str) -> AppResult<Vec<String>> {
+    let out = run_git(path, &["rev-list", "--parents", "-n", "1", hash])?;
+    let mut parts = out.split_whitespace();
+    let _self = parts.next();
+    Ok(parts.map(|s| s.to_string()).collect())
+}
+
+/// Lists files changed in a commit (vs first parent by default).
+pub fn list_commit_files(
+    path: &Path,
+    hash: &str,
+    parent_index: Option<u32>,
+) -> AppResult<Vec<ChangeFileEntry>> {
+    let hash = hash.trim();
+    if hash.is_empty() {
+        return Err(AppError::msg("commit hash 为空"));
+    }
+    let parents = commit_parents(path, hash)?;
+    let raw = if parents.is_empty() {
+        run_git(
+            path,
+            &["show", "--name-status", "--format=", "-z", "--no-renames", hash],
+        )?
+    } else {
+        let idx = parent_index.unwrap_or(0) as usize;
+        let parent = parents
+            .get(idx)
+            .ok_or_else(|| AppError::msg(format!("parent index {idx} 超出范围")))?;
+        run_git(
+            path,
+            &[
+                "diff",
+                "--name-status",
+                "-z",
+                "--find-renames",
+                parent,
+                hash,
+            ],
+        )?
+    };
+    Ok(parse_name_status_z(&raw))
+}
+
+/// Per-file patch for a commit (vs chosen parent).
+pub fn get_commit_file_diff(
+    path: &Path,
+    hash: &str,
+    file: &str,
+    parent_index: Option<u32>,
+) -> AppResult<String> {
+    let hash = hash.trim();
+    let file = file.trim();
+    if hash.is_empty() || file.is_empty() {
+        return Err(AppError::msg("hash 或文件路径为空"));
+    }
+    let parents = commit_parents(path, hash)?;
+    if parents.is_empty() {
+        return run_git(path, &["show", "--no-color", "--format=", hash, "--", file]);
+    }
+    let idx = parent_index.unwrap_or(0) as usize;
+    let parent = parents
+        .get(idx)
+        .ok_or_else(|| AppError::msg(format!("parent index {idx} 超出范围")))?;
+    run_git(
+        path,
+        &["diff", "--no-color", parent, hash, "--", file],
+    )
+}
+
+/// Aggregate files for `base...head` (merge-base three-dot).
+pub fn list_range_files(path: &Path, base: &str, head: &str) -> AppResult<RangeFilesPayload> {
+    let base = base.trim();
+    let head = head.trim();
+    if base.is_empty() || head.is_empty() {
+        return Err(AppError::msg("base/head 为空"));
+    }
+    let range = format!("{base}...{head}");
+    let raw = run_git(
+        path,
+        &["diff", "--name-status", "-z", "--find-renames", &range],
+    )?;
+    let files = parse_name_status_z(&raw);
+    let count_raw = run_git(path, &["rev-list", "--count", &range]).unwrap_or_default();
+    let commit_count = count_raw.trim().parse::<u32>().unwrap_or(0);
+    Ok(RangeFilesPayload {
+        files,
+        commit_count,
+    })
+}
+
+pub fn get_range_file_diff(path: &Path, base: &str, head: &str, file: &str) -> AppResult<String> {
+    let base = base.trim();
+    let head = head.trim();
+    let file = file.trim();
+    if base.is_empty() || head.is_empty() || file.is_empty() {
+        return Err(AppError::msg("base/head/file 为空"));
+    }
+    let range = format!("{base}...{head}");
+    run_git(path, &["diff", "--no-color", &range, "--", file])
+}
+
+fn git_dir(path: &Path) -> AppResult<PathBuf> {
+    let out = run_git(path, &["rev-parse", "--git-dir"])?;
+    let gd = out.trim();
+    let p = PathBuf::from(gd);
+    if p.is_absolute() {
+        Ok(p)
+    } else {
+        Ok(path.join(p))
+    }
+}
+
+fn path_exists_under_git(git_dir: &Path, rel: &str) -> bool {
+    git_dir.join(rel).exists()
+}
+
+/// Detect in-progress rebase / merge / cherry-pick and list conflicted paths.
+pub fn repo_op_state(path: &Path) -> AppResult<RepoOpState> {
+    let gd = git_dir(path)?;
+    let (op, step_label) = if path_exists_under_git(&gd, "rebase-merge")
+        || path_exists_under_git(&gd, "rebase-apply")
+    {
+        let label = fs::read_to_string(gd.join("rebase-merge/msgnum"))
+            .ok()
+            .zip(fs::read_to_string(gd.join("rebase-merge/end")).ok())
+            .map(|(a, b)| format!("rebase {}/{}", a.trim(), b.trim()));
+        ("rebase".into(), label)
+    } else if path_exists_under_git(&gd, "MERGE_HEAD") {
+        ("merge".into(), None)
+    } else if path_exists_under_git(&gd, "CHERRY_PICK_HEAD") {
+        ("cherry-pick".into(), None)
+    } else {
+        ("none".into(), None)
+    };
+
+    let conflicted_files = if op == "none" {
+        Vec::new()
+    } else {
+        let porcelain = run_git(path, &["status", "--porcelain=v1", "-uall"]).unwrap_or_default();
+        let mut files = Vec::new();
+        for line in porcelain.lines() {
+            if line.len() < 3 {
+                continue;
+            }
+            let x = line.as_bytes()[0] as char;
+            let y = line.as_bytes()[1] as char;
+            if is_unmerged(x, y) {
+                let p = normalize_status_path(&line[3..]);
+                if !p.is_empty() {
+                    files.push(p);
+                }
+            }
+        }
+        files
+    };
+
+    Ok(RepoOpState {
+        op,
+        step_label,
+        conflicted_files,
+    })
+}
+
+fn read_stage_blob(path: &Path, stage: u8, file: &str) -> Option<String> {
+    let spec = format!(":{stage}:{file}");
+    run_git(path, &["show", &spec]).ok()
+}
+
+/// Reads conflict stages `:1` (base), `:2` (ours), `:3` (theirs).
+pub fn read_conflict_stages(path: &Path, file: &str) -> AppResult<ConflictStages> {
+    let file = file.trim();
+    if file.is_empty() {
+        return Err(AppError::msg("文件路径为空"));
+    }
+    Ok(ConflictStages {
+        base: read_stage_blob(path, 1, file),
+        ours: read_stage_blob(path, 2, file),
+        theirs: read_stage_blob(path, 3, file),
+    })
+}
+
+pub fn mark_resolved(path: &Path, files: &[String]) -> AppResult<()> {
+    stage_files(path, files)
+}
+
+pub fn continue_op(path: &Path) -> AppResult<String> {
+    let state = repo_op_state(path)?;
+    match state.op.as_str() {
+        "rebase" => {
+            let out = run_git(path, &["-c", "core.editor=true", "rebase", "--continue"])?;
+            invalidate_status_cache(path);
+            Ok(if out.trim().is_empty() {
+                "rebase continue 完成".into()
+            } else {
+                out
+            })
+        }
+        "merge" => {
+            // Empty message keeps the default merge message.
+            let out = run_git(path, &["-c", "core.editor=true", "commit", "--no-edit"])?;
+            invalidate_status_cache(path);
+            Ok(if out.trim().is_empty() {
+                "merge 已完成".into()
+            } else {
+                out
+            })
+        }
+        "cherry-pick" => {
+            let out = run_git(path, &["-c", "core.editor=true", "cherry-pick", "--continue"])?;
+            invalidate_status_cache(path);
+            Ok(if out.trim().is_empty() {
+                "cherry-pick continue 完成".into()
+            } else {
+                out
+            })
+        }
+        _ => Err(AppError::msg("当前没有进行中的 rebase/merge/cherry-pick")),
+    }
+}
+
+pub fn abort_op(path: &Path) -> AppResult<String> {
+    let state = repo_op_state(path)?;
+    let out = match state.op.as_str() {
+        "rebase" => run_git(path, &["rebase", "--abort"])?,
+        "merge" => run_git(path, &["merge", "--abort"])?,
+        "cherry-pick" => run_git(path, &["cherry-pick", "--abort"])?,
+        _ => return Err(AppError::msg("当前没有进行中的 rebase/merge/cherry-pick")),
+    };
+    invalidate_status_cache(path);
+    Ok(if out.trim().is_empty() {
+        format!("{} 已中止", state.op)
+    } else {
+        out
+    })
+}
+
+pub fn skip_rebase(path: &Path) -> AppResult<String> {
+    let state = repo_op_state(path)?;
+    if state.op != "rebase" {
+        return Err(AppError::msg("仅 rebase 支持 skip"));
+    }
+    let out = run_git(path, &["rebase", "--skip"])?;
+    invalidate_status_cache(path);
+    Ok(if out.trim().is_empty() {
+        "已 skip 当前 rebase 提交".into()
+    } else {
+        out
+    })
 }
 
 pub fn get_diff(path: &Path, file: &str, staged: bool) -> AppResult<String> {

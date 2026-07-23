@@ -1,9 +1,10 @@
 use crate::ai;
 use crate::git_ops;
 use crate::models::{
-    AddGitignoreResult, AppSettings, BlamePayload, BranchComparePayload, BranchInfo, ChangesPayload,
-    CherryPickResult, CommitItem, ProjectGitSummary, ProjectRef, PushOptions, ReflogEntry,
-    RemoteInfo, TreeNode, WorkspaceScan,
+    AddGitignoreResult, AppSettings, BlamePayload, BranchComparePayload, BranchInfo,
+    ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages,
+    ProjectGitSummary, ProjectRef, PushOptions, RangeFilesPayload, ReflogEntry, RemoteInfo,
+    RepoOpState, TreeNode, WorkspaceScan,
 };
 use crate::settings;
 use crate::workspace;
@@ -279,6 +280,75 @@ pub fn compare_refs(
 pub fn show_commit(path: String, hash: String, include_patch: Option<bool>) -> Result<String, String> {
     git_ops::show_commit_diff(&path_buf(&path), &hash, include_patch.unwrap_or(true))
         .map_err(String::from)
+}
+
+#[tauri::command]
+pub fn list_commit_files(
+    path: String,
+    hash: String,
+    parent_index: Option<u32>,
+) -> Result<Vec<ChangeFileEntry>, String> {
+    git_ops::list_commit_files(&path_buf(&path), &hash, parent_index).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn get_commit_file_diff(
+    path: String,
+    hash: String,
+    file: String,
+    parent_index: Option<u32>,
+) -> Result<String, String> {
+    git_ops::get_commit_file_diff(&path_buf(&path), &hash, &file, parent_index)
+        .map_err(String::from)
+}
+
+#[tauri::command]
+pub fn list_range_files(
+    path: String,
+    base: String,
+    head: String,
+) -> Result<RangeFilesPayload, String> {
+    git_ops::list_range_files(&path_buf(&path), &base, &head).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn get_range_file_diff(
+    path: String,
+    base: String,
+    head: String,
+    file: String,
+) -> Result<String, String> {
+    git_ops::get_range_file_diff(&path_buf(&path), &base, &head, &file).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn repo_op_state(path: String) -> Result<RepoOpState, String> {
+    git_ops::repo_op_state(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn read_conflict_stages(path: String, file: String) -> Result<ConflictStages, String> {
+    git_ops::read_conflict_stages(&path_buf(&path), &file).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn mark_resolved(path: String, files: Vec<String>) -> Result<(), String> {
+    git_ops::mark_resolved(&path_buf(&path), &files).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn continue_op(path: String) -> Result<String, String> {
+    git_ops::continue_op(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn abort_op(path: String) -> Result<String, String> {
+    git_ops::abort_op(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn skip_rebase(path: String) -> Result<String, String> {
+    git_ops::skip_rebase(&path_buf(&path)).map_err(String::from)
 }
 
 #[tauri::command]
