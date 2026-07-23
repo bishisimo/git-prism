@@ -159,6 +159,18 @@ export interface RepoOpState {
   stopReason?: string | null;
 }
 
+/** 冲突概览弹层（变基/合并暂停，非报错）。 */
+export interface ConflictOverviewState {
+  projectPath: string;
+  op: "rebase" | "merge" | "cherry-pick";
+  stepLabel?: string;
+  onto?: string;
+  headName?: string;
+  currentHash?: string;
+  currentSubject?: string;
+  conflictedFiles: string[];
+}
+
 export interface RebaseResult {
   /** `ok` | `conflict` */
   status: string;

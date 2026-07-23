@@ -30,6 +30,7 @@ import {
 import { layoutCommitGraph, type GraphRow } from "../../utils/commitGraph";
 import { useDragWidth } from "../../composables/useDragWidth";
 import { openCommitSession, openRangeSession, loadWorkingTreeSession } from "../../utils/changeSession";
+import { presentConflictPause } from "../../utils/conflictFlow";
 
 const LANE_W = 14;
 const ROW_H = 36;
@@ -449,14 +450,8 @@ async function runCherryPick(hashes: string[]) {
   try {
     const result = await api.cherryPick(project.path, hashes);
     if (result.conflict) {
-      message.warning(result.message);
-      await store.refreshActiveProject();
-      store.setMainView("changes");
-      try {
-        await loadWorkingTreeSession(store, { preferFocusOnConflict: true });
-      } catch (e) {
-        message.error(String(e));
-      }
+      message.info("Cherry-pick 暂停，需要处理冲突");
+      await presentConflictPause(store);
       return;
     }
     message.success(result.message);
@@ -491,14 +486,8 @@ async function runRebase(upstream: string) {
   try {
     const result = await api.startRebase(project.path, upstream);
     if (result.conflict) {
-      message.warning(result.message);
-      await store.refreshActiveProject();
-      store.setMainView("changes");
-      try {
-        await loadWorkingTreeSession(store, { preferFocusOnConflict: true });
-      } catch (e) {
-        message.error(String(e));
-      }
+      message.info("变基暂停，需要处理冲突");
+      await presentConflictPause(store);
       return;
     }
     message.success(result.message);

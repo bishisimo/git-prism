@@ -4,26 +4,45 @@ import { useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import ChangeBrowser from "./ChangeBrowser.vue";
 import { loadWorkingTreeSession } from "../../utils/changeSession";
+import { api } from "../../api/tauri";
+import { overviewFromOpState } from "../../utils/conflictFlow";
 
 const store = useAppStore();
 const message = useMessage();
 const browserRef = ref<InstanceType<typeof ChangeBrowser> | null>(null);
 
-async function reload() {
+async function reload(opts?: { offerOverview?: boolean }) {
   try {
     await loadWorkingTreeSession(store, {
       includeIgnored: browserRef.value?.showIgnored ?? false,
     });
     await store.refreshActiveProject();
+    if (opts?.offerOverview) await maybeOfferOverview();
   } catch (e) {
     message.error(String(e));
+  }
+}
+
+/** 切入项目/Changes 时若有未解决冲突，弹出概览（稍后处理不会在刷新时反复弹出）。 */
+async function maybeOfferOverview() {
+  const project = store.activeProject;
+  if (!project || store.conflictOverview) return;
+  if (store.changeBrowserMode === "focus") return;
+  if (store.conflictOverviewDeferred) return;
+  try {
+    const state = await api.repoOpState(project.path);
+    const overview = overviewFromOpState(project.path, state);
+    if (overview) store.openConflictOverview(overview);
+  } catch {
+    // ignore
   }
 }
 
 watch(
   () => store.activeProject?.path,
   () => {
-    void reload();
+    store.clearConflictOverviewDeferred();
+    void reload({ offerOverview: true });
   },
   { immediate: true },
 );
@@ -31,7 +50,7 @@ watch(
 watch(
   () => store.activeWorkspace?.mainView,
   (v) => {
-    if (v === "changes") void reload();
+    if (v === "changes") void reload({ offerOverview: true });
   },
 );
 </script>
@@ -42,7 +61,7 @@ watch(
       ref="browserRef"
       working-tree-chrome
       :show-close="false"
-      @refreshed="reload"
+      @refreshed="reload()"
     />
   </div>
 </template>

@@ -11,9 +11,15 @@ type AppStore = ReturnType<typeof useAppStore>;
 
 function opSessionTitle(source: Extract<ChangeSource, { kind: "conflict" }>): string {
   const reason = source.stopReason;
+  if (source.op === "rebase") {
+    if (reason === "edit") return "变基 · 编辑停顿";
+    if (reason === "message") return "变基 · 编辑说明";
+    if (reason === "conflict") return "变基 · 处理冲突";
+    return "变基进行中";
+  }
   if (reason === "edit") return `${source.op} · 编辑停顿`;
   if (reason === "message") return `${source.op} · 编辑说明`;
-  if (reason === "conflict") return `${source.op} 冲突`;
+  if (reason === "conflict") return `${source.op} · 处理冲突`;
   if (reason === "paused") return `${source.op} 暂停`;
   return `${source.op} 进行中`;
 }

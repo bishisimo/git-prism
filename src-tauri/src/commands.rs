@@ -432,6 +432,17 @@ pub fn read_file(path: String, rel: String) -> Result<String, String> {
     git_ops::read_file(&path_buf(&path), &rel, 512_000).map_err(String::from)
 }
 
+#[tauri::command]
+pub fn write_worktree_file(
+    path: String,
+    rel: String,
+    content: String,
+    stage: Option<bool>,
+) -> Result<(), String> {
+    git_ops::write_worktree_file(&path_buf(&path), &rel, &content, stage.unwrap_or(false))
+        .map_err(String::from)
+}
+
 /// 列出项目内可搜索文件路径（已跟踪 + 未忽略的未跟踪）。
 #[tauri::command]
 pub async fn list_project_files(path: String) -> Result<Vec<String>, String> {

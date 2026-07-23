@@ -244,6 +244,10 @@ export const api = {
 
   readFile: (path: string, rel: string) => invoke<string>("read_file", { path, rel }),
 
+  /** 写入工作区文件；stage=true 时随后 git add（用于冲突解决）。 */
+  writeWorktreeFile: (path: string, rel: string, content: string, stage = false) =>
+    invoke<void>("write_worktree_file", { path, rel, content, stage }),
+
   /** 已跟踪 + 未忽略未跟踪文件的相对路径列表。 */
   listProjectFiles: (path: string) => invoke<string[]>("list_project_files", { path }),
 

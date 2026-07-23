@@ -26,7 +26,8 @@ function statusText(p: ProjectRef) {
 }
 
 function statusClass(p: ProjectRef) {
-  if (p.summary.conflicted || (p.summary.op && p.summary.op !== "none")) return "danger";
+  if (p.summary.conflicted) return "danger";
+  if (p.summary.op && p.summary.op !== "none") return "warn";
   if (p.summary.dirty || p.summary.ahead) return "warn";
   if (p.summary.behind) return "sync";
   return "clean";

@@ -143,8 +143,8 @@ const verbosityOptions = [
 ];
 
 const diffModeOptions = [
-  { label: "Unified", value: "unified" },
-  { label: "Side-by-side", value: "side-by-side" },
+  { label: "统一视图", value: "unified" },
+  { label: "左右视图", value: "side-by-side" },
 ];
 
 const pushDefaultOptions = [
@@ -239,7 +239,7 @@ function close() {
               <NFormItem label="扫描深度">
                 <NInputNumber v-model:value="draft.scanDepth" :min="1" :max="4" />
               </NFormItem>
-              <NFormItem label="默认 Diff 模式">
+              <NFormItem label="默认 Diff 视图">
                 <NSelect v-model:value="draft.diffMode" :options="diffModeOptions" />
               </NFormItem>
             </NForm>

@@ -11,6 +11,7 @@ import type {
   ChangeSessionMeta,
   ChangeSource,
   CommitItem,
+  ConflictOverviewState,
   MainView,
   OpenWorkspace,
   ProjectRef,
@@ -65,6 +66,11 @@ export const useAppStore = defineStore("app", () => {
   /** 统一变更浏览 session（commit / range / conflict；focus 时全屏）。 */
   const changeSession = ref<ChangeSession | null>(null);
   const changeBrowserMode = ref<ChangeBrowserMode>("embedded");
+
+  /** 冲突概览弹层（变基/合并暂停地图）。 */
+  const conflictOverview = ref<ConflictOverviewState | null>(null);
+  /** 用户点了「稍后处理」后，避免刷新反复弹出。 */
+  const conflictOverviewDeferred = ref(false);
 
   const activeWorkspace = computed(
     () => workspaces.value.find((w) => w.id === activeWorkspaceId.value) ?? null,
@@ -246,6 +252,20 @@ export const useAppStore = defineStore("app", () => {
   function closeChangeSession() {
     changeSession.value = null;
     changeBrowserMode.value = "embedded";
+  }
+
+  function openConflictOverview(state: ConflictOverviewState) {
+    conflictOverview.value = state;
+    conflictOverviewDeferred.value = false;
+  }
+
+  function closeConflictOverview(opts?: { defer?: boolean }) {
+    conflictOverview.value = null;
+    if (opts?.defer) conflictOverviewDeferred.value = true;
+  }
+
+  function clearConflictOverviewDeferred() {
+    conflictOverviewDeferred.value = false;
   }
 
   const changeCapabilities = computed(() => {
@@ -589,6 +609,8 @@ export const useAppStore = defineStore("app", () => {
     changeSession,
     changeBrowserMode,
     changeCapabilities,
+    conflictOverview,
+    conflictOverviewDeferred,
     loadSettings,
     persistSettings,
     openWorkspacePath,
@@ -604,6 +626,9 @@ export const useAppStore = defineStore("app", () => {
     setChangeBrowserMode,
     toggleChangeBrowserFocus,
     closeChangeSession,
+    openConflictOverview,
+    closeConflictOverview,
+    clearConflictOverviewDeferred,
     setMainView,
     openWorkspaceFile,
     showOverview,

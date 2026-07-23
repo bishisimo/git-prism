@@ -3,6 +3,8 @@ import { computed, ref } from "vue";
 import { NButton, NInput, useDialog, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
+import { afterOpAdvance, overviewFromOpState } from "../../utils/conflictFlow";
+import { loadWorkingTreeSession } from "../../utils/changeSession";
 
 const emit = defineEmits<{
   refreshed: [];
@@ -17,10 +19,19 @@ const showMessage = ref(false);
 
 const session = computed(() => store.changeSession);
 const caps = computed(() => store.changeCapabilities);
-const opLabel = computed(() => {
+
+const opKind = computed(() => {
   const s = session.value?.source;
   if (!s || s.kind !== "conflict") return "";
   return s.op;
+});
+
+const opTitle = computed(() => {
+  const op = opKind.value;
+  if (op === "rebase") return "变基进行中";
+  if (op === "cherry-pick") return "Cherry-pick 进行中";
+  if (op === "merge") return "合并进行中";
+  return op;
 });
 
 const stopReason = computed(() => {
@@ -40,8 +51,11 @@ const canMarkCurrent = computed(() => {
 });
 
 const continueLabel = computed(() => {
-  if (stopReason.value === "edit") return "完成编辑并 Continue";
-  if (stopReason.value === "message") return "用说明 Continue";
+  if (stopReason.value === "edit") return "完成编辑并继续";
+  if (stopReason.value === "message") return "用说明继续";
+  if (opKind.value === "rebase") return "继续变基";
+  if (opKind.value === "cherry-pick") return "继续 Cherry-pick";
+  if (opKind.value === "merge") return "完成合并";
   return "Continue";
 });
 
@@ -53,12 +67,16 @@ async function markResolved() {
   busy.value = true;
   try {
     await api.markResolved(project.path, [path]);
-    message.success(`已标记解决：${path}`);
-    const remaining = s.files.filter((f) => f.conflicted && f.path !== path);
-    if (remaining[0]) {
-      store.selectChangeFile(remaining[0].path, remaining[0].staged ?? null);
+    message.success(`已解决：${path}`);
+    await loadWorkingTreeSession(store);
+    await store.refreshActiveProject();
+    const conflicts = store.changeSession?.files.filter((f) => f.conflicted) ?? [];
+    if (conflicts[0]) {
+      store.selectChangeFile(conflicts[0].path, conflicts[0].staged ?? null);
+      store.setChangeBrowserMode("focus");
+    } else if (opKind.value) {
+      message.info(`本提交冲突已解决，可以「${continueLabel.value}」`);
     }
-    emit("refreshed");
   } catch (e) {
     message.error(String(e));
   } finally {
@@ -70,20 +88,28 @@ async function doContinue(msg?: string | null) {
   const project = store.activeProject;
   if (!project || busy.value) return;
   if (unresolved.value > 0) {
-    message.warning(`仍有 ${unresolved.value} 个冲突文件未解决`);
+    message.info(`还有 ${unresolved.value} 个冲突文件未解决`);
     return;
   }
   busy.value = true;
   try {
-    const out = await api.continueOp(project.path, msg ?? null);
-    message.success(out || "已继续");
+    await api.continueOp(project.path, msg ?? null);
     showMessage.value = false;
     messageDraft.value = "";
-    emit("refreshed");
-    const state = await api.repoOpState(project.path);
-    if (state.op === "none") {
-      store.closeChangeSession();
-      store.setMainView("changes");
+    const phase = await afterOpAdvance(store);
+    if (phase === "done") {
+      message.success(
+        opKind.value === "rebase"
+          ? "变基已完成"
+          : opKind.value === "cherry-pick"
+            ? "Cherry-pick 已完成"
+            : "操作已完成",
+      );
+    } else if (phase === "conflict") {
+      message.info("下一提交仍有冲突，请继续处理");
+    } else {
+      message.info("已继续，请按提示完成当前步骤");
+      emit("refreshed");
     }
   } catch (e) {
     message.error(String(e));
@@ -116,8 +142,8 @@ function abortOp() {
   const project = store.activeProject;
   if (!project || busy.value) return;
   dialog.warning({
-    title: `中止 ${opLabel.value}`,
-    content: `确定中止进行中的 ${opLabel.value}？工作区将恢复到操作开始前。`,
+    title: `中止${opTitle.value.replace("进行中", "")}`,
+    content: `确定中止？工作区将恢复到操作开始前。`,
     positiveText: "中止",
     negativeText: "取消",
     onPositiveClick: async () => {
@@ -125,6 +151,7 @@ function abortOp() {
       try {
         const msg = await api.abortOp(project.path);
         message.success(msg || "已中止");
+        store.closeConflictOverview();
         store.closeChangeSession();
         store.setMainView("changes");
         emit("refreshed");
@@ -141,16 +168,23 @@ function skipRebase() {
   const project = store.activeProject;
   if (!project || busy.value || !caps.value?.canSkipOp) return;
   dialog.warning({
-    title: "Skip rebase 提交",
-    content: "跳过当前提交并继续 rebase？",
-    positiveText: "Skip",
+    title: "跳过当前提交",
+    content: "跳过正在应用的提交并继续变基？",
+    positiveText: "跳过",
     negativeText: "取消",
     onPositiveClick: async () => {
       busy.value = true;
       try {
-        const msg = await api.skipRebase(project.path);
-        message.success(msg || "已 skip");
-        emit("refreshed");
+        await api.skipRebase(project.path);
+        const phase = await afterOpAdvance(store);
+        if (phase === "done") {
+          message.success("变基已完成");
+        } else if (phase === "conflict") {
+          message.info("已跳过；下一提交仍有冲突");
+        } else {
+          message.success("已跳过当前提交");
+          emit("refreshed");
+        }
       } catch (e) {
         message.error(String(e));
       } finally {
@@ -159,12 +193,25 @@ function skipRebase() {
     },
   });
 }
+
+async function reopenOverview() {
+  const project = store.activeProject;
+  if (!project) return;
+  try {
+    const state = await api.repoOpState(project.path);
+    const overview = overviewFromOpState(project.path, state);
+    if (overview) store.openConflictOverview(overview);
+    else message.info("当前没有待处理的冲突文件");
+  } catch (e) {
+    message.error(String(e));
+  }
+}
 </script>
 
 <template>
   <div class="conflict-bar">
     <div class="info">
-      <span class="op">{{ opLabel }}</span>
+      <span class="op">{{ opTitle }}</span>
       <span v-if="stopReason && stopReason !== 'conflict'" class="reason">{{
         stopReason
       }}</span>
@@ -174,10 +221,13 @@ function skipRebase() {
         class="count"
         :class="{ done: unresolved === 0 }"
       >
-        冲突 {{ unresolved }}
+        冲突文件 {{ unresolved }}
       </span>
     </div>
     <div class="actions">
+      <NButton size="small" quaternary :disabled="busy" @click="reopenOverview">
+        冲突概览
+      </NButton>
       <NButton
         v-if="caps?.canMarkResolved"
         size="small"
@@ -192,6 +242,7 @@ function skipRebase() {
         type="primary"
         :disabled="unresolved > 0"
         :loading="busy"
+        :title="unresolved > 0 ? `还有 ${unresolved} 个冲突文件` : undefined"
         @click="continueOp"
       >
         {{ continueLabel }}
@@ -202,10 +253,10 @@ function skipRebase() {
         :loading="busy"
         @click="skipRebase"
       >
-        Skip
+        跳过提交
       </NButton>
       <NButton size="small" quaternary :loading="busy" @click="abortOp">
-        Abort
+        中止
       </NButton>
     </div>
   </div>
@@ -228,7 +279,7 @@ function skipRebase() {
         :disabled="!messageDraft.trim()"
         @click="continueOp"
       >
-        确认 Continue
+        确认继续
       </NButton>
     </div>
   </div>
@@ -274,9 +325,12 @@ function skipRebase() {
 
 .op {
   font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--danger);
+  letter-spacing: 0.02em;
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 4px;
+  flex-shrink: 0;
 }
 
 .reason {
@@ -292,6 +346,11 @@ function skipRebase() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.count {
+  color: var(--warn);
+  flex-shrink: 0;
 }
 
 .count.done {

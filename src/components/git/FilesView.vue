@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { NButton, NInput, NSpin, NSwitch, useMessage } from "naive-ui";
+import { NButton, NIcon, NInput, NSpin, NSwitch, useMessage } from "naive-ui";
+import { SearchOutline } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { BlameCommitInfo, BlamePayload, BlameRange, GrepHit, TreeNode } from "../../types";
@@ -793,10 +794,10 @@ watch(
             size="tiny"
             quaternary
             :disabled="!previewPath"
-            title="在文件中搜索 ⌘F"
+            title="搜索 ⌘F"
             @click="openLocalSearch"
           >
-            找
+            <NIcon :component="SearchOutline" :size="14" />
           </NButton>
           <span class="blame-label">Blame</span>
           <NSpin v-if="blameLoading" :size="14" stroke="#64748b" />

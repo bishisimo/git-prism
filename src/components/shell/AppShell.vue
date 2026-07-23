@@ -7,6 +7,7 @@ import EmptyState from "./EmptyState.vue";
 import ProjectMain from "../git/ProjectMain.vue";
 import BlueprintsView from "../git/BlueprintsView.vue";
 import ChangeBrowser from "../git/ChangeBrowser.vue";
+import ConflictOverviewModal from "../git/ConflictOverviewModal.vue";
 import { NSpin } from "naive-ui";
 import { loadWorkingTreeSession } from "../../utils/changeSession";
 
@@ -43,6 +44,7 @@ function onBrowserClose() {
 
 <template>
   <div class="shell">
+    <ConflictOverviewModal />
     <div v-if="appFocus" class="app-focus">
       <ChangeBrowser
         :working-tree-chrome="focusWorkingChrome"

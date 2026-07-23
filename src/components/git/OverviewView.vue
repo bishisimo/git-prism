@@ -24,7 +24,8 @@ function statusLabel(p: ProjectRef) {
 
 function statusClass(p: ProjectRef) {
   const s = p.summary;
-  if (s.conflicted || (s.op && s.op !== "none")) return "danger";
+  if (s.conflicted) return "danger";
+  if (s.op && s.op !== "none") return "warn";
   if (!s.dirty && !s.ahead && !s.behind) return "ok";
   if (s.dirty || s.ahead) return "warn";
   return "sync";

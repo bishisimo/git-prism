@@ -787,15 +787,10 @@ pub fn start_rebase(
                 stop_reason: None,
             });
             if after.op == "rebase" {
-                let step = after
-                    .step_label
-                    .as_deref()
-                    .map(|s| format!("（{s}）"))
-                    .unwrap_or_default();
                 Ok(RebaseResult {
                     status: "conflict".into(),
                     message: format!(
-                        "变基 {branch} → {upstream} 时暂停{step}：{e}。请到 Changes 解决后 Continue，或 Abort。"
+                        "变基 {branch} → {upstream} 暂停，请处理冲突后继续"
                     ),
                     conflict: true,
                 })
@@ -2016,6 +2011,63 @@ pub fn read_file(path: &Path, rel: &str, max_bytes: usize) -> AppResult<String> 
         return Ok(format!("{truncated}\n\n…（已截断，文件过大）"));
     }
     Ok(String::from_utf8_lossy(&data).to_string())
+}
+
+const WRITE_FILE_MAX_BYTES: usize = 2_000_000;
+
+/// 将内容写入工作区相对路径；可选随后 `git add` 标记已解决。
+pub fn write_worktree_file(path: &Path, rel: &str, content: &str, stage: bool) -> AppResult<()> {
+    let rel = rel.trim().replace('\\', "/");
+    if rel.is_empty() {
+        return Err(AppError::msg("文件路径为空"));
+    }
+    if content.len() > WRITE_FILE_MAX_BYTES {
+        return Err(AppError::msg(format!(
+            "内容过大（>{} bytes）",
+            WRITE_FILE_MAX_BYTES
+        )));
+    }
+    let full = resolve_under_for_write(path, &rel)?;
+    if full.is_dir() {
+        return Err(AppError::msg("目标是目录"));
+    }
+    if let Some(parent) = full.parent() {
+        fs::create_dir_all(parent).map_err(|e| AppError::msg(format!("无法创建目录：{e}")))?;
+    }
+    fs::write(&full, content).map_err(|e| AppError::msg(format!("写入失败：{e}")))?;
+    invalidate_status_cache(path);
+    if stage {
+        stage_files(path, &[rel])?;
+    }
+    Ok(())
+}
+
+fn resolve_under_for_write(root: &Path, rel: &str) -> AppResult<PathBuf> {
+    let rel_path = Path::new(rel);
+    if rel_path.is_absolute() || rel.split('/').any(|p| p == "..") {
+        return Err(AppError::msg("路径越界"));
+    }
+    let full = root.join(rel_path);
+    let root_c = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let parent = full.parent().unwrap_or(root);
+    let parent_c = if parent.exists() {
+        parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf())
+    } else {
+        // Walk up to an existing ancestor under root.
+        let mut cur = parent.to_path_buf();
+        while !cur.exists() {
+            if let Some(p) = cur.parent() {
+                cur = p.to_path_buf();
+            } else {
+                break;
+            }
+        }
+        cur.canonicalize().unwrap_or(cur)
+    };
+    if !parent_c.starts_with(&root_c) {
+        return Err(AppError::msg("路径越界"));
+    }
+    Ok(full)
 }
 
 /// 列出仓库内已跟踪与未忽略的未跟踪文件（相对路径，POSIX 分隔符）。

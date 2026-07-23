@@ -10,7 +10,7 @@ import {
   NRadioButton,
   useMessage,
 } from "naive-ui";
-import { CopyOutline, OpenOutline } from "@vicons/ionicons5";
+import { CopyOutline, OpenOutline, SearchOutline } from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -406,14 +406,14 @@ defineExpose({
         <NButton
           size="tiny"
           quaternary
-          title="在 Diff 中搜索"
+          title="搜索 ⌘F"
           @click="openDiffSearch"
         >
-          找
+          <NIcon :component="SearchOutline" :size="14" />
         </NButton>
         <NRadioGroup v-model:value="mode" size="small">
-          <NRadioButton value="unified">统一</NRadioButton>
-          <NRadioButton value="side">左右对比</NRadioButton>
+          <NRadioButton value="unified">统一视图</NRadioButton>
+          <NRadioButton value="side">左右视图</NRadioButton>
         </NRadioGroup>
       </div>
     </div>

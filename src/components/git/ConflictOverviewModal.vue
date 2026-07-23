@@ -1,0 +1,231 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { NButton, NModal, useDialog, useMessage } from "naive-ui";
+import { useAppStore } from "../../stores/app";
+import { api } from "../../api/tauri";
+import { startResolvingConflicts } from "../../utils/conflictFlow";
+
+const store = useAppStore();
+const message = useMessage();
+const dialog = useDialog();
+const busy = ref(false);
+
+const overview = computed(() => store.conflictOverview);
+const show = computed({
+  get: () => !!overview.value,
+  set: (v: boolean) => {
+    if (!v) store.closeConflictOverview({ defer: true });
+  },
+});
+
+const title = computed(() => {
+  const op = overview.value?.op;
+  if (op === "rebase") return "变基需要处理冲突";
+  if (op === "cherry-pick") return "Cherry-pick 需要处理冲突";
+  if (op === "merge") return "合并需要处理冲突";
+  return "需要处理冲突";
+});
+
+const direction = computed(() => {
+  const o = overview.value;
+  if (!o) return "";
+  if (o.headName && o.onto) return `${o.headName} → ${o.onto}`;
+  if (o.onto) return `onto ${o.onto}`;
+  if (o.headName) return o.headName;
+  return "";
+});
+
+const commitLine = computed(() => {
+  const o = overview.value;
+  if (!o?.currentHash && !o?.currentSubject) return "";
+  if (o.currentHash && o.currentSubject) return `${o.currentHash} · ${o.currentSubject}`;
+  return o.currentHash || o.currentSubject || "";
+});
+
+const progress = computed(() => overview.value?.stepLabel ?? "");
+
+async function startResolve(file?: string) {
+  busy.value = true;
+  try {
+    await startResolvingConflicts(store, file);
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    busy.value = false;
+  }
+}
+
+function defer() {
+  store.closeConflictOverview({ defer: true });
+  message.info("可在 Changes 底栏继续处理，或打开「冲突概览」");
+}
+
+function abortOp() {
+  const o = overview.value;
+  const project = store.activeProject;
+  if (!o || !project || busy.value) return;
+  const label =
+    o.op === "rebase" ? "变基" : o.op === "cherry-pick" ? "cherry-pick" : "合并";
+  dialog.warning({
+    title: `中止${label}`,
+    content: `确定中止进行中的${label}？工作区将恢复到操作开始前。`,
+    positiveText: "中止",
+    negativeText: "取消",
+    onPositiveClick: async () => {
+      busy.value = true;
+      try {
+        const msg = await api.abortOp(project.path);
+        message.success(msg || "已中止");
+        store.closeConflictOverview();
+        store.closeChangeSession();
+        store.setMainView("changes");
+        await store.refreshActiveProject();
+      } catch (e) {
+        message.error(String(e));
+      } finally {
+        busy.value = false;
+      }
+    },
+  });
+}
+</script>
+
+<template>
+  <NModal
+    v-model:show="show"
+    preset="card"
+    :title="title"
+    :bordered="false"
+    :mask-closable="true"
+    style="width: min(520px, 92vw)"
+    class="conflict-overview-modal"
+  >
+    <div v-if="overview" class="body">
+      <div v-if="direction || progress" class="meta">
+        <span v-if="direction" class="dir">{{ direction }}</span>
+        <span v-if="progress" class="prog">{{ progress }}</span>
+      </div>
+
+      <div v-if="commitLine" class="commit">
+        <div class="label">正在应用的提交</div>
+        <div class="value">{{ commitLine }}</div>
+      </div>
+
+      <div class="files">
+        <div class="label">冲突文件 · {{ overview.conflictedFiles.length }}</div>
+        <ul>
+          <li v-for="f in overview.conflictedFiles" :key="f">
+            <button type="button" class="file" :disabled="busy" @click="startResolve(f)">
+              {{ f }}
+            </button>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <template #footer>
+      <div class="footer">
+        <NButton quaternary :disabled="busy" @click="abortOp">
+          中止{{ overview?.op === "rebase" ? "变基" : overview?.op === "merge" ? "合并" : "操作" }}…
+        </NButton>
+        <div class="footer-right">
+          <NButton :disabled="busy" @click="defer">稍后处理</NButton>
+          <NButton type="primary" :loading="busy" @click="startResolve()">
+            开始解决
+          </NButton>
+        </div>
+      </div>
+    </template>
+  </NModal>
+</template>
+
+<style scoped>
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.dir {
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.prog {
+  color: var(--warn);
+}
+
+.commit .label,
+.files .label {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+}
+
+.commit .value {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.files ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.files li + li {
+  border-top: 1px solid var(--border);
+}
+
+.file {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: var(--bg-panel);
+  padding: 8px 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.file:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.footer-right {
+  display: flex;
+  gap: 8px;
+}
+</style>
