@@ -3,8 +3,6 @@ import { computed, ref, watch } from "vue";
 import {
   NButton,
   NCheckbox,
-  NForm,
-  NFormItem,
   NModal,
   NSelect,
   useDialog,
@@ -44,10 +42,11 @@ const git = computed(() => store.settings.git);
 const project = computed(() => store.activeProject);
 const branch = computed(() => props.branchName || project.value?.branch || null);
 const hasUpstream = computed(() => !!project.value?.summary.upstream);
+const selectedRemote = computed(() => remotes.value.find((r) => r.name === remote.value) ?? null);
 
 const remoteOptions = computed(() =>
   remotes.value.map((r) => ({
-    label: `${r.name}  ·  ${r.fetchUrl}`,
+    label: r.name,
     value: r.name,
   })),
 );
@@ -55,8 +54,25 @@ const remoteOptions = computed(() =>
 const title = computed(() => {
   if (props.mode === "force") return "强制推送";
   if (props.mode === "force-with-lease") return "Force with lease";
-  if (!hasUpstream.value) return "首次推送 / 设置上游";
+  if (props.mode === "pick") return "推送到远程";
+  if (!hasUpstream.value) return "首次推送";
   return "推送到远程";
+});
+
+const subtitle = computed(() => {
+  if (props.mode === "force") return "将覆盖远程分支历史，请确认无他人依赖该提交";
+  if (props.mode === "force-with-lease") return "仅在远程未超前于你上次 fetch 时覆盖";
+  if (props.branchName) return `推送分支 ${props.branchName}`;
+  if (!hasUpstream.value) return "选择 remote，并设置当前分支上游";
+  return "指定 remote 与推送选项";
+});
+
+const pushHint = computed(() => {
+  const b = branch.value || "HEAD";
+  const r = remote.value || "remote";
+  if (setUpstream.value || !hasUpstream.value) return `git push -u ${r} ${b}`;
+  if (props.mode === "pick") return `git push ${r} ${b}`;
+  return `git push ${r}`;
 });
 
 watch(
@@ -119,17 +135,14 @@ async function doPush(opts: PushOptions) {
 }
 
 function confirmPush() {
-  if (!remote.value && (setUpstream.value || props.mode === "pick" || !hasUpstream.value)) {
-    message.warning("请先选择 remote（或在 Branches 中添加）");
+  if (!remote.value) {
+    message.warning("请先选择 remote");
     return;
   }
 
   const opts: PushOptions = {
-    remote: setUpstream.value || props.mode === "pick" || !hasUpstream.value ? remote.value : null,
-    refspec:
-      setUpstream.value || props.mode === "pick" || props.branchName
-        ? branch.value
-        : null,
+    remote: remote.value,
+    refspec: branch.value,
     setUpstream: setUpstream.value || !hasUpstream.value,
     tags: tags.value,
     forceWithLease: forceWithLease.value && !force.value,
@@ -163,90 +176,257 @@ function confirmPush() {
 <template>
   <NModal
     :show="show"
-    preset="card"
-    :title="title"
-    style="width: 480px"
     :mask-closable="!loading"
+    :auto-focus="false"
+    transform-origin="center"
     @update:show="(v: boolean) => emit('update:show', v)"
   >
-    <NForm label-placement="left" label-width="100" size="small">
-      <NFormItem label="当前分支">
-        <code class="mono">{{ branch || "—" }}</code>
-      </NFormItem>
-      <NFormItem v-if="hasUpstream && mode !== 'pick'" label="上游">
-        <code class="mono">{{ project?.summary.upstream }}</code>
-      </NFormItem>
-      <NFormItem label="Remote">
-        <NSelect
-          v-model:value="remote"
-          :options="remoteOptions"
-          :loading="loadingRemotes"
-          placeholder="选择 remote"
-          filterable
-        />
-      </NFormItem>
-      <NFormItem label="选项">
-        <div class="checks">
-          <NCheckbox v-model:checked="setUpstream" :disabled="!hasUpstream">
-            设为上游并推送（-u）
-          </NCheckbox>
-          <NCheckbox v-model:checked="tags">同时推送 tags</NCheckbox>
-          <NCheckbox
-            v-if="git.allowForceWithLease"
-            v-model:checked="forceWithLease"
-            :disabled="force"
-          >
-            Force with lease
-          </NCheckbox>
-          <NCheckbox
-            v-if="git.allowForce"
-            v-model:checked="force"
-            @update:checked="(v: boolean) => v && (forceWithLease = false)"
-          >
-            Force（危险）
-          </NCheckbox>
+    <div class="sheet" role="dialog" aria-modal="true">
+      <header class="head">
+        <div class="head-text">
+          <h2>{{ title }}</h2>
+          <p class="sub">{{ subtitle }}</p>
         </div>
-      </NFormItem>
-    </NForm>
-    <p v-if="!remotes.length && !loadingRemotes" class="hint warn">
-      尚未配置 remote。请到 Branches → 管理 Remotes 添加。
-    </p>
-    <template #footer>
-      <div class="footer">
-        <NButton :disabled="loading" @click="close">取消</NButton>
-        <NButton type="primary" :loading="loading" :disabled="!remotes.length" @click="confirmPush">
-          Push
-        </NButton>
+        <button type="button" class="close" :disabled="loading" aria-label="关闭" @click="close">
+          ✕
+        </button>
+      </header>
+
+      <div class="body">
+        <div class="meta">
+          <div class="meta-item">
+            <span class="meta-label">分支</span>
+            <code class="meta-value">{{ branch || "—" }}</code>
+          </div>
+          <div v-if="hasUpstream && mode !== 'pick'" class="meta-item">
+            <span class="meta-label">上游</span>
+            <code class="meta-value">{{ project?.summary.upstream }}</code>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Remote</span>
+          <NSelect
+            v-model:value="remote"
+            :options="remoteOptions"
+            :loading="loadingRemotes"
+            placeholder="选择 remote"
+            filterable
+            size="medium"
+          />
+          <span v-if="selectedRemote" class="field-hint" :title="selectedRemote.fetchUrl">
+            {{ selectedRemote.fetchUrl }}
+          </span>
+        </label>
+
+        <div class="options">
+          <span class="field-label">选项</span>
+          <div class="checks">
+            <NCheckbox v-model:checked="setUpstream">
+              设为上游并推送（-u）
+            </NCheckbox>
+            <NCheckbox v-model:checked="tags">同时推送 tags</NCheckbox>
+            <NCheckbox
+              v-if="git.allowForceWithLease"
+              v-model:checked="forceWithLease"
+              :disabled="force"
+            >
+              Force with lease
+            </NCheckbox>
+            <NCheckbox
+              v-if="git.allowForce"
+              v-model:checked="force"
+              class="danger"
+              @update:checked="(v: boolean) => v && (forceWithLease = false)"
+            >
+              Force（危险）
+            </NCheckbox>
+          </div>
+        </div>
+
+        <p v-if="!remotes.length && !loadingRemotes" class="banner warn">
+          尚未配置 remote。请先添加远程仓库地址。
+        </p>
+        <p v-else class="cmd" :title="pushHint">{{ pushHint }}</p>
       </div>
-    </template>
+
+      <footer class="foot">
+        <NButton :disabled="loading" @click="close">取消</NButton>
+        <NButton
+          type="primary"
+          :loading="loading"
+          :disabled="!remotes.length"
+          @click="confirmPush"
+        >
+          推送
+        </NButton>
+      </footer>
+    </div>
   </NModal>
 </template>
 
 <style scoped>
-.mono {
-  font-family: var(--mono);
-  font-size: 12.5px;
+.sheet {
+  width: min(440px, calc(100vw - 32px));
+  margin: 0 auto;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
 }
 
-.checks {
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--border);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent-soft) 55%, #fff) 0%, #fff 100%);
+}
+
+.head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+.close {
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  flex-shrink: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.close:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.close:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.body {
+  padding: 16px 20px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.meta {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border);
+}
+
+.meta-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.meta-label,
+.field-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.meta-value {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field,
+.options {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.hint {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--text-dim);
+.field-hint {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.hint.warn {
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.cmd {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f7fafb;
+  border: 1px dashed var(--border);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.banner {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+.banner.warn {
+  background: var(--warn-soft);
   color: var(--warn);
 }
 
-.footer {
+.foot {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-muted) 40%, #fff);
 }
 </style>

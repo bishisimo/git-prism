@@ -61,6 +61,10 @@ export interface BranchInfo {
   isCurrent: boolean;
   isRemote: boolean;
   upstream: string | null;
+  /** 相对 upstream 待推送提交数；无 upstream 时为 0。 */
+  ahead: number;
+  /** 相对 upstream 待拉取提交数；无 upstream 时为 0。 */
+  behind: number;
 }
 
 export interface RemoteInfo {

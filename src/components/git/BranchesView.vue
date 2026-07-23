@@ -53,6 +53,10 @@ const createBase = ref<string | null>(null);
 const createCheckout = ref(false);
 const creating = ref(false);
 
+const renameShow = ref(false);
+const renameName = ref("");
+const renaming = ref(false);
+
 const drawerShow = ref(false);
 const drawerCommit = ref<CommitItem | null>(null);
 const drawerDetail = ref("");
@@ -479,6 +483,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
     opts.push({ label: "当前分支", key: "current", disabled: true });
   }
   opts.push({ label: "从此创建新分支…", key: "new-from" });
+  opts.push({ label: "重命名…", key: "rename" });
   opts.push({ type: "divider", key: "d1" });
   if (branch.upstream) {
     opts.push({
@@ -698,6 +703,7 @@ function onMenuSelect(key: string | number) {
   }
   if (key === "checkout") checkout(branch.name);
   if (key === "new-from") openCreate(branch.name);
+  if (key === "rename") openRename(branch);
   if (key === "update") void runUpdateBranch(branch);
   if (key === "update-pick") {
     updateFromTarget.value =
@@ -919,6 +925,11 @@ function openCreate(base?: string) {
   createShow.value = true;
 }
 
+function openRename(branch: BranchInfo) {
+  renameName.value = branch.name;
+  renameShow.value = true;
+}
+
 /** NModal positive-click：返回 false 可阻止关闭 */
 async function confirmCreate(): Promise<boolean> {
   if (!createName.value.trim()) {
@@ -931,6 +942,45 @@ async function confirmCreate(): Promise<boolean> {
   }
   await create();
   return !createShow.value;
+}
+
+async function confirmRename(): Promise<boolean> {
+  const project = store.activeProject;
+  const branch = menuBranch.value;
+  const newName = renameName.value.trim();
+  if (!project || !branch) return false;
+  if (!newName) {
+    message.warning("请填写新分支名");
+    return false;
+  }
+  if (newName === branch.name) {
+    renameShow.value = false;
+    return true;
+  }
+  if (branches.value.some((b) => !b.isRemote && b.name === newName)) {
+    message.warning(`分支已存在：${newName}`);
+    return false;
+  }
+  renaming.value = true;
+  try {
+    const oldName = branch.name;
+    await api.renameBranch(project.path, oldName, newName);
+    await store.renameBranchRefs(project.repoKey, oldName, newName);
+    if (selected.value?.name === oldName) {
+      selected.value = { ...selected.value, name: newName };
+    }
+    if (pushBranch.value === oldName) pushBranch.value = newName;
+    renameShow.value = false;
+    message.success(`已重命名为 ${newName}`);
+    await softRefreshBranches();
+    await store.refreshActiveProject();
+    return true;
+  } catch (e) {
+    message.error(String(e));
+    return false;
+  } finally {
+    renaming.value = false;
+  }
 }
 
 watch(
@@ -963,7 +1013,7 @@ watch(
       <div class="list-actions">
         <NButton size="tiny" quaternary @click="remotesShow = true">管理 Remotes…</NButton>
       </div>
-      <p class="hint">筛选分支 · 新建基于选定分支 · 右键可从此创建</p>
+      <p class="hint">筛选分支 · 新建基于选定分支 · 右键可重命名 / 从此创建</p>
       <div class="tree-scroll">
         <NSpin :show="loading">
           <template v-if="favoriteTree.length">
@@ -1207,6 +1257,38 @@ watch(
           />
         </label>
         <NCheckbox v-model:checked="createCheckout">创建后切换到该分支</NCheckbox>
+      </div>
+    </NModal>
+
+    <NModal
+      v-model:show="renameShow"
+      preset="dialog"
+      title="重命名分支"
+      positive-text="重命名"
+      negative-text="取消"
+      :positive-button-props="{
+        loading: renaming,
+        disabled: !renameName.trim() || renameName.trim() === menuBranch?.name,
+      }"
+      @positive-click="confirmRename"
+    >
+      <div class="create-form">
+        <p class="upstream-hint">
+          将本地分支
+          <strong>{{ menuBranch?.name }}</strong>
+          重命名为：
+        </p>
+        <label class="field">
+          <span class="field-label">新名称</span>
+          <NInput
+            v-model:value="renameName"
+            placeholder="如 feature/login"
+            @keyup.enter="confirmRename"
+          />
+        </label>
+        <p class="upstream-hint">
+          仅修改本地分支名；远程同名分支不会自动同步。
+        </p>
       </div>
     </NModal>
 

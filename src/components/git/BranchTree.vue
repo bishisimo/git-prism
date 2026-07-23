@@ -31,6 +31,15 @@ function padStyle() {
 function isFav(name: string) {
   return props.favorites?.has(name) ?? false;
 }
+
+function trackTitle(branch: BranchInfo) {
+  if (!branch.upstream) return "";
+  const bits: string[] = [];
+  if (branch.ahead) bits.push(`↑${branch.ahead} 待推送`);
+  if (branch.behind) bits.push(`↓${branch.behind} 待更新`);
+  if (!bits.length) return `与 ${branch.upstream} 齐平`;
+  return `相对 ${branch.upstream}：${bits.join("，")}`;
+}
 </script>
 
 <template>
@@ -79,6 +88,14 @@ function isFav(name: string) {
           <span class="mark" />
         </span>
         <span class="name">{{ node.label }}</span>
+        <span
+          v-if="!node.branch.isRemote && node.branch.upstream && (node.branch.ahead || node.branch.behind)"
+          class="track"
+          :title="trackTitle(node.branch)"
+        >
+          <span v-if="node.branch.ahead" class="ahead">↑{{ node.branch.ahead }}</span>
+          <span v-if="node.branch.behind" class="behind">↓{{ node.branch.behind }}</span>
+        </span>
         <span v-if="node.branch.isCurrent" class="meta">current</span>
         <button
           type="button"
@@ -228,6 +245,26 @@ function isFav(name: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.track {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.track .ahead {
+  color: var(--warn);
+}
+
+.track .behind {
+  color: var(--accent-deep);
 }
 
 .meta {

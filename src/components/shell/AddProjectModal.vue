@@ -99,16 +99,6 @@ watch(
   },
 );
 
-watch(selectedBranch, (name) => {
-  if (!name || folderName.value.trim()) return;
-  folderName.value = suggestFolderName(name);
-});
-
-watch(newBranchName, (name) => {
-  if (!createNewBranch.value || !name.trim()) return;
-  folderName.value = suggestFolderName(name.trim());
-});
-
 watch(createNewBranch, (on) => {
   if (on && selectedBranch.value && !newBranchName.value) {
     const base = selectedMeta.value?.isRemote
@@ -118,9 +108,12 @@ watch(createNewBranch, (on) => {
   }
 });
 
-function suggestFolderName(branchOrName: string): string {
-  const short = branchOrName.replace(/^[^/]+\//, "");
-  return short.replace(/\//g, "-").replace(/[^\w.\-@+]+/g, "-").replace(/^-+|-+$/g, "") || "project";
+/** 目标文件夹默认用源仓库目录名，不做分支名模板化。 */
+function defaultFolderFromSource(info: ProjectRef | null, path: string): string {
+  const fromInfo = info?.name?.trim();
+  if (fromInfo) return fromInfo;
+  const parts = path.replace(/[/\\]+$/, "").split(/[/\\]/);
+  return parts[parts.length - 1] || "project";
 }
 
 async function pickSource() {
@@ -140,9 +133,7 @@ async function loadSource(path: string) {
     branches.value = await api.listBranches(path);
     const current = branches.value.find((b) => b.isCurrent && !b.isRemote);
     selectedBranch.value = current?.name ?? branches.value.find((b) => !b.isRemote)?.name ?? null;
-    if (selectedBranch.value && !folderName.value.trim()) {
-      folderName.value = suggestFolderName(selectedBranch.value);
-    }
+    folderName.value = defaultFolderFromSource(sourceInfo.value, path);
   } catch (e) {
     sourcePath.value = "";
     message.error(String(e));
@@ -230,61 +221,72 @@ async function submitLink() {
           从源仓库选择分支，在当前 Workspace 下创建独立 worktree 目录。
         </p>
 
-        <NForm label-placement="top" size="small">
+        <NForm label-placement="top" size="small" class="add-form">
           <NFormItem label="源仓库">
-            <div class="path-row">
-              <NInput
-                :value="sourcePath"
-                readonly
-                placeholder="选择原始 Git 项目目录…"
-              />
-              <NButton :disabled="submitting" @click="pickSource">浏览…</NButton>
-            </div>
-            <div v-if="sourceInfo" class="meta">
-              {{ sourceInfo.name }}
-              <span v-if="sourceInfo.branch" class="dim">· {{ sourceInfo.branch }}</span>
-              <span v-if="sourceInfo.isWorktree" class="tag">worktree</span>
+            <div class="field-stack">
+              <div class="path-row">
+                <NInput
+                  :value="sourcePath"
+                  readonly
+                  placeholder="选择原始 Git 项目目录…"
+                />
+                <NButton :disabled="submitting" @click="pickSource">浏览…</NButton>
+              </div>
+              <div v-if="sourceInfo" class="meta">
+                {{ sourceInfo.name }}
+                <span v-if="sourceInfo.branch" class="dim">· {{ sourceInfo.branch }}</span>
+                <span v-if="sourceInfo.isWorktree" class="tag">worktree</span>
+              </div>
             </div>
           </NFormItem>
 
-          <NSpin :show="sourceLoading">
+          <NSpin :show="sourceLoading" class="spin-block">
             <NFormItem v-if="sourcePath" label="分支">
-              <NInput
-                v-model:value="branchFilter"
-                clearable
-                placeholder="筛选分支…"
-                class="filter"
-              />
-              <NRadioGroup v-model:value="selectedBranch" class="branch-list">
-                <div v-if="!filteredBranches.length" class="empty">无匹配分支</div>
-                <template v-else>
-                  <div v-if="localBranches.length" class="group-label">本地</div>
-                  <label
-                    v-for="b in localBranches"
-                    :key="b.name"
-                    class="branch-item"
-                    :class="{ active: selectedBranch === b.name }"
-                  >
-                    <NRadio :value="b.name" />
-                    <span class="b-name">{{ b.name }}</span>
-                    <span v-if="b.isCurrent" class="tag">当前</span>
-                    <span v-if="b.upstream" class="dim up">{{ b.upstream }}</span>
-                  </label>
-                  <div v-if="remoteBranches.length" class="group-label">远程</div>
-                  <label
-                    v-for="b in remoteBranches"
-                    :key="b.name"
-                    class="branch-item"
-                    :class="{ active: selectedBranch === b.name }"
-                  >
-                    <NRadio :value="b.name" />
-                    <span class="b-name">{{ b.name }}</span>
-                  </label>
-                </template>
-              </NRadioGroup>
+              <div class="field-stack">
+                <NInput
+                  v-model:value="branchFilter"
+                  clearable
+                  placeholder="筛选分支…"
+                />
+                <NRadioGroup v-model:value="selectedBranch" class="branch-list">
+                  <div v-if="!filteredBranches.length" class="empty">无匹配分支</div>
+                  <template v-else>
+                    <div v-if="localBranches.length" class="group-label">本地</div>
+                    <label
+                      v-for="b in localBranches"
+                      :key="b.name"
+                      class="branch-item"
+                      :class="{ active: selectedBranch === b.name }"
+                    >
+                      <NRadio :value="b.name" />
+                      <span class="b-name">{{ b.name }}</span>
+                      <span v-if="b.isCurrent" class="tag">当前</span>
+                      <span
+                        v-if="b.ahead || b.behind"
+                        class="track"
+                        :title="b.upstream ? `相对 ${b.upstream}` : undefined"
+                      >
+                        <span v-if="b.ahead" class="ahead">↑{{ b.ahead }}</span>
+                        <span v-if="b.behind" class="behind">↓{{ b.behind }}</span>
+                      </span>
+                      <span v-if="b.upstream" class="dim up">{{ b.upstream }}</span>
+                    </label>
+                    <div v-if="remoteBranches.length" class="group-label">远程</div>
+                    <label
+                      v-for="b in remoteBranches"
+                      :key="b.name"
+                      class="branch-item"
+                      :class="{ active: selectedBranch === b.name }"
+                    >
+                      <NRadio :value="b.name" />
+                      <span class="b-name">{{ b.name }}</span>
+                    </label>
+                  </template>
+                </NRadioGroup>
+              </div>
             </NFormItem>
 
-            <NFormItem v-if="sourcePath">
+            <NFormItem v-if="sourcePath" :show-label="false">
               <NCheckbox v-model:checked="createNewBranch">
                 基于选中分支新建分支再检出
               </NCheckbox>
@@ -298,11 +300,13 @@ async function submitLink() {
             </NFormItem>
 
             <NFormItem v-if="sourcePath" label="目标文件夹名">
-              <NInput
-                v-model:value="folderName"
-                placeholder="在当前 Workspace 根下创建"
-              />
-              <div v-if="targetPreview" class="meta path">→ {{ targetPreview }}</div>
+              <div class="field-stack">
+                <NInput
+                  v-model:value="folderName"
+                  placeholder="默认与源仓库同名"
+                />
+                <div v-if="targetPreview" class="meta path">→ {{ targetPreview }}</div>
+              </div>
             </NFormItem>
           </NSpin>
         </NForm>
@@ -312,23 +316,25 @@ async function submitLink() {
         <p class="hint">
           选择已存在的 Git 工作树根目录，加入当前 Workspace 项目列表（位于 Workspace 内时会重新扫描）。
         </p>
-        <NForm label-placement="top" size="small">
+        <NForm label-placement="top" size="small" class="add-form">
           <NFormItem label="项目目录">
-            <div class="path-row">
-              <NInput
-                :value="linkPath"
-                readonly
-                placeholder="选择 Git 项目目录…"
-              />
-              <NButton :disabled="submitting" @click="pickLink">浏览…</NButton>
-            </div>
-            <NSpin :show="linkLoading">
-              <div v-if="linkInfo" class="meta">
-                {{ linkInfo.name }}
-                <span v-if="linkInfo.branch" class="dim">· {{ linkInfo.branch }}</span>
-                <span v-if="linkInfo.isWorktree" class="tag">worktree</span>
+            <div class="field-stack">
+              <div class="path-row">
+                <NInput
+                  :value="linkPath"
+                  readonly
+                  placeholder="选择 Git 项目目录…"
+                />
+                <NButton :disabled="submitting" @click="pickLink">浏览…</NButton>
               </div>
-            </NSpin>
+              <NSpin :show="linkLoading">
+                <div v-if="linkInfo" class="meta">
+                  {{ linkInfo.name }}
+                  <span v-if="linkInfo.branch" class="dim">· {{ linkInfo.branch }}</span>
+                  <span v-if="linkInfo.isWorktree" class="tag">worktree</span>
+                </div>
+              </NSpin>
+            </div>
           </NFormItem>
         </NForm>
       </NTabPane>
@@ -368,20 +374,47 @@ async function submitLink() {
   color: var(--text-dim);
 }
 
+.add-form {
+  width: 100%;
+}
+
+.add-form :deep(.n-form-item-blank) {
+  width: 100%;
+}
+
+.field-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
 .path-row {
   display: flex;
   gap: 8px;
   width: 100%;
+  min-width: 0;
 }
 
-.path-row .n-input {
+.path-row :deep(.n-input) {
   flex: 1;
+  min-width: 0;
+}
+
+.spin-block {
+  width: 100%;
+}
+
+.spin-block :deep(.n-spin-container),
+.spin-block :deep(.n-spin-content) {
+  width: 100%;
 }
 
 .meta {
-  margin-top: 6px;
   font-size: 12px;
   color: var(--text-dim);
+  line-height: 1.4;
 }
 
 .meta.path {
@@ -403,10 +436,7 @@ async function submitLink() {
   border-radius: 3px;
   background: var(--bg-muted);
   color: var(--text-dim);
-}
-
-.filter {
-  margin-bottom: 8px;
+  vertical-align: middle;
 }
 
 .branch-list {
@@ -417,6 +447,7 @@ async function submitLink() {
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 6px;
+  box-sizing: border-box;
 }
 
 .group-label {
@@ -435,6 +466,7 @@ async function submitLink() {
   padding: 6px 10px;
   cursor: pointer;
   font-size: 13px;
+  min-width: 0;
 }
 
 .branch-item:hover,
@@ -451,14 +483,37 @@ async function submitLink() {
   white-space: nowrap;
 }
 
-.up {
+.track {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   margin-left: auto;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.track .ahead {
+  color: var(--warn);
+}
+
+.track .behind {
+  color: var(--accent-deep);
+}
+
+.up {
   font-family: var(--mono);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 40%;
+}
+
+.branch-item:not(:has(.track)) .up {
+  margin-left: auto;
 }
 
 .empty {

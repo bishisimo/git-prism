@@ -25,6 +25,14 @@ const generating = ref(false);
 const historyLoading = ref(false);
 /** Full messages for the history picker (newest first). */
 const historyMessages = ref<string[]>([]);
+/** Per-project draft so switching away does not lose typed / generated text. */
+const drafts = new Map<string, { message: string; amend: boolean }>();
+/** Paths with an in-flight AI generate request. */
+const generatingPaths = new Set<string>();
+/** Latest generate seq per project path; only matching seq may write that draft. */
+const generateSeqByPath = new Map<string, number>();
+/** Bumped on project switch; stale history/amend/commit UI writes are ignored. */
+let projectEpoch = 0;
 
 const canCommit = computed(() => props.stagedCount > 0 && messageText.value.trim().length > 0);
 
@@ -56,37 +64,72 @@ const historyOptions = computed<DropdownOption[]>(() => {
 });
 
 watch(
-  () => store.activeProject?.path,
-  () => {
-    messageText.value = "";
-    amend.value = false;
+  () => store.activeProject?.path ?? null,
+  (next, prev) => {
+    if (prev) {
+      drafts.set(prev, { message: messageText.value, amend: amend.value });
+    }
+    projectEpoch += 1;
     historyMessages.value = [];
+    historyLoading.value = false;
+    committing.value = false;
+
+    if (next) {
+      const draft = drafts.get(next);
+      messageText.value = draft?.message ?? "";
+      amend.value = draft?.amend ?? false;
+      generating.value = generatingPaths.has(next);
+    } else {
+      messageText.value = "";
+      amend.value = false;
+      generating.value = false;
+    }
   },
 );
+
+function saveActiveDraft() {
+  const path = store.activeProject?.path;
+  if (!path) return;
+  drafts.set(path, { message: messageText.value, amend: amend.value });
+}
+
+function clearDraft(path: string) {
+  drafts.set(path, { message: "", amend: false });
+}
 
 async function loadHistory(force = false): Promise<string[]> {
   const project = store.activeProject;
   if (!project) return [];
   if (!force && historyMessages.value.length) return historyMessages.value;
+  const path = project.path;
+  const epoch = projectEpoch;
   historyLoading.value = true;
   try {
-    const msgs = await api.recentCommitMessages(project.path, 20);
+    const msgs = await api.recentCommitMessages(path, 20);
+    if (epoch !== projectEpoch) return [];
     historyMessages.value = msgs;
     return msgs;
   } catch (e) {
+    if (epoch !== projectEpoch) return [];
     message.error(String(e));
     return historyMessages.value;
   } finally {
-    historyLoading.value = false;
+    if (epoch === projectEpoch) historyLoading.value = false;
   }
 }
 
 async function onAmendChange(checked: boolean) {
   amend.value = checked;
+  saveActiveDraft();
   if (!checked) return;
+  const epoch = projectEpoch;
   const msgs = await loadHistory(true);
+  if (epoch !== projectEpoch) return;
   const last = msgs[0];
-  if (last) messageText.value = last;
+  if (last) {
+    messageText.value = last;
+    saveActiveDraft();
+  }
 }
 
 async function onHistoryShow() {
@@ -97,25 +140,37 @@ function onHistorySelect(key: string | number) {
   const idx = Number(key);
   if (!Number.isFinite(idx)) return;
   const msg = historyMessages.value[idx];
-  if (msg) messageText.value = msg;
+  if (msg) {
+    messageText.value = msg;
+    saveActiveDraft();
+  }
 }
 
 async function commit() {
   const project = store.activeProject;
   if (!project || !canCommit.value) return;
+  const path = project.path;
+  const body = messageText.value.trim();
+  const doAmend = amend.value;
+  const epoch = projectEpoch;
   committing.value = true;
   try {
-    await api.commit(project.path, messageText.value.trim(), amend.value);
+    await api.commit(path, body, doAmend);
+    clearDraft(path);
+    if (epoch !== projectEpoch) {
+      message.success("先前项目已提交");
+      return;
+    }
     messageText.value = "";
     amend.value = false;
     historyMessages.value = [];
     message.success("已提交");
     emit("committed");
-    await store.refreshActiveProject();
   } catch (e) {
+    if (epoch !== projectEpoch) return;
     message.error(String(e));
   } finally {
-    committing.value = false;
+    if (epoch === projectEpoch) committing.value = false;
   }
 }
 
@@ -132,14 +187,35 @@ async function generate() {
     store.openSettings("ai");
     return;
   }
+  const path = project.path;
+  const seq = (generateSeqByPath.get(path) ?? 0) + 1;
+  generateSeqByPath.set(path, seq);
+  generatingPaths.add(path);
   generating.value = true;
   try {
-    messageText.value = await api.generateCommitMessage(project.path);
-    message.success("已生成，请确认后提交");
+    const text = await api.generateCommitMessage(path);
+    if (generateSeqByPath.get(path) !== seq) return;
+
+    const prev = drafts.get(path);
+    drafts.set(path, {
+      message: text,
+      amend: store.activeProject?.path === path ? amend.value : (prev?.amend ?? false),
+    });
+
+    if (store.activeProject?.path === path) {
+      messageText.value = text;
+      message.success("已生成，请确认后提交");
+    } else {
+      message.success("提交消息已生成，已保存到原项目");
+    }
   } catch (e) {
-    message.error(String(e));
+    if (generateSeqByPath.get(path) !== seq) return;
+    if (store.activeProject?.path === path) message.error(String(e));
   } finally {
-    generating.value = false;
+    if (generateSeqByPath.get(path) === seq) {
+      generatingPaths.delete(path);
+      if (store.activeProject?.path === path) generating.value = false;
+    }
   }
 }
 </script>

@@ -102,8 +102,11 @@ pub fn discard_files(path: String, files: Vec<String>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn commit(path: String, message: String, amend: bool) -> Result<String, String> {
-    git_ops::commit(&path_buf(&path), &message, amend).map_err(String::from)
+pub async fn commit(path: String, message: String, amend: bool) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git_ops::commit(&path_buf(&path), &message, amend))
+        .await
+        .map_err(|e| format!("commit 任务失败：{e}"))?
+        .map_err(String::from)
 }
 
 #[tauri::command]
@@ -135,6 +138,11 @@ pub fn create_branch(
         start_point.as_deref(),
     )
     .map_err(String::from)
+}
+
+#[tauri::command]
+pub fn rename_branch(path: String, old: String, new: String) -> Result<(), String> {
+    git_ops::rename_branch(&path_buf(&path), &old, &new).map_err(String::from)
 }
 
 #[tauri::command]

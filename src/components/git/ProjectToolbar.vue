@@ -13,7 +13,7 @@ const message = useMessage();
 const dialog = useDialog();
 const loading = ref<string | null>(null);
 const pushShow = ref(false);
-const pushMode = ref<"default" | "pick" | "force-with-lease" | "force">("default");
+const pushMode = ref<"pick" | "force-with-lease" | "force">("pick");
 const remotesShow = ref(false);
 
 const project = computed(() => store.activeProject);
@@ -21,10 +21,11 @@ const summary = computed(() => project.value?.summary);
 const git = computed(() => store.settings.git);
 
 const hasUpstream = computed(() => !!summary.value?.upstream);
-const canQuickPush = computed(() => hasUpstream.value && (summary.value?.ahead ?? 0) > 0);
+const canQuickPush = computed(
+  () => !hasUpstream.value || (summary.value?.ahead ?? 0) > 0,
+);
 const pushDisabled = computed(() => {
   if (!project.value) return true;
-  // No upstream → still allow opening modal to set upstream
   if (!hasUpstream.value) return false;
   return (summary.value?.ahead ?? 0) === 0;
 });
@@ -37,7 +38,6 @@ const trackingLabel = computed(() => {
 
 const pushMenu = computed<DropdownOption[]>(() => {
   const opts: DropdownOption[] = [
-    { label: "推送到上游", key: "upstream", disabled: !hasUpstream.value },
     { label: "推送到…", key: "pick" },
     { label: "管理 Remotes…", key: "remotes" },
     { type: "divider", key: "d1" },
@@ -67,22 +67,43 @@ async function run(action: "fetch" | "pull") {
   }
 }
 
+/** Resolve default remote: summary hint → origin → first listed. */
+async function resolveDefaultRemote(projectPath: string): Promise<string | null> {
+  const remotes = await api.listRemotes(projectPath);
+  return (
+    project.value?.summary.remoteShort ??
+    remotes.find((r) => r.name === "origin")?.name ??
+    remotes[0]?.name ??
+    null
+  );
+}
+
+/** Push to tracked upstream, or first-time `-u` to the default remote — no dialog. */
 async function quickPush() {
   const p = project.value;
   if (!p) return;
-  if (!hasUpstream.value) {
-    pushMode.value = "default";
-    pushShow.value = true;
-    return;
-  }
   loading.value = "push";
   try {
     if (git.value.fetchBeforePush) {
       await api.fetch(p.path);
     }
+
     const opts: PushOptions = {
       tags: git.value.pushTagsByDefault,
     };
+
+    if (!hasUpstream.value) {
+      const remote = await resolveDefaultRemote(p.path);
+      if (!remote) {
+        message.warning("尚未配置 remote，请先添加");
+        remotesShow.value = true;
+        return;
+      }
+      opts.remote = remote;
+      opts.refspec = p.branch || "HEAD";
+      opts.setUpstream = true;
+    }
+
     await api.push(p.path, opts);
     message.success("Push 完成");
     await store.refreshActiveProject();
@@ -106,20 +127,7 @@ async function quickPush() {
   }
 }
 
-function onPushClick() {
-  if (!hasUpstream.value) {
-    pushMode.value = "default";
-    pushShow.value = true;
-    return;
-  }
-  void quickPush();
-}
-
 function onPushMenu(key: string | number) {
-  if (key === "upstream") {
-    void quickPush();
-    return;
-  }
   if (key === "pick") {
     pushMode.value = "pick";
     pushShow.value = true;
@@ -165,9 +173,10 @@ function onPushMenu(key: string | number) {
           :loading="loading === 'push'"
           :disabled="pushDisabled"
           :class="{ accent: canQuickPush }"
-          @click="onPushClick"
+          :title="hasUpstream ? '推送到上游' : '推送到默认远程并设置上游'"
+          @click="quickPush"
         >
-          {{ hasUpstream ? "Push" : "Push…" }}
+          Push
           <template v-if="summary?.ahead"> ↑{{ summary.ahead }}</template>
         </NButton>
         <NDropdown trigger="click" :options="pushMenu" @select="onPushMenu">

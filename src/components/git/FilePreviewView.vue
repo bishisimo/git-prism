@@ -1,14 +1,24 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { useAppStore } from "../../stores/app";
+import { highlightLines } from "../../utils/syntaxHighlight";
 
 const store = useAppStore();
+
+const highlightedHtml = computed(() => {
+  const ws = store.activeWorkspace;
+  if (!ws?.previewContent) return "";
+  return highlightLines(ws.previewPath ?? ws.previewTitle, ws.previewContent).join(
+    "\n",
+  );
+});
 </script>
 
 <template>
   <div class="preview">
     <h2>{{ store.activeWorkspace?.previewTitle || "文件预览" }}</h2>
     <p class="sub">Workspace File · 只读预览 · 无 Git 操作</p>
-    <pre>{{ store.activeWorkspace?.previewContent }}</pre>
+    <pre class="body hljs-code" v-html="highlightedHtml"></pre>
   </div>
 </template>
 
@@ -31,7 +41,7 @@ h2 {
   font-size: 13px;
 }
 
-pre {
+.body {
   margin: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -41,5 +51,6 @@ pre {
   font-size: 12.5px;
   line-height: 1.6;
   white-space: pre-wrap;
+  color: var(--text);
 }
 </style>

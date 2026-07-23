@@ -108,6 +108,12 @@ pub struct BranchInfo {
     pub is_current: bool,
     pub is_remote: bool,
     pub upstream: Option<String>,
+    /// 相对 upstream 待推送提交数；无 upstream 时为 0。
+    #[serde(default)]
+    pub ahead: u32,
+    /// 相对 upstream 待拉取提交数；无 upstream 时为 0。
+    #[serde(default)]
+    pub behind: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

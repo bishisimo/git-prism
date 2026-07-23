@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { NSpin, NSwitch, NIcon, useMessage } from "naive-ui";
-import { DocumentOutline, FolderOutline } from "@vicons/ionicons5";
+import { NSpin, NSwitch, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { BlameCommitInfo, BlamePayload, BlameRange, TreeNode } from "../../types";
 import { useDragWidth } from "../../composables/useDragWidth";
+import { highlightLines } from "../../utils/syntaxHighlight";
+import ProjectFileTree from "./ProjectFileTree.vue";
 
 const LINE_H = 12.5 * 1.55; // must match .code line-height
 const OVERSCAN = 40;
@@ -34,10 +35,7 @@ const { width: blameWidth, onHandleDown: onBlameResize } = useDragWidth(128, {
   max: 320,
 });
 
-const previewRows = computed(() => {
-  if (!preview.value) return [] as string[];
-  return preview.value.split("\n");
-});
+const previewRows = computed(() => highlightLines(previewPath.value, preview.value));
 
 const codeEl = ref<HTMLElement | null>(null);
 const scrollTop = ref(0);
@@ -113,7 +111,7 @@ function shortAuthor(author: string): string {
 }
 
 type VisibleRow = {
-  text: string;
+  html: string;
   lineNo: number;
   stripe: string;
   label: string;
@@ -141,7 +139,7 @@ const visibleRows = computed((): VisibleRow[] => {
         }
       }
     }
-    out.push({ text: rows[i] ?? "", lineNo, stripe, label });
+    out.push({ html: rows[i] ?? "", lineNo, stripe, label });
   }
   return out;
 });
@@ -384,38 +382,7 @@ watch(
 <template>
   <div class="files" :style="{ '--tree-w': `${treeWidth}px` }">
     <NSpin :show="loading" class="tree-pane">
-      <div v-for="node in nodes" :key="node.path" class="node-block">
-        <button type="button" class="node" @click="openFile(node)">
-          <span class="twist">{{ node.isDir ? (expanded[node.path] ? "▾" : "▸") : "" }}</span>
-          <NIcon
-            class="ico"
-            :class="node.isDir ? 'folder' : 'file'"
-            :component="node.isDir ? FolderOutline : DocumentOutline"
-            :size="14"
-          />
-          <span class="name">{{ node.name }}</span>
-          <span v-if="node.gitStatus" class="st">{{ node.gitStatus }}</span>
-        </button>
-        <div v-if="expanded[node.path]" class="children">
-          <button
-            v-for="child in expanded[node.path]"
-            :key="child.path"
-            type="button"
-            class="node"
-            @click="openFile(child)"
-          >
-            <span class="twist">{{ child.isDir ? (expanded[child.path] ? "▾" : "▸") : "" }}</span>
-            <NIcon
-              class="ico"
-              :class="child.isDir ? 'folder' : 'file'"
-              :component="child.isDir ? FolderOutline : DocumentOutline"
-              :size="14"
-            />
-            <span class="name">{{ child.name }}</span>
-            <span v-if="child.gitStatus" class="st">{{ child.gitStatus }}</span>
-          </button>
-        </div>
-      </div>
+      <ProjectFileTree :nodes="nodes" :expanded="expanded" @open="openFile" />
     </NSpin>
 
     <div class="splitter" title="拖拽调整目录宽度" @mousedown="onTreeResize" />
@@ -466,7 +433,7 @@ watch(
                 <span class="gutter-label">{{ row.label }}</span>
               </div>
               <div class="ln">{{ row.lineNo }}</div>
-              <pre class="text">{{ row.text }}</pre>
+              <pre class="text hljs-code" v-html="row.html"></pre>
             </div>
             <div class="virt-space" :style="{ height: `${virtualWindow.padBottom}px` }" />
           </div>
@@ -545,65 +512,6 @@ watch(
 .blame-splitter:hover,
 .blame-splitter:active {
   background: var(--splitter-active);
-}
-
-.node-block {
-  margin-bottom: 1px;
-}
-
-.node {
-  display: grid;
-  grid-template-columns: 12px 14px 1fr auto;
-  gap: 6px;
-  align-items: center;
-  width: 100%;
-  border: none;
-  background: transparent;
-  text-align: left;
-  padding: 4px 8px;
-  border-radius: var(--radius);
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--text);
-}
-
-.node:hover {
-  background: var(--bg-hover);
-}
-
-.twist {
-  color: var(--text-faint);
-  font-size: 11px;
-  width: 12px;
-  flex-shrink: 0;
-}
-
-.ico {
-  flex-shrink: 0;
-}
-
-.ico.folder {
-  color: var(--text-dim);
-}
-
-.ico.file {
-  color: var(--text-faint);
-}
-
-.name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.st {
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--warn);
-}
-
-.children {
-  padding-left: 14px;
 }
 
 .preview {
@@ -769,6 +677,7 @@ watch(
   padding: 0 12px;
   white-space: pre;
   overflow: hidden;
+  color: var(--text);
 }
 
 .empty {

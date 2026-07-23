@@ -335,11 +335,12 @@ pub fn recent_commit_messages(path: &Path, limit: usize) -> AppResult<Vec<String
 
 pub fn list_branches(path: &Path) -> AppResult<Vec<BranchInfo>> {
     let current = current_branch(path);
+    // %(upstream:track) → `[ahead N, behind M]` / `[ahead N]` / `[behind M]` / `[gone]` / 空
     let local = run_git(
         path,
         &[
             "for-each-ref",
-            "--format=%(refname:short)%09%(upstream:short)",
+            "--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)",
             "refs/heads",
         ],
     )?;
@@ -351,15 +352,21 @@ pub fn list_branches(path: &Path) -> AppResult<Vec<BranchInfo>> {
 
     let mut branches = Vec::new();
     for line in local.lines().filter(|l| !l.is_empty()) {
-        let (name, upstream) = match line.split_once('\t') {
-            Some((n, u)) => (n, if u.is_empty() { None } else { Some(u.to_string()) }),
-            None => (line, None),
-        };
+        let mut parts = line.splitn(3, '\t');
+        let name = parts.next().unwrap_or(line);
+        let upstream = parts
+            .next()
+            .filter(|u| !u.is_empty())
+            .map(|u| u.to_string());
+        let track = parts.next().unwrap_or("");
+        let (ahead, behind) = parse_upstream_track(track);
         branches.push(BranchInfo {
             name: name.to_string(),
             is_current: current.as_deref() == Some(name),
             is_remote: false,
             upstream,
+            ahead,
+            behind,
         });
     }
     for name in remote.lines().filter(|l| !l.is_empty()) {
@@ -371,9 +378,39 @@ pub fn list_branches(path: &Path) -> AppResult<Vec<BranchInfo>> {
             is_current: false,
             is_remote: true,
             upstream: None,
+            ahead: 0,
+            behind: 0,
         });
     }
     Ok(branches)
+}
+
+/// 解析 `%(upstream:track)`，例如 `[ahead 2, behind 1]`。
+fn parse_upstream_track(track: &str) -> (u32, u32) {
+    let ahead = extract_track_number(track, "ahead ").unwrap_or(0);
+    let behind = extract_track_number(track, "behind ").unwrap_or(0);
+    (ahead, behind)
+}
+
+fn extract_track_number(s: &str, key: &str) -> Option<u32> {
+    let i = s.find(key)?;
+    let rest = &s[i + key.len()..];
+    let num: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    num.parse().ok()
+}
+
+#[cfg(test)]
+mod track_tests {
+    use super::parse_upstream_track;
+
+    #[test]
+    fn parses_ahead_behind() {
+        assert_eq!(parse_upstream_track("[ahead 2, behind 1]"), (2, 1));
+        assert_eq!(parse_upstream_track("[ahead 3]"), (3, 0));
+        assert_eq!(parse_upstream_track("[behind 4]"), (0, 4));
+        assert_eq!(parse_upstream_track("[gone]"), (0, 0));
+        assert_eq!(parse_upstream_track(""), (0, 0));
+    }
 }
 
 pub fn checkout_branch(path: &Path, name: &str) -> AppResult<()> {
@@ -403,6 +440,25 @@ pub fn create_branch(
         }
         run_git(path, &args)?;
     }
+    Ok(())
+}
+
+/// 重命名本地分支（`git branch -m`）。对当前分支与其它本地分支均适用。
+pub fn rename_branch(path: &Path, old: &str, new: &str) -> AppResult<()> {
+    let old = old.trim();
+    let new = new.trim();
+    if old.is_empty() || new.is_empty() {
+        return Err(AppError::msg("分支名不能为空"));
+    }
+    if old == new {
+        return Ok(());
+    }
+    validate_refname(new)?;
+    if local_branch_exists(path, new)? {
+        return Err(AppError::msg(format!("分支已存在：{new}")));
+    }
+    run_git(path, &["branch", "-m", old, new])?;
+    invalidate_status_cache(path);
     Ok(())
 }
 

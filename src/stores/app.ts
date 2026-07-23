@@ -349,6 +349,33 @@ export const useAppStore = defineStore("app", () => {
     await persistSettings();
   }
 
+  /** 本地分支重命名后，同步收藏与对比列表中的分支名。 */
+  async function renameBranchRefs(repoKey: string, oldName: string, newName: string) {
+    if (!oldName || !newName || oldName === newName) return;
+    let changed = false;
+
+    const favPrev = settings.value.favoriteBranches[repoKey] ?? [];
+    if (favPrev.includes(oldName)) {
+      const favNext = [...new Set(favPrev.map((n) => (n === oldName ? newName : n)))];
+      const favMap = { ...settings.value.favoriteBranches };
+      favMap[repoKey] = favNext;
+      settings.value.favoriteBranches = favMap;
+      changed = true;
+    }
+
+    const cmpPrev = settings.value.compareBranches[repoKey] ?? [];
+    if (cmpPrev.includes(oldName)) {
+      const cmpNext = [...new Set(cmpPrev.map((n) => (n === oldName ? newName : n)))].slice(0, 5);
+      const cmpMap = { ...settings.value.compareBranches };
+      if (cmpNext.length) cmpMap[repoKey] = cmpNext;
+      else delete cmpMap[repoKey];
+      settings.value.compareBranches = cmpMap;
+      changed = true;
+    }
+
+    if (changed) await persistSettings();
+  }
+
   function getCompareBranches(repoKey: string): string[] {
     return settings.value.compareBranches[repoKey] ?? [];
   }
@@ -394,6 +421,7 @@ export const useAppStore = defineStore("app", () => {
     closeSettings,
     isBranchFavorite,
     toggleBranchFavorite,
+    renameBranchRefs,
     getCompareBranches,
     setCompareBranches,
   };
