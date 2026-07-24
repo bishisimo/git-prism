@@ -97,7 +97,7 @@ async function saveRemote() {
 
 function removeRemote(r: RemoteInfo) {
   dialog.warning({
-    title: "删除 remote",
+    title: "删除远程仓库",
     content: `确定删除「${r.name}」？不会删除远程仓库本身，仅从本地配置移除。`,
     positiveText: "删除",
     negativeText: "取消",
@@ -122,7 +122,7 @@ async function addAndFetch() {
   if (!project || editing.value) return;
   try {
     await api.fetch(project.path);
-    message.success("Fetch 完成");
+    message.success("获取完成");
     await store.refreshActiveProject();
   } catch (e) {
     message.error(String(e));
@@ -134,7 +134,7 @@ async function addAndFetch() {
   <NModal
     :show="show"
     preset="card"
-    title="管理 Remotes"
+    title="管理远程仓库"
     style="width: 560px"
     @update:show="(v: boolean) => emit('update:show', v)"
   >
@@ -179,7 +179,7 @@ async function addAndFetch() {
           {{ editing ? "保存 URL" : "添加" }}
         </NButton>
         <NButton v-if="!editing" type="primary" :loading="saving" @click="addAndFetch">
-          添加并 Fetch
+          添加并获取
         </NButton>
       </div>
     </template>

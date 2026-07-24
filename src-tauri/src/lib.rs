@@ -71,6 +71,7 @@ pub fn run() {
             commands::list_project_files,
             commands::grep_content,
             commands::blame_file,
+            commands::list_file_history,
             commands::get_settings,
             commands::save_settings,
             commands::set_open_workspaces,

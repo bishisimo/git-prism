@@ -270,6 +270,20 @@ export const api = {
 
   blameFile: (path: string, rel: string) => invoke<BlamePayload>("blame_file", { path, rel }),
 
+  /** 文件或行范围提交历史（整文件 `--follow`，选区 `-L`）。 */
+  listFileHistory: (
+    path: string,
+    rel: string,
+    opts?: { limit?: number; lineStart?: number; lineEnd?: number },
+  ) =>
+    invoke<CommitItem[]>("list_file_history", {
+      path,
+      rel,
+      limit: opts?.limit ?? null,
+      lineStart: opts?.lineStart ?? null,
+      lineEnd: opts?.lineEnd ?? null,
+    }),
+
   getSettings: () => invoke<AppSettings>("get_settings"),
 
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
@@ -301,8 +315,15 @@ export const api = {
       members,
     }),
 
-  generateCommitMessage: (path: string) =>
-    invoke<string>("generate_commit_message", { path }),
+  generateCommitMessage: (
+    path: string,
+    opts?: { language?: string | null; verbosity?: string | null },
+  ) =>
+    invoke<string>("generate_commit_message", {
+      path,
+      language: opts?.language ?? null,
+      verbosity: opts?.verbosity ?? null,
+    }),
 
   testAiConnection: () => invoke<string>("test_ai_connection"),
 

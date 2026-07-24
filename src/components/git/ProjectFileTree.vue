@@ -15,13 +15,19 @@ withDefaults(
 
 const emit = defineEmits<{
   open: [node: TreeNode];
+  contextmenu: [payload: { event: MouseEvent; node: TreeNode }];
 }>();
 </script>
 
 <template>
   <div class="tree">
     <div v-for="node in nodes" :key="node.path" class="node-block">
-      <button type="button" class="node" @click="emit('open', node)">
+      <button
+        type="button"
+        class="node"
+        @click="emit('open', node)"
+        @contextmenu.prevent="emit('contextmenu', { event: $event, node })"
+      >
         <span class="twist">{{ node.isDir ? (expanded[node.path] ? "▾" : "▸") : "" }}</span>
         <NIcon
           class="ico"
@@ -38,6 +44,7 @@ const emit = defineEmits<{
           :expanded="expanded"
           :depth="depth + 1"
           @open="emit('open', $event)"
+          @contextmenu="emit('contextmenu', $event)"
         />
       </div>
     </div>

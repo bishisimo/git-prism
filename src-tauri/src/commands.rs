@@ -487,6 +487,30 @@ pub async fn blame_file(path: String, rel: String) -> Result<BlamePayload, Strin
         .map_err(String::from)
 }
 
+/// 文件或行范围历史（`--follow` / `-L`），供 Files 视图使用。
+#[tauri::command]
+pub async fn list_file_history(
+    path: String,
+    rel: String,
+    limit: Option<usize>,
+    line_start: Option<u32>,
+    line_end: Option<u32>,
+) -> Result<Vec<CommitItem>, String> {
+    let root = path_buf(&path);
+    tokio::task::spawn_blocking(move || {
+        git_ops::list_file_history(
+            &root,
+            &rel,
+            limit.unwrap_or(50),
+            line_start,
+            line_end,
+        )
+    })
+    .await
+    .map_err(|e| format!("文件历史任务失败：{e}"))?
+    .map_err(String::from)
+}
+
 #[tauri::command]
 pub fn get_settings() -> Result<AppSettings, String> {
     settings::load_settings().map_err(String::from)
@@ -547,8 +571,18 @@ pub fn instantiate_blueprint(
 }
 
 #[tauri::command]
-pub async fn generate_commit_message(path: String) -> Result<String, String> {
-    let settings = settings::load_settings().map_err(String::from)?;
+pub async fn generate_commit_message(
+    path: String,
+    language: Option<String>,
+    verbosity: Option<String>,
+) -> Result<String, String> {
+    let mut settings = settings::load_settings().map_err(String::from)?;
+    if let Some(lang) = language.filter(|s| !s.is_empty()) {
+        settings.ai.language = lang;
+    }
+    if let Some(verb) = verbosity.filter(|s| !s.is_empty()) {
+        settings.ai.verbosity = verb;
+    }
     let max_chars = settings.ai.max_diff_chars;
     let repo = path_buf(&path);
     let (diff, branch) = tokio::task::spawn_blocking(move || {

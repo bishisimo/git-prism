@@ -57,7 +57,10 @@ export interface ChangesPayload {
   branch: string | null;
 }
 
-/** ChangeBrowser 数据源。 */
+/** ChangeBrowser 数据源。
+ * 仅覆盖：工作区、冲突、单 commit、range。
+ * 文件/选区历史在 Files 内嵌浏览，不作为 ChangeSource。
+ */
 export type ChangeSource =
   | { kind: "workingTree" }
   | { kind: "commit"; hash: string; parentIndex?: number }

@@ -6,8 +6,10 @@ import {
   NDropdown,
   NIcon,
   NInput,
+  NSelect,
   useMessage,
   type DropdownOption,
+  type SelectOption,
 } from "naive-ui";
 import { TimeOutline } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
@@ -34,17 +36,31 @@ const generateSeqByPath = new Map<string, number>();
 /** Bumped on project switch; stale history/amend/commit UI writes are ignored. */
 let projectEpoch = 0;
 
+/** 本次生成用的语言 / 简洁度；初始与变更跟随设置默认值。 */
+const genLanguage = ref(store.settings.ai.language || "zh-CN");
+const genVerbosity = ref(store.settings.ai.verbosity || "concise");
+
+const languageOptions: SelectOption[] = [
+  { label: "中文", value: "zh-CN" },
+  { label: "English", value: "en" },
+];
+
+const verbosityOptions: SelectOption[] = [
+  { label: "简洁", value: "concise" },
+  { label: "标准", value: "standard" },
+  { label: "详细", value: "detailed" },
+];
+
 const canCommit = computed(() => props.stagedCount > 0 && messageText.value.trim().length > 0);
 
 const commitLabel = computed(() => {
   const n = props.stagedCount;
-  const unit = n === 1 ? "file" : "files";
-  if (amend.value) return `Amend · ${n} ${unit}`;
-  return `Commit · ${n} ${unit}`;
+  if (amend.value) return `修正提交 · ${n} 个文件`;
+  return `提交 · ${n} 个文件`;
 });
 
 const commitTitle = computed(() => {
-  if (!props.stagedCount) return "请先 Stage 文件";
+  if (!props.stagedCount) return "请先暂存文件";
   if (!messageText.value.trim()) return "请填写提交说明";
   return amend.value ? "修正上次提交（Amend）" : "创建新提交";
 });
@@ -62,6 +78,14 @@ const historyOptions = computed<DropdownOption[]>(() => {
     return { key: String(i), label };
   });
 });
+
+watch(
+  () => [store.settings.ai.language, store.settings.ai.verbosity] as const,
+  ([lang, verb]) => {
+    genLanguage.value = lang || "zh-CN";
+    genVerbosity.value = verb || "concise";
+  },
+);
 
 watch(
   () => store.activeProject?.path ?? null,
@@ -178,7 +202,7 @@ async function generate() {
   const project = store.activeProject;
   if (!project) return;
   if (!props.stagedCount) {
-    message.warning("请先 Stage 文件");
+    message.warning("请先暂存文件");
     return;
   }
   const ai = store.settings.ai;
@@ -193,7 +217,10 @@ async function generate() {
   generatingPaths.add(path);
   generating.value = true;
   try {
-    const text = await api.generateCommitMessage(path);
+    const text = await api.generateCommitMessage(path, {
+      language: genLanguage.value,
+      verbosity: genVerbosity.value,
+    });
     if (generateSeqByPath.get(path) !== seq) return;
 
     const prev = drafts.get(path);
@@ -251,23 +278,47 @@ async function generate() {
           :disabled="!stagedCount"
           @update:checked="onAmendChange"
         >
-          Amend
+          修正提交
         </NCheckbox>
-        <NButton
-          size="tiny"
-          quaternary
-          :loading="generating"
-          :disabled="!stagedCount"
-          @click="generate"
+        <div
+          class="gen-group"
+          :class="{ disabled: !stagedCount, busy: generating }"
+          title="仅影响本次生成；默认值请在设置中修改"
         >
-          生成消息
-        </NButton>
+          <NSelect
+            v-model:value="genLanguage"
+            size="tiny"
+            :options="languageOptions"
+            :consistent-menu-width="false"
+            class="gen-select gen-lang"
+            :disabled="generating || !stagedCount"
+          />
+          <span class="gen-sep" aria-hidden="true" />
+          <NSelect
+            v-model:value="genVerbosity"
+            size="tiny"
+            :options="verbosityOptions"
+            :consistent-menu-width="false"
+            class="gen-select gen-verb"
+            :disabled="generating || !stagedCount"
+          />
+          <span class="gen-sep" aria-hidden="true" />
+          <NButton
+            size="tiny"
+            class="gen-action"
+            :loading="generating"
+            :disabled="!stagedCount"
+            @click="generate"
+          >
+            生成消息
+          </NButton>
+        </div>
       </div>
       <NInput
         v-model:value="messageText"
         type="textarea"
         :rows="2"
-        placeholder="Commit message — 描述本次变更…"
+        placeholder="提交说明 — 描述本次变更…"
         :disabled="!stagedCount"
       />
     </div>
@@ -310,7 +361,75 @@ async function generate() {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gen-group {
+  display: inline-flex;
+  align-items: stretch;
+  height: 24px;
+  margin-left: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  overflow: hidden;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.gen-group:hover:not(.disabled) {
+  border-color: var(--border-strong);
+}
+
+.gen-group.busy {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.gen-group.disabled {
+  opacity: 0.55;
+}
+
+.gen-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.gen-select {
+  min-width: 0;
+}
+
+.gen-lang {
+  width: 78px;
+}
+
+.gen-verb {
+  width: 64px;
+}
+
+.gen-action {
+  flex-shrink: 0;
+  border: none !important;
+  border-radius: 0 !important;
+  height: 100% !important;
+  padding: 0 10px !important;
+  font-weight: 600;
+  color: var(--accent-deep) !important;
+  background: var(--accent-soft) !important;
+}
+
+.gen-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--accent)) !important;
+  color: var(--accent-deep) !important;
+}
+
+.gen-action:disabled {
+  opacity: 0.7;
 }
 
 .side {
@@ -350,5 +469,32 @@ async function generate() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 选择器融入分组：去边框、统一高度 */
+.commit-bar :deep(.gen-select .n-base-selection) {
+  --n-height: 22px;
+  --n-border: transparent;
+  --n-border-hover: transparent;
+  --n-border-active: transparent;
+  --n-border-focus: transparent;
+  --n-box-shadow-active: none;
+  --n-box-shadow-focus: none;
+  --n-color: transparent;
+  --n-color-active: transparent;
+  --n-border-radius: 0;
+  font-size: 12px;
+}
+
+.commit-bar :deep(.gen-select .n-base-selection-label) {
+  padding: 0 6px 0 8px;
+}
+
+.commit-bar :deep(.gen-action.n-button) {
+  --n-border: transparent;
+  --n-border-hover: transparent;
+  --n-border-pressed: transparent;
+  --n-border-disabled: transparent;
+  --n-ripple-color: transparent;
 }
 </style>

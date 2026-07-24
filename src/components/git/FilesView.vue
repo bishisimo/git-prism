@@ -1,14 +1,77 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { NButton, NIcon, NInput, NSpin, NSwitch, useMessage } from "naive-ui";
-import { SearchOutline } from "@vicons/ionicons5";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
+import {
+  NButton,
+  NDropdown,
+  NIcon,
+  NInput,
+  NSpin,
+  NSwitch,
+  useMessage,
+} from "naive-ui";
+import type { DropdownOption } from "naive-ui";
+import {
+  CopyOutline,
+  OpenOutline,
+  SearchOutline,
+  TimeOutline,
+} from "@vicons/ionicons5";
+import { openPath as openExternalPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import type { BlameCommitInfo, BlamePayload, BlameRange, GrepHit, TreeNode } from "../../types";
+import type {
+  BlameCommitInfo,
+  BlamePayload,
+  BlameRange,
+  CommitItem,
+  GrepHit,
+  TreeNode,
+} from "../../types";
 import { useDragWidth } from "../../composables/useDragWidth";
 import { highlightLines } from "../../utils/syntaxHighlight";
 import { fuzzyFilter } from "../../utils/fuzzyPath";
 import ProjectFileTree from "./ProjectFileTree.vue";
+import FileHistoryPanel from "./FileHistoryPanel.vue";
+
+/** 右键菜单项语义色：图标必用，高频操作可同时着色文案。 */
+type MenuTone = "accent" | "info" | "ok" | "dim";
+
+const MENU_TONE: Record<MenuTone, string> = {
+  accent: "var(--accent)",
+  info: "var(--info)",
+  ok: "var(--ok)",
+  dim: "var(--text-dim)",
+};
+
+function menuIcon(icon: Component, tone?: MenuTone) {
+  return () =>
+    h(
+      NIcon,
+      { size: 15, color: tone ? MENU_TONE[tone] : undefined },
+      { default: () => h(icon) },
+    );
+}
+
+function menuLabel(text: string, tone?: MenuTone) {
+  if (!tone) return text;
+  return () => h("span", { style: { color: MENU_TONE[tone] } }, text);
+}
+
+function menuItem(opts: {
+  label: string;
+  key: string;
+  icon?: Component;
+  tone?: MenuTone;
+  colorLabel?: boolean;
+  disabled?: boolean;
+}): DropdownOption {
+  return {
+    key: opts.key,
+    label: opts.colorLabel ? menuLabel(opts.label, opts.tone) : opts.label,
+    icon: opts.icon ? menuIcon(opts.icon, opts.tone) : undefined,
+    disabled: opts.disabled,
+  };
+}
 
 const LINE_H = 12.5 * 1.55; // must match .code line-height
 const OVERSCAN = 40;
@@ -37,6 +100,72 @@ const { width: treeWidth, onHandleDown: onTreeResize } = useDragWidth(280, {
 const { width: blameWidth, onHandleDown: onBlameResize } = useDragWidth(128, {
   min: 72,
   max: 320,
+});
+
+/** 行号拖选（1-based）；无选区时为 null。 */
+const selAnchor = ref<number | null>(null);
+const selFocus = ref<number | null>(null);
+let selectingLines = false;
+
+const lineSelRange = computed(() => {
+  const a = selAnchor.value;
+  const b = selFocus.value;
+  if (a == null || b == null) return null;
+  return a <= b ? { start: a, end: b } : { start: b, end: a };
+});
+
+const historyOpen = ref(false);
+const historyLoading = ref(false);
+const historyError = ref<string | null>(null);
+const historyCommits = ref<CommitItem[]>([]);
+const historyMode = ref<"file" | "selection">("file");
+const historyLines = ref<{ start: number; end: number } | null>(null);
+let historyGen = 0;
+
+const menuShow = ref(false);
+const menuX = ref(0);
+const menuY = ref(0);
+const menuNode = ref<TreeNode | null>(null);
+
+const menuOptions = computed<DropdownOption[]>(() => {
+  const node = menuNode.value;
+  if (!node) return [];
+  const opts: DropdownOption[] = [
+    menuItem({
+      label: "复制相对路径",
+      key: "copy-rel",
+      icon: CopyOutline,
+      tone: "dim",
+    }),
+    menuItem({
+      label: "复制绝对路径",
+      key: "copy-abs",
+      icon: CopyOutline,
+      tone: "dim",
+    }),
+  ];
+  if (!node.isDir) {
+    opts.push({ type: "divider", key: "d-file" });
+    opts.push(
+      menuItem({
+        label: "文件历史",
+        key: "history",
+        icon: TimeOutline,
+        tone: "info",
+        colorLabel: true,
+      }),
+    );
+    opts.push(
+      menuItem({
+        label: "在外部编辑器打开",
+        key: "external",
+        icon: OpenOutline,
+        tone: "accent",
+        colorLabel: true,
+      }),
+    );
+  }
+  return opts;
 });
 
 /** 左侧全局搜索：文件名模糊 / 正文 grep。 */
@@ -165,6 +294,7 @@ type VisibleRow = {
   label: string;
   match: boolean;
   matchActive: boolean;
+  lineSelected: boolean;
 };
 
 const visibleRows = computed((): VisibleRow[] => {
@@ -178,6 +308,7 @@ const visibleRows = computed((): VisibleRow[] => {
     hits.length > 0 && localSearchQuery.value.trim()
       ? hits[localSearchHit.value] ?? null
       : pendingJumpLine.value;
+  const sel = lineSelRange.value;
   const out: VisibleRow[] = [];
   for (let i = start; i < end; i++) {
     const lineNo = i + 1;
@@ -202,6 +333,7 @@ const visibleRows = computed((): VisibleRow[] => {
       label,
       match: hitSet.has(lineNo) || pendingJumpLine.value === lineNo,
       matchActive: activeLine === lineNo,
+      lineSelected: !!sel && lineNo >= sel.start && lineNo <= sel.end,
     });
   }
   return out;
@@ -332,6 +464,8 @@ async function loadRoot() {
     pendingJumpLine.value = null;
     localSearchOpen.value = false;
     localSearchQuery.value = "";
+    clearLineSelection();
+    closeHistory();
     scrollTop.value = 0;
     void ensureProjectFiles();
   } catch (e) {
@@ -400,6 +534,8 @@ async function openPath(rel: string, line?: number) {
   const gen = bumpGen();
   previewPath.value = rel;
   blameHover.value = null;
+  clearLineSelection();
+  closeHistory();
   pendingJumpLine.value = line ?? null;
   if (line != null) {
     localSearchOpen.value = false;
@@ -469,6 +605,60 @@ async function openFile(node: TreeNode) {
     return;
   }
   await openPath(node.path);
+}
+
+function onFileContext(payload: { event: MouseEvent; node: TreeNode }) {
+  menuNode.value = payload.node;
+  menuX.value = payload.event.clientX;
+  menuY.value = payload.event.clientY;
+  menuShow.value = true;
+}
+
+async function copyNodePath(node: TreeNode, absolute: boolean) {
+  const project = store.activeProject;
+  const text = absolute
+    ? project
+      ? `${project.path.replace(/\/$/, "")}/${node.path}`
+      : node.path
+    : node.path;
+  try {
+    await navigator.clipboard.writeText(text);
+    message.success(absolute ? "已复制绝对路径" : "已复制相对路径");
+  } catch {
+    message.error("复制失败");
+  }
+}
+
+async function openNodeExternal(node: TreeNode) {
+  const project = store.activeProject;
+  if (!project || node.isDir) return;
+  const full = `${project.path.replace(/\/$/, "")}/${node.path}`;
+  const editor = store.settings.externalEditor.trim();
+  try {
+    await openExternalPath(full, editor || undefined);
+  } catch (e) {
+    message.error(`无法打开：${e}`);
+  }
+}
+
+async function openNodeHistory(node: TreeNode) {
+  if (node.isDir) return;
+  selAnchor.value = null;
+  selFocus.value = null;
+  if (previewPath.value !== node.path) {
+    await openPath(node.path);
+  }
+  await loadHistory();
+}
+
+function onMenuSelect(key: string | number) {
+  const node = menuNode.value;
+  menuShow.value = false;
+  if (!node) return;
+  if (key === "copy-rel") void copyNodePath(node, false);
+  if (key === "copy-abs") void copyNodePath(node, true);
+  if (key === "history") void openNodeHistory(node);
+  if (key === "external") void openNodeExternal(node);
 }
 
 async function onBlameToggle(v: boolean) {
@@ -553,6 +743,78 @@ async function openLocalSearch() {
   }
 }
 
+function clearLineSelection() {
+  selAnchor.value = null;
+  selFocus.value = null;
+  selectingLines = false;
+}
+
+function onLineNumDown(e: MouseEvent, lineNo: number) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  selectingLines = true;
+  selAnchor.value = lineNo;
+  selFocus.value = lineNo;
+  window.addEventListener("mouseup", onLineSelUp);
+}
+
+function onLineNumEnter(lineNo: number) {
+  if (!selectingLines) return;
+  selFocus.value = lineNo;
+}
+
+function onLineSelUp() {
+  selectingLines = false;
+  window.removeEventListener("mouseup", onLineSelUp);
+}
+
+function closeHistory() {
+  historyOpen.value = false;
+  historyError.value = null;
+  historyCommits.value = [];
+  historyGen += 1;
+}
+
+async function toggleHistory() {
+  if (!previewPath.value) return;
+  if (historyOpen.value) {
+    closeHistory();
+    return;
+  }
+  await loadHistory();
+}
+
+async function loadHistory() {
+  const project = store.activeProject;
+  const rel = previewPath.value;
+  if (!project || !rel) return;
+
+  const sel = lineSelRange.value;
+  const useSelection = !!sel;
+  historyMode.value = useSelection ? "selection" : "file";
+  historyLines.value = sel ? { start: sel.start, end: sel.end } : null;
+  historyOpen.value = true;
+  historyError.value = null;
+  historyCommits.value = [];
+
+  const gen = ++historyGen;
+  historyLoading.value = true;
+  try {
+    const commits = await api.listFileHistory(project.path, rel, {
+      limit: 80,
+      lineStart: useSelection ? sel!.start : undefined,
+      lineEnd: useSelection ? sel!.end : undefined,
+    });
+    if (gen !== historyGen) return;
+    historyCommits.value = commits;
+  } catch (e) {
+    if (gen !== historyGen) return;
+    historyError.value = String(e);
+  } finally {
+    if (gen === historyGen) historyLoading.value = false;
+  }
+}
+
 function onSearchKeydown(e: KeyboardEvent) {
   if (e.key === "Escape") {
     if (searchActive.value) {
@@ -601,6 +863,19 @@ function onGlobalKeydown(e: KeyboardEvent) {
   }
 
   if (typing) return;
+
+  if (e.key === "Escape") {
+    if (historyOpen.value) {
+      closeHistory();
+      e.preventDefault();
+      return;
+    }
+    if (lineSelRange.value) {
+      clearLineSelection();
+      e.preventDefault();
+      return;
+    }
+  }
 
   if (e.key === "/" && !meta) {
     e.preventDefault();
@@ -658,6 +933,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   ro?.disconnect();
   window.removeEventListener("keydown", onGlobalKeydown);
+  window.removeEventListener("mouseup", onLineSelUp);
   if (grepTimer) clearTimeout(grepTimer);
 });
 
@@ -780,7 +1056,13 @@ watch(
           <div v-if="grepTruncated" class="hit-note">结果已截断，请缩小范围</div>
         </div>
 
-        <ProjectFileTree v-else :nodes="nodes" :expanded="expanded" @open="openFile" />
+        <ProjectFileTree
+          v-else
+          :nodes="nodes"
+          :expanded="expanded"
+          @open="openFile"
+          @contextmenu="onFileContext"
+        />
       </NSpin>
     </div>
 
@@ -798,6 +1080,27 @@ watch(
             @click="openLocalSearch"
           >
             <NIcon :component="SearchOutline" :size="14" />
+          </NButton>
+          <NButton
+            size="tiny"
+            quaternary
+            :disabled="!previewPath"
+            :type="historyOpen ? 'primary' : 'default'"
+            :title="
+              lineSelRange
+                ? `选区历史 L${lineSelRange.start}–L${lineSelRange.end}`
+                : '文件历史'
+            "
+            @click="toggleHistory"
+          >
+            <NIcon :component="TimeOutline" :size="14" />
+            <span class="hist-btn-label">
+              {{
+                lineSelRange
+                  ? `History L${lineSelRange.start}–${lineSelRange.end}`
+                  : "History"
+              }}
+            </span>
           </NButton>
           <span class="blame-label">Blame</span>
           <NSpin v-if="blameLoading" :size="14" stroke="#64748b" />
@@ -846,70 +1149,106 @@ watch(
         <NButton size="tiny" quaternary @click="localSearchOpen = false">关闭</NButton>
       </div>
 
-      <div class="code-spin">
-        <div v-if="!previewPath" class="empty">选择文件查看内容</div>
-        <div
-          v-else
-          class="code-wrap"
-          :class="{ withBlame: blameOn }"
-          :style="{ '--blame-w': `${blameWidth}px` }"
-        >
+      <div class="preview-body">
+        <FileHistoryPanel
+          v-if="historyOpen && previewPath"
+          :file-path="previewPath"
+          :commits="historyCommits"
+          :loading="historyLoading"
+          :error="historyError"
+          :mode="historyMode"
+          :line-start="historyLines?.start"
+          :line-end="historyLines?.end"
+          @close="closeHistory"
+        />
+        <div v-else class="code-spin">
+          <div v-if="!previewPath" class="empty">选择文件查看内容</div>
           <div
-            ref="codeEl"
-            class="code"
+            v-else
+            class="code-wrap"
             :class="{ withBlame: blameOn }"
-            @scroll="onCodeScroll"
+            :style="{ '--blame-w': `${blameWidth}px` }"
           >
-            <div class="virt-space" :style="{ height: `${virtualWindow.padTop}px` }" />
             <div
-              v-for="row in visibleRows"
-              :key="row.lineNo"
-              class="code-row"
-              :class="{ match: row.match, 'match-active': row.matchActive }"
+              ref="codeEl"
+              class="code"
+              :class="{ withBlame: blameOn }"
+              @scroll="onCodeScroll"
             >
+              <div class="virt-space" :style="{ height: `${virtualWindow.padTop}px` }" />
               <div
-                v-if="blameOn"
-                class="gutter"
-                :class="{ hasStripe: !!row.stripe }"
-                :style="row.stripe ? { '--blame-stripe': row.stripe } : undefined"
-                @mouseenter="onGutterEnter($event, row.lineNo)"
-                @mouseleave="onGutterLeave"
+                v-for="row in visibleRows"
+                :key="row.lineNo"
+                class="code-row"
+                :class="{
+                  match: row.match,
+                  'match-active': row.matchActive,
+                  'line-selected': row.lineSelected,
+                }"
               >
-                <span class="gutter-label">{{ row.label }}</span>
+                <div
+                  v-if="blameOn"
+                  class="gutter"
+                  :class="{ hasStripe: !!row.stripe }"
+                  :style="row.stripe ? { '--blame-stripe': row.stripe } : undefined"
+                  @mouseenter="onGutterEnter($event, row.lineNo)"
+                  @mouseleave="onGutterLeave"
+                >
+                  <span class="gutter-label">{{ row.label }}</span>
+                </div>
+                <div
+                  class="ln"
+                  title="拖选行号查看选区历史"
+                  @mousedown="onLineNumDown($event, row.lineNo)"
+                  @mouseenter="onLineNumEnter(row.lineNo)"
+                >
+                  {{ row.lineNo }}
+                </div>
+                <pre class="text hljs-code" v-html="row.html"></pre>
               </div>
-              <div class="ln">{{ row.lineNo }}</div>
-              <pre class="text hljs-code" v-html="row.html"></pre>
+              <div class="virt-space" :style="{ height: `${virtualWindow.padBottom}px` }" />
             </div>
-            <div class="virt-space" :style="{ height: `${virtualWindow.padBottom}px` }" />
-          </div>
-          <Teleport to="body">
+            <Teleport to="body">
+              <div
+                v-if="blameHover"
+                class="blame-pop"
+                :style="{ top: `${blameHover.top}px`, left: `${blameHover.left}px` }"
+              >
+                <div class="blame-pop-meta">
+                  <span
+                    class="blame-swatch"
+                    :style="{ background: blameHover.color }"
+                  />
+                  <strong>{{ blameHover.info.author }}</strong>
+                  <span>{{ blameHover.info.time }}</span>
+                  <span class="hash">{{ blameHover.shortCommit }}</span>
+                </div>
+                <div class="blame-pop-summary">{{ blameHover.info.summary }}</div>
+              </div>
+            </Teleport>
             <div
-              v-if="blameHover"
-              class="blame-pop"
-              :style="{ top: `${blameHover.top}px`, left: `${blameHover.left}px` }"
-            >
-              <div class="blame-pop-meta">
-                <span
-                  class="blame-swatch"
-                  :style="{ background: blameHover.color }"
-                />
-                <strong>{{ blameHover.info.author }}</strong>
-                <span>{{ blameHover.info.time }}</span>
-                <span class="hash">{{ blameHover.shortCommit }}</span>
-              </div>
-              <div class="blame-pop-summary">{{ blameHover.info.summary }}</div>
-            </div>
-          </Teleport>
-          <div
-            v-if="blameOn"
-            class="blame-splitter"
-            title="拖拽调整 Blame 宽度"
-            @mousedown="onBlameResize"
-          />
+              v-if="blameOn"
+              class="blame-splitter"
+              title="拖拽调整 Blame 宽度"
+              @mousedown="onBlameResize"
+            />
+          </div>
         </div>
       </div>
     </div>
   </div>
+
+  <NDropdown
+    placement="bottom-start"
+    trigger="manual"
+    :x="menuX"
+    :y="menuY"
+    :show="menuShow"
+    :options="menuOptions"
+    @select="onMenuSelect"
+    @clickoutside="menuShow = false"
+    @update:show="(v: boolean) => (menuShow = v)"
+  />
 </template>
 
 <style scoped>
@@ -1178,6 +1517,19 @@ watch(
   color: var(--text-dim);
 }
 
+.hist-btn-label {
+  margin-left: 4px;
+  font-size: 12px;
+}
+
+.preview-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .local-search {
   display: flex;
   align-items: center;
@@ -1258,6 +1610,8 @@ watch(
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 1.55;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .virt-space {
@@ -1267,13 +1621,18 @@ watch(
 
 .code-row {
   display: grid;
-  grid-template-columns: 44px 1fr;
+  grid-template-columns: 44px max-content;
+  width: max-content;
+  min-width: 100%;
   height: 1.55em;
   min-height: 1.55em;
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .code.withBlame .code-row {
-  grid-template-columns: var(--blame-w, 128px) 44px 1fr;
+  grid-template-columns: var(--blame-w, 128px) 44px max-content;
 }
 
 .code-row.match {
@@ -1284,8 +1643,18 @@ watch(
   background: color-mix(in srgb, #ca8a04 28%, transparent);
 }
 
+.code-row.line-selected {
+  background: color-mix(in srgb, #0ea5e9 14%, transparent);
+}
+
+.code-row.line-selected.match {
+  background: color-mix(in srgb, #0ea5e9 10%, color-mix(in srgb, #eab308 14%, transparent));
+}
+
 .gutter {
-  position: relative;
+  position: sticky;
+  left: 0;
+  z-index: 2;
   width: 100%;
   padding: 0 8px 0 10px;
   color: var(--text-faint);
@@ -1296,6 +1665,7 @@ watch(
   white-space: nowrap;
   border-right: 1px solid var(--border);
   user-select: none;
+  -webkit-user-select: none;
   background: #f3f6f8;
   box-sizing: border-box;
 }
@@ -1318,19 +1688,37 @@ watch(
 }
 
 .ln {
+  position: sticky;
+  left: 0;
+  z-index: 1;
   padding: 0 8px;
   color: var(--text-faint);
   text-align: right;
   user-select: none;
+  -webkit-user-select: none;
   border-right: 1px solid var(--border);
+  cursor: ns-resize;
+  background: var(--bg-panel);
+  box-sizing: border-box;
+}
+
+.code.withBlame .ln {
+  left: var(--blame-w, 128px);
+}
+
+.ln:hover {
+  color: var(--text-dim);
+  background: color-mix(in srgb, #0ea5e9 8%, var(--bg-panel));
 }
 
 .text {
   margin: 0;
   padding: 0 12px;
   white-space: pre;
-  overflow: hidden;
+  overflow: visible;
   color: var(--text);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .empty {

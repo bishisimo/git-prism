@@ -1,19 +1,62 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, h, ref, watch, type Component } from "vue";
 import {
   NButton,
   NDropdown,
+  NIcon,
   NSelect,
   NSpin,
   useDialog,
   useMessage,
 } from "naive-ui";
 import type { DropdownOption, SelectOption } from "naive-ui";
+import { ArrowUndoOutline } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { ReflogEntry } from "../../types";
 
 type ResetMode = "soft" | "mixed" | "hard";
+
+/** 右键菜单项语义色：图标必用，危险项可同时着色文案。 */
+type MenuTone = "warn" | "danger" | "dim";
+
+const MENU_TONE: Record<MenuTone, string> = {
+  warn: "var(--warn)",
+  danger: "var(--danger)",
+  dim: "var(--text-dim)",
+};
+
+function menuIcon(icon: Component, tone?: MenuTone) {
+  return () =>
+    h(
+      NIcon,
+      { size: 15, color: tone ? MENU_TONE[tone] : undefined },
+      { default: () => h(icon) },
+    );
+}
+
+function menuLabel(text: string, tone?: MenuTone) {
+  if (!tone) return text;
+  return () => h("span", { style: { color: MENU_TONE[tone] } }, text);
+}
+
+function menuItem(opts: {
+  label: string;
+  key: string;
+  icon?: Component;
+  tone?: MenuTone;
+  colorLabel?: boolean;
+  disabled?: boolean;
+  children?: DropdownOption[];
+}): DropdownOption {
+  return {
+    key: opts.key,
+    label: opts.colorLabel ? menuLabel(opts.label, opts.tone) : opts.label,
+    icon: opts.icon ? menuIcon(opts.icon, opts.tone) : undefined,
+    disabled: opts.disabled,
+    children: opts.children,
+  };
+}
 
 const store = useAppStore();
 const message = useMessage();
@@ -57,25 +100,34 @@ const menuOptions = computed<DropdownOption[]>(() => {
   const e = menuEntry.value;
   if (!e) return [];
   return [
-    {
+    menuItem({
       label: `重置当前分支到 ${e.shortHash}…`,
       key: "reset",
+      icon: ArrowUndoOutline,
+      tone: "warn",
       disabled: resetting.value,
       children: [
-        {
+        menuItem({
           label: "Soft — 仅移动 HEAD，保留暂存区与工作区",
           key: "reset-soft",
-        },
-        {
+          icon: ArrowUndoOutline,
+          tone: "dim",
+        }),
+        menuItem({
           label: "Mixed — 保留工作区，重置暂存区（默认）",
           key: "reset-mixed",
-        },
-        {
+          icon: ArrowUndoOutline,
+          tone: "warn",
+        }),
+        menuItem({
           label: "Hard — 丢弃暂存区与工作区全部改动",
           key: "reset-hard",
-        },
+          icon: ArrowUndoOutline,
+          tone: "danger",
+          colorLabel: true,
+        }),
       ],
-    },
+    }),
   ];
 });
 
@@ -123,16 +175,16 @@ function confirmReset(mode: ResetMode) {
 
   if (mode === "hard") {
     dialog.error({
-      title: "Hard Reset",
+      title: "硬重置",
       content: `将把当前分支「${branch}」硬重置到 ${short}（${entry.selector} · ${label}）。\n\n未提交的暂存区与工作区改动都会被丢弃。确定继续？`,
-      positiveText: "Hard Reset",
+      positiveText: "硬重置",
       negativeText: "取消",
       onPositiveClick: () => runReset(entry.hash, mode),
     });
     return;
   }
 
-  const modeTitle = mode === "soft" ? "Soft Reset" : "Mixed Reset";
+  const modeTitle = mode === "soft" ? "软重置" : "混合重置";
   const modeDesc =
     mode === "soft"
       ? "仅移动 HEAD，暂存区与工作区中的改动都会保留。"
@@ -141,7 +193,7 @@ function confirmReset(mode: ResetMode) {
   dialog.warning({
     title: modeTitle,
     content: `将把当前分支「${branch}」重置到 ${short}（${entry.selector} · ${label}）。\n\n${modeDesc}`,
-    positiveText: mode === "soft" ? "Soft Reset" : "Mixed Reset",
+    positiveText: mode === "soft" ? "软重置" : "混合重置",
     negativeText: "取消",
     onPositiveClick: () => runReset(entry.hash, mode),
   });
@@ -192,7 +244,7 @@ watch(
       </NButton>
     </div>
     <p class="hint">
-      高级：查看 {{ refTarget }} 的 reflog。右键可将当前分支 Soft / Mixed / Hard 重置到该条目（对应
+      高级：查看 {{ refTarget }} 的引用日志。右键可将当前分支软 / 混合 / 硬重置到该条目（对应
       <code>git reset</code>）。条目可能随 gc 过期。
     </p>
 

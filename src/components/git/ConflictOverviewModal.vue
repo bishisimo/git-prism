@@ -21,7 +21,7 @@ const show = computed({
 const title = computed(() => {
   const op = overview.value?.op;
   if (op === "rebase") return "变基需要处理冲突";
-  if (op === "cherry-pick") return "Cherry-pick 需要处理冲突";
+  if (op === "cherry-pick") return "拣选需要处理冲突";
   if (op === "merge") return "合并需要处理冲突";
   return "需要处理冲突";
 });

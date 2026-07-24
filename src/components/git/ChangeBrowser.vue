@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, h, nextTick, onMounted, onUnmounted, ref, watch, type Component } from "vue";
 import {
   NButton,
   NCheckbox,
@@ -14,7 +14,15 @@ import {
   useMessage,
 } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
-import { DocumentOutline } from "@vicons/ionicons5";
+import {
+  AddOutline,
+  ArrowUndoOutline,
+  CopyOutline,
+  DocumentOutline,
+  EyeOffOutline,
+  RemoveOutline,
+  TrashOutline,
+} from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -35,6 +43,49 @@ import {
 } from "../../utils/changeSession";
 import { deferConflictResolve } from "../../utils/conflictFlow";
 import type { CommitItem } from "../../types";
+
+/** 右键菜单项语义色：图标必用，高频操作可同时着色文案。 */
+type MenuTone = "accent" | "info" | "ok" | "warn" | "danger" | "dim" | "faint";
+
+const MENU_TONE: Record<MenuTone, string> = {
+  accent: "var(--accent)",
+  info: "var(--info)",
+  ok: "var(--ok)",
+  warn: "var(--warn)",
+  danger: "var(--danger)",
+  dim: "var(--text-dim)",
+  faint: "var(--text-faint)",
+};
+
+function menuIcon(icon: Component, tone?: MenuTone) {
+  return () =>
+    h(
+      NIcon,
+      { size: 15, color: tone ? MENU_TONE[tone] : undefined },
+      { default: () => h(icon) },
+    );
+}
+
+function menuLabel(text: string, tone?: MenuTone) {
+  if (!tone) return text;
+  return () => h("span", { style: { color: MENU_TONE[tone] } }, text);
+}
+
+function menuItem(opts: {
+  label: string;
+  key: string;
+  icon?: Component;
+  tone?: MenuTone;
+  colorLabel?: boolean;
+  disabled?: boolean;
+}): DropdownOption {
+  return {
+    key: opts.key,
+    label: opts.colorLabel ? menuLabel(opts.label, opts.tone) : opts.label,
+    icon: opts.icon ? menuIcon(opts.icon, opts.tone) : undefined,
+    disabled: opts.disabled,
+  };
+}
 
 const props = withDefaults(
   defineProps<{
@@ -176,15 +227,15 @@ const fileIndex = computed(() => {
 const badgeLabel = computed(() => {
   switch (sourceKind.value) {
     case "workingTree":
-      return isConflictView.value ? "Conflicts" : "Changes";
+      return isConflictView.value ? "冲突" : "变更";
     case "commit":
-      return "Commit";
+      return "提交";
     case "range":
-      return "Range";
+      return "范围";
     case "conflict":
       return "冲突解决";
     default:
-      return "Diff";
+      return "差异";
   }
 });
 
@@ -201,7 +252,7 @@ const sections = computed(() => {
     return [
       {
         key: "changed" as SectionKey,
-        title: "Changed",
+        title: "已变更",
         list,
         staged: false,
         showCheckbox: false,
@@ -219,35 +270,35 @@ const sections = computed(() => {
     return [
       {
         key: "conflicts" as SectionKey,
-        title: "Conflicts",
+        title: "冲突",
         list: files.filter((f) => f.section === "conflicts" && match(f)),
         staged: false,
         showCheckbox: false,
       },
       {
         key: "staged" as SectionKey,
-        title: "Staged",
+        title: "已暂存",
         list: files.filter((f) => f.section === "staged" && match(f)),
         staged: true,
         showCheckbox: !!caps.value?.canStage,
       },
       {
         key: "unstaged" as SectionKey,
-        title: "Unstaged",
+        title: "未暂存",
         list: files.filter((f) => f.section === "unstaged" && match(f)),
         staged: false,
         showCheckbox: !!caps.value?.canStage,
       },
       {
         key: "untracked" as SectionKey,
-        title: "Untracked",
+        title: "未跟踪",
         list: files.filter((f) => f.section === "untracked" && match(f)),
         staged: false,
         showCheckbox: !!caps.value?.canStage,
       },
       {
         key: "ignored" as SectionKey,
-        title: "Ignored",
+        title: "已忽略",
         list: files.filter((f) => f.section === "ignored" && match(f)),
         staged: false,
         showCheckbox: false,
@@ -266,35 +317,35 @@ const sections = computed(() => {
   return [
     {
       key: "conflicts" as SectionKey,
-      title: "Conflicts",
+      title: "冲突",
       list: conflicts,
       staged: false,
       showCheckbox: false,
     },
     {
       key: "staged" as SectionKey,
-      title: "Staged",
+      title: "已暂存",
       list: staged.filter(match),
       staged: true,
       showCheckbox: !!caps.value?.canStage,
     },
     {
       key: "unstaged" as SectionKey,
-      title: "Unstaged",
+      title: "未暂存",
       list: unstaged,
       staged: false,
       showCheckbox: !!caps.value?.canStage,
     },
     {
       key: "untracked" as SectionKey,
-      title: "Untracked",
+      title: "未跟踪",
       list: untracked,
       staged: false,
       showCheckbox: !!caps.value?.canStage,
     },
     {
       key: "ignored" as SectionKey,
-      title: "Ignored",
+      title: "已忽略",
       list: ignored,
       staged: false,
       showCheckbox: false,
@@ -439,50 +490,97 @@ const menuOptions = computed<DropdownOption[]>(() => {
   const isDir = t.kind === "dir" || t.isDir;
   const emptyDir = isDir && t.files.length === 0;
 
+  // 高频同步操作优先：暂存 / 取消暂存 → 丢弃 / 忽略 → 删除
   if (t.section === "untracked") {
-    opts.push({
-      label: isDir ? "添加到 .gitignore（目录）" : "添加到 .gitignore",
-      key: "gitignore",
-    });
     if (caps.value?.canStage) {
-      opts.push({
-        label: isDir ? "Stage 全部" : "Stage",
-        key: "stage",
-        disabled: emptyDir,
-      });
+      opts.push(
+        menuItem({
+          label: isDir ? "暂存全部" : "暂存",
+          key: "stage",
+          icon: AddOutline,
+          tone: "ok",
+          colorLabel: true,
+          disabled: emptyDir,
+        }),
+      );
     }
+    opts.push(
+      menuItem({
+        label: isDir ? "添加到 .gitignore（目录）" : "添加到 .gitignore",
+        key: "gitignore",
+        icon: EyeOffOutline,
+        tone: "dim",
+      }),
+    );
   } else if (t.section === "unstaged") {
     if (caps.value?.canStage) {
-      opts.push({
-        label: isDir ? "Stage 全部" : "Stage",
-        key: "stage",
-        disabled: emptyDir,
-      });
+      opts.push(
+        menuItem({
+          label: isDir ? "暂存全部" : "暂存",
+          key: "stage",
+          icon: AddOutline,
+          tone: "ok",
+          colorLabel: true,
+          disabled: emptyDir,
+        }),
+      );
     }
     if (caps.value?.canDiscard) {
-      opts.push({
-        label: isDir ? "丢弃全部" : "丢弃更改",
-        key: "discard",
-        disabled: emptyDir,
-      });
+      opts.push(
+        menuItem({
+          label: isDir ? "丢弃全部" : "丢弃更改",
+          key: "discard",
+          icon: ArrowUndoOutline,
+          tone: "warn",
+          colorLabel: true,
+          disabled: emptyDir,
+        }),
+      );
     }
   } else if (t.section === "staged") {
     if (caps.value?.canStage) {
-      opts.push({
-        label: isDir ? "Unstage 全部" : "Unstage",
-        key: "unstage",
-        disabled: emptyDir,
-      });
+      opts.push(
+        menuItem({
+          label: isDir ? "取消暂存全部" : "取消暂存",
+          key: "unstage",
+          icon: RemoveOutline,
+          tone: "warn",
+          colorLabel: true,
+          disabled: emptyDir,
+        }),
+      );
     }
   }
 
   if (opts.length) {
-    opts.push({ type: "divider", key: "d-del" });
+    opts.push({ type: "divider", key: "d-path" });
   }
-  opts.push({
-    label: isDir ? "删除文件夹" : "删除文件",
-    key: "delete",
-  });
+  opts.push(
+    menuItem({
+      label: "复制相对路径",
+      key: "copy-rel",
+      icon: CopyOutline,
+      tone: "dim",
+    }),
+  );
+  opts.push(
+    menuItem({
+      label: "复制绝对路径",
+      key: "copy-abs",
+      icon: CopyOutline,
+      tone: "dim",
+    }),
+  );
+  opts.push({ type: "divider", key: "d-del" });
+  opts.push(
+    menuItem({
+      label: isDir ? "删除文件夹" : "删除文件",
+      key: "delete",
+      icon: TrashOutline,
+      tone: "danger",
+      colorLabel: true,
+    }),
+  );
   return opts;
 });
 
@@ -572,17 +670,42 @@ function onMenuSelect(key: string | number) {
     void applyStage(t.files, false);
   } else if (key === "discard") {
     discardFiles(t.files, t.path);
+  } else if (key === "copy-rel") {
+    void copyMenuPath(t.path, false);
+  } else if (key === "copy-abs") {
+    void copyMenuPath(t.path, true);
   } else if (key === "delete") {
     deletePathsConfirm(t);
   }
 }
 
-async function copyPath() {
+async function copyMenuPath(rel: string, absolute: boolean) {
+  const project = store.activeProject;
+  const text = absolute
+    ? project
+      ? `${project.path.replace(/\/$/, "")}/${rel}`
+      : rel
+    : rel;
+  try {
+    await navigator.clipboard.writeText(text);
+    message.success(absolute ? "已复制绝对路径" : "已复制相对路径");
+  } catch {
+    message.error("复制失败");
+  }
+}
+
+async function copyPath(absolute = false) {
   const p = session.value?.selectedPath;
   if (!p || !caps.value?.canCopyPath) return;
+  const project = store.activeProject;
+  const text = absolute
+    ? project
+      ? `${project.path.replace(/\/$/, "")}/${p}`
+      : p
+    : p;
   try {
-    await navigator.clipboard.writeText(p);
-    message.success("已复制路径");
+    await navigator.clipboard.writeText(text);
+    message.success(absolute ? "已复制绝对路径" : "已复制相对路径");
   } catch {
     message.error("复制失败");
   }
@@ -741,9 +864,9 @@ function onKeydown(e: KeyboardEvent) {
     onFocusActionClick();
     return;
   }
-  if (e.key === "c" && !e.metaKey && !e.ctrlKey) {
+  if ((e.key === "c" || e.key === "C") && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
-    void copyPath();
+    void copyPath(e.shiftKey || e.key === "C");
     return;
   }
   if (e.key === "o" && !e.metaKey && !e.ctrlKey) {
@@ -1047,7 +1170,7 @@ defineExpose({ showIgnored, loading });
       <div class="splitter" title="拖拽调整列表宽度" @mousedown="onListResize" />
 
       <aside v-if="showRangeCommits" class="range-commits">
-        <div class="range-head">Commits · {{ session.rangeCommits.length }}</div>
+        <div class="range-head">提交 · {{ session.rangeCommits.length }}</div>
         <button
           v-for="c in session.rangeCommits"
           :key="c.hash"

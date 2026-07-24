@@ -29,7 +29,7 @@ const opKind = computed(() => {
 const opTitle = computed(() => {
   const op = opKind.value;
   if (op === "rebase") return "变基进行中";
-  if (op === "cherry-pick") return "Cherry-pick 进行中";
+  if (op === "cherry-pick") return "拣选进行中";
   if (op === "merge") return "合并进行中";
   return op;
 });
@@ -54,9 +54,9 @@ const continueLabel = computed(() => {
   if (stopReason.value === "edit") return "完成编辑并继续";
   if (stopReason.value === "message") return "用说明继续";
   if (opKind.value === "rebase") return "继续变基";
-  if (opKind.value === "cherry-pick") return "继续 Cherry-pick";
+  if (opKind.value === "cherry-pick") return "继续拣选";
   if (opKind.value === "merge") return "完成合并";
-  return "Continue";
+  return "继续";
 });
 
 async function markResolved() {
@@ -105,7 +105,7 @@ async function doContinue(msg?: string | null) {
         opKind.value === "rebase"
           ? "变基已完成"
           : opKind.value === "cherry-pick"
-            ? "Cherry-pick 已完成"
+            ? "拣选已完成"
             : "操作已完成",
       );
     } else if (phase === "conflict") {

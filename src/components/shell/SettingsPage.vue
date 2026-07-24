@@ -285,23 +285,23 @@ function close() {
                   placeholder="例如 code 或 cursor（可选）"
                 />
               </NFormItem>
-              <NFormItem label="Push 默认策略">
+              <NFormItem label="推送默认策略">
                 <NSelect v-model:value="draft.git.pushDefault" :options="pushDefaultOptions" />
               </NFormItem>
-              <NFormItem label="默认同时推送 tags">
+              <NFormItem label="默认同时推送标签">
                 <NSwitch v-model:value="draft.git.pushTagsByDefault" />
               </NFormItem>
-              <NFormItem label="Push 前先 Fetch">
+              <NFormItem label="推送前先获取">
                 <NSwitch v-model:value="draft.git.fetchBeforePush" />
               </NFormItem>
-              <NFormItem label="允许 force-with-lease">
+              <NFormItem label="允许安全强制推送">
                 <NSwitch v-model:value="draft.git.allowForceWithLease" />
               </NFormItem>
-              <NFormItem label="允许 force（危险）">
+              <NFormItem label="允许强制推送（危险）">
                 <NSwitch v-model:value="draft.git.allowForce" />
               </NFormItem>
               <p class="hint">
-                仓库的 remote / upstream 在 Branches → 管理 Remotes 中配置，写入本地 git config。
+                仓库的远程 / 上游在「分支 → 管理远程仓库」中配置，写入本地 git config。
                 以上仅为应用级默认策略。
               </p>
             </NForm>
@@ -419,7 +419,7 @@ function close() {
                               <NIcon :component="InformationCircleOutline" :size="15" />
                             </button>
                           </template>
-                          开启后可在变基/合并冲突时请求说明、摘要与 hunk 建议/草案。仅上传冲突摘录，不会自动 Continue 或静默改文件。
+                          开启后可在变基/合并冲突时请求说明、摘要与 hunk 建议/草案。仅上传冲突摘录，不会自动继续或静默改文件。
                         </NTooltip>
                       </span>
                     </template>

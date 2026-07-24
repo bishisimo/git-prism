@@ -30,7 +30,7 @@ const opResumeLabel = computed(() => {
   const op = summary.value?.op;
   if (op === "rebase") return "继续处理变基";
   if (op === "merge") return "继续处理合并";
-  if (op === "cherry-pick") return "继续 Cherry-pick";
+  if (op === "cherry-pick") return "继续拣选";
   return "继续处理冲突";
 });
 
@@ -62,14 +62,14 @@ const trackingLabel = computed(() => {
 const pushMenu = computed<DropdownOption[]>(() => {
   const opts: DropdownOption[] = [
     { label: "推送到…", key: "pick" },
-    { label: "管理 Remotes…", key: "remotes" },
+    { label: "管理远程仓库…", key: "remotes" },
     { type: "divider", key: "d1" },
   ];
   if (git.value.allowForceWithLease) {
-    opts.push({ label: "Force with lease…", key: "lease" });
+    opts.push({ label: "安全强制推送…", key: "lease" });
   }
   if (git.value.allowForce) {
-    opts.push({ label: "Force…", key: "force" });
+    opts.push({ label: "强制推送…", key: "force" });
   }
   return opts;
 });
@@ -82,7 +82,7 @@ async function run(action: "fetch" | "pull") {
     if (action === "fetch") await api.fetch(p.path);
     if (action === "pull") await api.pull(p.path);
     await store.refreshActiveProject();
-    message.success(`${action} 完成`);
+    message.success(action === "fetch" ? "获取完成" : "拉取完成");
   } catch (e) {
     message.error(String(e));
   } finally {
@@ -118,7 +118,7 @@ async function quickPush() {
     if (!hasUpstream.value) {
       const remote = await resolveDefaultRemote(p.path);
       if (!remote) {
-        message.warning("尚未配置 remote，请先添加");
+        message.warning("尚未配置远程仓库，请先添加");
         remotesShow.value = true;
         return;
       }
@@ -128,7 +128,7 @@ async function quickPush() {
     }
 
     await api.push(p.path, opts);
-    message.success("Push 完成");
+    message.success("推送完成");
     await store.refreshActiveProject();
   } catch (e) {
     const err = String(e);
@@ -136,8 +136,8 @@ async function quickPush() {
     if (/non-fast-forward|rejected/i.test(err)) {
       dialog.warning({
         title: "推送被拒绝",
-        content: "远程有本地没有的提交。可先 Pull，或打开 Push 选项使用 force-with-lease。",
-        positiveText: "打开 Push 选项",
+        content: "远程有本地没有的提交。可先拉取，或打开推送选项使用安全强制推送。",
+        positiveText: "打开推送选项",
         negativeText: "关闭",
         onPositiveClick: () => {
           pushMode.value = git.value.allowForceWithLease ? "force-with-lease" : "pick";
@@ -196,8 +196,8 @@ function onPushMenu(key: string | number) {
       >
         {{ opResumeLabel }}
       </NButton>
-      <NButton size="small" :loading="loading === 'fetch'" @click="run('fetch')">Fetch</NButton>
-      <NButton size="small" :loading="loading === 'pull'" @click="run('pull')">Pull</NButton>
+      <NButton size="small" :loading="loading === 'fetch'" @click="run('fetch')">获取</NButton>
+      <NButton size="small" :loading="loading === 'pull'" @click="run('pull')">拉取</NButton>
       <div class="push-group">
         <NButton
           size="small"
@@ -208,11 +208,11 @@ function onPushMenu(key: string | number) {
           :title="hasUpstream ? '推送到上游' : '推送到默认远程并设置上游'"
           @click="quickPush"
         >
-          Push
+          推送
           <template v-if="summary?.ahead"> ↑{{ summary.ahead }}</template>
         </NButton>
         <NDropdown trigger="click" :options="pushMenu" @select="onPushMenu">
-          <NButton size="small" type="primary" secondary class="push-more" aria-label="Push 选项">
+          <NButton size="small" type="primary" secondary class="push-more" aria-label="推送选项">
             ▾
           </NButton>
         </NDropdown>

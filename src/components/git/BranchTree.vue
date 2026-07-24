@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { NIcon } from "naive-ui";
-import { FolderOutline, Star, StarOutline } from "@vicons/ionicons5";
+import {
+  CloudDownloadOutline,
+  FolderOutline,
+  Star,
+  StarOutline,
+  SyncOutline,
+} from "@vicons/ionicons5";
 import type { BranchNode } from "../../utils/branchTree";
 import { countBranchLeaves } from "../../utils/branchTree";
 import type { BranchInfo } from "../../types";
@@ -11,6 +17,8 @@ const props = defineProps<{
   collapsed: Record<string, boolean>;
   selectedName: string | null;
   favorites?: Set<string>;
+  /** 正在执行更新的分支名，用于禁用对应图标 */
+  updatingName?: string | null;
   depth?: number;
 }>();
 
@@ -19,6 +27,7 @@ const emit = defineEmits<{
   select: [branch: BranchInfo];
   contextmenu: [payload: { event: MouseEvent; branch: BranchInfo }];
   toggleFavorite: [branch: BranchInfo];
+  update: [branch: BranchInfo];
 }>();
 
 const depth = props.depth ?? 0;
@@ -32,6 +41,11 @@ function isFav(name: string) {
   return props.favorites?.has(name) ?? false;
 }
 
+/** 本地分支已设上游且落后时，显示快捷更新入口。 */
+function needsUpdate(branch: BranchInfo) {
+  return !branch.isRemote && !!branch.upstream && branch.behind > 0;
+}
+
 function trackTitle(branch: BranchInfo) {
   if (!branch.upstream) return "";
   const bits: string[] = [];
@@ -39,6 +53,15 @@ function trackTitle(branch: BranchInfo) {
   if (branch.behind) bits.push(`↓${branch.behind} 待更新`);
   if (!bits.length) return `与 ${branch.upstream} 齐平`;
   return `相对 ${branch.upstream}：${bits.join("，")}`;
+}
+
+function updateTitle(branch: BranchInfo) {
+  if (props.updatingName === branch.name) return "正在同步…";
+  return `从上游更新 · ${branch.upstream}`;
+}
+
+function isUpdating(branch: BranchInfo) {
+  return props.updatingName === branch.name;
 }
 </script>
 
@@ -63,11 +86,13 @@ function trackTitle(branch: BranchInfo) {
           :collapsed="collapsed"
           :selected-name="selectedName"
           :favorites="favorites"
+          :updating-name="updatingName"
           :depth="depth + 1"
           @toggle="emit('toggle', $event)"
           @select="emit('select', $event)"
           @contextmenu="emit('contextmenu', $event)"
           @toggle-favorite="emit('toggleFavorite', $event)"
+          @update="emit('update', $event)"
         />
       </template>
       <button
@@ -93,6 +118,22 @@ function trackTitle(branch: BranchInfo) {
           class="track"
           :title="trackTitle(node.branch)"
         >
+          <button
+            v-if="needsUpdate(node.branch)"
+            type="button"
+            class="update"
+            :class="{ busy: isUpdating(node.branch) }"
+            :disabled="!!updatingName"
+            :title="updateTitle(node.branch)"
+            :aria-label="updateTitle(node.branch)"
+            @click.stop="emit('update', node.branch)"
+          >
+            <NIcon
+              class="update-ico"
+              :component="isUpdating(node.branch) ? SyncOutline : CloudDownloadOutline"
+              :size="13"
+            />
+          </button>
           <span v-if="node.branch.ahead" class="ahead">↑{{ node.branch.ahead }}</span>
           <span v-if="node.branch.behind" class="behind">↓{{ node.branch.behind }}</span>
         </span>
@@ -265,6 +306,48 @@ function trackTitle(branch: BranchInfo) {
 
 .track .behind {
   color: var(--accent-deep);
+}
+
+.update {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-right: 1px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--info);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.update:hover:not(:disabled) {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.update:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.update.busy:disabled {
+  opacity: 1;
+  cursor: wait;
+  color: var(--info);
+  background: var(--info-soft);
+}
+
+.update.busy .update-ico {
+  animation: update-spin 0.8s linear infinite;
+}
+
+@keyframes update-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .meta {

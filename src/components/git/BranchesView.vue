@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, h, ref, watch, type Component } from "vue";
 import {
   NButton,
   NCheckbox,
   NDrawer,
   NDrawerContent,
   NDropdown,
+  NIcon,
   NInput,
   NModal,
   NSelect,
@@ -14,6 +15,23 @@ import {
   useMessage,
 } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
+import {
+  AddOutline,
+  ArrowForwardOutline,
+  ArrowUndoOutline,
+  CheckmarkCircleOutline,
+  CloseOutline,
+  CloudDownloadOutline,
+  CloudUploadOutline,
+  EyeOutline,
+  GitBranchOutline,
+  GitCommitOutline,
+  LinkOutline,
+  PencilOutline,
+  Star,
+  StarOutline,
+  SwapVerticalOutline,
+} from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { BranchInfo, CommitItem, CompareRefInfo } from "../../types";
@@ -31,6 +49,52 @@ import { layoutCommitGraph, type GraphRow } from "../../utils/commitGraph";
 import { useDragWidth } from "../../composables/useDragWidth";
 import { openCommitSession, openRangeSession, loadWorkingTreeSession } from "../../utils/changeSession";
 import { presentConflictPause } from "../../utils/conflictFlow";
+
+/** 右键菜单项语义色：图标必用，高频操作可同时着色文案。 */
+type MenuTone = "accent" | "info" | "ok" | "warn" | "danger" | "dim" | "faint";
+
+const MENU_TONE: Record<MenuTone, string> = {
+  accent: "var(--accent)",
+  info: "var(--info)",
+  ok: "var(--ok)",
+  warn: "var(--warn)",
+  danger: "var(--danger)",
+  dim: "var(--text-dim)",
+  faint: "var(--text-faint)",
+};
+
+function menuIcon(icon: Component, tone?: MenuTone) {
+  return () =>
+    h(
+      NIcon,
+      { size: 15, color: tone ? MENU_TONE[tone] : undefined },
+      { default: () => h(icon) },
+    );
+}
+
+function menuLabel(text: string, tone?: MenuTone) {
+  if (!tone) return text;
+  return () => h("span", { style: { color: MENU_TONE[tone] } }, text);
+}
+
+function menuItem(opts: {
+  label: string;
+  key: string;
+  icon?: Component;
+  tone?: MenuTone;
+  /** 文案与图标同色，用于高频操作提辨识度 */
+  colorLabel?: boolean;
+  disabled?: boolean;
+  children?: DropdownOption[];
+}): DropdownOption {
+  return {
+    key: opts.key,
+    label: opts.colorLabel ? menuLabel(opts.label, opts.tone) : opts.label,
+    icon: opts.icon ? menuIcon(opts.icon, opts.tone) : undefined,
+    disabled: opts.disabled,
+    children: opts.children,
+  };
+}
 
 const LANE_W = 14;
 const ROW_H = 36;
@@ -77,6 +141,7 @@ const upstreamTarget = ref<string | null>(null);
 const updateFromShow = ref(false);
 const updateFromTarget = ref<string | null>(null);
 const updating = ref(false);
+const updatingName = ref<string | null>(null);
 
 const addCompareShow = ref(false);
 const addCompareTarget = ref<string | null>(null);
@@ -268,44 +333,73 @@ const commitMenuOptions = computed<DropdownOption[]>(() => {
   const target = menuCommit.value;
   const opts: DropdownOption[] = [];
 
-  if (n > 0) {
-    opts.push({
-      label: `Cherry-pick ${n} 个提交到 ${currentBranchName.value}…`,
-      key: "cherry-pick",
-      disabled: picking.value || resetting.value,
-    });
-  }
-
+  // 查看变更 → 拣选 → 重置 → 清除选择
   if (target) {
-    opts.push({
-      label: `查看变更 ${target.shortHash}`,
-      key: "inspect",
-    });
-    opts.push({ type: "divider", key: "d-reset" });
-    opts.push({
-      label: `重置当前分支到 ${target.shortHash}…`,
-      key: "reset",
-      disabled: picking.value || resetting.value,
-      children: [
-        {
-          label: "Soft — 仅移动 HEAD，保留暂存区与工作区",
-          key: "reset-soft",
-        },
-        {
-          label: "Mixed — 保留工作区，重置暂存区（默认）",
-          key: "reset-mixed",
-        },
-        {
-          label: "Hard — 丢弃暂存区与工作区全部改动",
-          key: "reset-hard",
-        },
-      ],
-    });
+    opts.push(
+      menuItem({
+        label: `查看变更 ${target.shortHash}`,
+        key: "inspect",
+        icon: EyeOutline,
+        tone: "accent",
+        colorLabel: true,
+      }),
+    );
   }
-
+  if (n > 0) {
+    opts.push(
+      menuItem({
+        label: `拣选 ${n} 个提交到 ${currentBranchName.value}…`,
+        key: "cherry-pick",
+        icon: GitCommitOutline,
+        tone: "ok",
+        colorLabel: true,
+        disabled: picking.value || resetting.value,
+      }),
+    );
+  }
+  if (target) {
+    opts.push({ type: "divider", key: "d-reset" });
+    opts.push(
+      menuItem({
+        label: `重置当前分支到 ${target.shortHash}…`,
+        key: "reset",
+        icon: ArrowUndoOutline,
+        tone: "warn",
+        disabled: picking.value || resetting.value,
+        children: [
+          menuItem({
+            label: "Soft — 仅移动 HEAD，保留暂存区与工作区",
+            key: "reset-soft",
+            icon: ArrowUndoOutline,
+            tone: "dim",
+          }),
+          menuItem({
+            label: "Mixed — 保留工作区，重置暂存区（默认）",
+            key: "reset-mixed",
+            icon: ArrowUndoOutline,
+            tone: "warn",
+          }),
+          menuItem({
+            label: "Hard — 丢弃暂存区与工作区全部改动",
+            key: "reset-hard",
+            icon: ArrowUndoOutline,
+            tone: "danger",
+            colorLabel: true,
+          }),
+        ],
+      }),
+    );
+  }
   if (n > 0) {
     opts.push({ type: "divider", key: "d-clear" });
-    opts.push({ label: "清除选择", key: "clear-pick" });
+    opts.push(
+      menuItem({
+        label: "清除选择",
+        key: "clear-pick",
+        icon: CloseOutline,
+        tone: "dim",
+      }),
+    );
   }
   return opts;
 });
@@ -386,16 +480,16 @@ function confirmReset(mode: ResetMode) {
 
   if (mode === "hard") {
     dialog.error({
-      title: "Hard Reset",
+      title: "硬重置",
       content: `将把当前分支「${branch}」硬重置到 ${short}（${subject}）。\n\n未提交的暂存区与工作区改动都会被丢弃，且无法通过本应用恢复。确定继续？`,
-      positiveText: "Hard Reset",
+      positiveText: "硬重置",
       negativeText: "取消",
       onPositiveClick: () => runReset(commit.hash, mode),
     });
     return;
   }
 
-  const modeTitle = mode === "soft" ? "Soft Reset" : "Mixed Reset";
+  const modeTitle = mode === "soft" ? "软重置" : "混合重置";
   const modeDesc =
     mode === "soft"
       ? "仅移动 HEAD，暂存区与工作区中的改动都会保留。"
@@ -404,7 +498,7 @@ function confirmReset(mode: ResetMode) {
   dialog.warning({
     title: modeTitle,
     content: `将把当前分支「${branch}」重置到 ${short}（${subject}）。\n\n${modeDesc}`,
-    positiveText: mode === "soft" ? "Soft Reset" : "Mixed Reset",
+    positiveText: mode === "soft" ? "软重置" : "混合重置",
     negativeText: "取消",
     onPositiveClick: () => runReset(commit.hash, mode),
   });
@@ -435,9 +529,9 @@ function confirmCherryPick() {
   if (!project || hashes.length === 0 || picking.value) return;
   const target = currentBranchName.value;
   dialog.warning({
-    title: "Cherry-pick",
-    content: `将把 ${hashes.length} 个提交按从旧到新顺序 cherry-pick 到当前分支「${target}」。已在历史中的提交会自动跳过。`,
-    positiveText: "Cherry-pick",
+    title: "拣选提交",
+    content: `将把 ${hashes.length} 个提交按从旧到新顺序拣选到当前分支「${target}」。已在历史中的提交会自动跳过。`,
+    positiveText: "拣选",
     negativeText: "取消",
     onPositiveClick: () => runCherryPick(hashes),
   });
@@ -450,7 +544,7 @@ async function runCherryPick(hashes: string[]) {
   try {
     const result = await api.cherryPick(project.path, hashes);
     if (result.conflict) {
-      message.info("Cherry-pick 暂停，需要处理冲突");
+      message.info("拣选暂停，需要处理冲突");
       await presentConflictPause(store);
       return;
     }
@@ -507,54 +601,157 @@ const menuOptions = computed<DropdownOption[]>(() => {
   const fav = store.activeProject
     ? store.isBranchFavorite(store.activeProject.repoKey, branch.name)
     : false;
-  opts.push({ label: fav ? "取消收藏" : "收藏", key: "favorite" });
+  opts.push(
+    menuItem({
+      label: fav ? "取消收藏" : "收藏",
+      key: "favorite",
+      icon: fav ? Star : StarOutline,
+      tone: "warn",
+    }),
+  );
   opts.push({ type: "divider", key: "d0" });
   if (branch.isRemote) {
-    opts.push({ label: "拉取最新", key: "update", disabled: updating.value });
-    opts.push({
-      label: `变基当前分支到「${branch.name}」上…`,
-      key: "rebase",
-      disabled: rebasing.value || picking.value || resetting.value,
-    });
-    opts.push({ label: "从此创建新分支…", key: "new-from" });
-    opts.push({ label: "设为当前分支上游…", key: "use-as-upstream" });
+    // 远程：同步 / 基于此创建 优先，变基与设上游次之
+    opts.push(
+      menuItem({
+        label: "拉取最新",
+        key: "update",
+        icon: CloudDownloadOutline,
+        tone: "info",
+        colorLabel: true,
+        disabled: updating.value,
+      }),
+    );
+    opts.push(
+      menuItem({
+        label: "从此创建新分支…",
+        key: "new-from",
+        icon: AddOutline,
+        tone: "accent",
+      }),
+    );
+    opts.push({ type: "divider", key: "d1" });
+    opts.push(
+      menuItem({
+        label: `变基当前分支到「${branch.name}」上…`,
+        key: "rebase",
+        icon: SwapVerticalOutline,
+        tone: "warn",
+        disabled: rebasing.value || picking.value || resetting.value,
+      }),
+    );
+    opts.push(
+      menuItem({
+        label: "设为当前分支上游…",
+        key: "use-as-upstream",
+        icon: LinkOutline,
+        tone: "info",
+      }),
+    );
     return opts;
   }
+  // 本地：切换 → 同步（更新/推送）→ 分支管理 → 上游配置
   if (!branch.isCurrent) {
-    opts.push({ label: "切换到此分支…", key: "checkout" });
-    opts.push({
-      label: `变基当前分支到「${branch.name}」上…`,
-      key: "rebase",
-      disabled: rebasing.value || picking.value || resetting.value,
-    });
+    opts.push(
+      menuItem({
+        label: "切换到此分支…",
+        key: "checkout",
+        icon: ArrowForwardOutline,
+        tone: "accent",
+        colorLabel: true,
+      }),
+    );
   } else {
-    opts.push({ label: "当前分支", key: "current", disabled: true });
+    opts.push(
+      menuItem({
+        label: "当前分支",
+        key: "current",
+        icon: CheckmarkCircleOutline,
+        tone: "faint",
+        disabled: true,
+      }),
+    );
   }
-  opts.push({ label: "从此创建新分支…", key: "new-from" });
-  opts.push({ label: "重命名…", key: "rename" });
+  if (branch.upstream) {
+    opts.push(
+      menuItem({
+        label: `从上游更新 · ${branch.upstream}`,
+        key: "update",
+        icon: CloudDownloadOutline,
+        tone: "info",
+        colorLabel: true,
+        disabled: updating.value,
+      }),
+    );
+  } else {
+    opts.push(
+      menuItem({
+        label: "从远程更新…",
+        key: "update-pick",
+        icon: CloudDownloadOutline,
+        tone: "info",
+        colorLabel: true,
+        disabled: updating.value,
+      }),
+    );
+  }
+  opts.push(
+    menuItem({
+      label: "推送此分支…",
+      key: "push",
+      icon: CloudUploadOutline,
+      tone: "ok",
+      colorLabel: true,
+    }),
+  );
   opts.push({ type: "divider", key: "d1" });
-  if (branch.upstream) {
-    opts.push({
-      label: `从上游更新（仅快进）· ${branch.upstream}`,
-      key: "update",
-      disabled: updating.value,
-    });
-  } else {
-    opts.push({
-      label: "从远程更新…",
-      key: "update-pick",
-      disabled: updating.value,
-    });
+  opts.push(
+    menuItem({
+      label: "从此创建新分支…",
+      key: "new-from",
+      icon: GitBranchOutline,
+      tone: "accent",
+    }),
+  );
+  opts.push(
+    menuItem({
+      label: "重命名…",
+      key: "rename",
+      icon: PencilOutline,
+      tone: "dim",
+    }),
+  );
+  if (!branch.isCurrent) {
+    opts.push(
+      menuItem({
+        label: `变基当前分支到「${branch.name}」上…`,
+        key: "rebase",
+        icon: SwapVerticalOutline,
+        tone: "warn",
+        disabled: rebasing.value || picking.value || resetting.value,
+      }),
+    );
   }
-  opts.push({ label: "推送此分支…", key: "push" });
+  opts.push({ type: "divider", key: "d2" });
   if (branch.upstream) {
-    opts.push({
-      label: `上游：${branch.upstream}`,
-      key: "upstream-info",
-      disabled: true,
-    });
+    opts.push(
+      menuItem({
+        label: `上游：${branch.upstream}`,
+        key: "upstream-info",
+        icon: LinkOutline,
+        tone: "faint",
+        disabled: true,
+      }),
+    );
   } else {
-    opts.push({ label: "设置上游…", key: "set-upstream" });
+    opts.push(
+      menuItem({
+        label: "设置上游…",
+        key: "set-upstream",
+        icon: LinkOutline,
+        tone: "info",
+      }),
+    );
   }
   return opts;
 });
@@ -819,6 +1016,7 @@ async function runUpdateBranch(branch: BranchInfo, fromRef?: string | null) {
   const project = store.activeProject;
   if (!project || updating.value) return;
   updating.value = true;
+  updatingName.value = branch.name;
   const toast = message.loading(`正在更新 ${branch.name}…`, { duration: 0 });
   try {
     const msg = await api.updateBranch(
@@ -836,6 +1034,7 @@ async function runUpdateBranch(branch: BranchInfo, fromRef?: string | null) {
     message.error(String(e));
   } finally {
     updating.value = false;
+    updatingName.value = null;
   }
 }
 
@@ -844,6 +1043,7 @@ async function confirmUpdateFrom() {
   const project = store.activeProject;
   if (!branch || !updateFromTarget.value || !project || updating.value) return false;
   updating.value = true;
+  updatingName.value = branch.name;
   const toast = message.loading(`正在更新 ${branch.name}…`, { duration: 0 });
   try {
     const msg = await api.updateBranch(
@@ -864,6 +1064,7 @@ async function confirmUpdateFrom() {
     return false;
   } finally {
     updating.value = false;
+    updatingName.value = null;
   }
 }
 
@@ -1094,45 +1295,51 @@ watch(
         </NButton>
       </div>
       <div class="list-actions">
-        <NButton size="tiny" quaternary @click="remotesShow = true">管理 Remotes…</NButton>
+        <NButton size="tiny" quaternary @click="remotesShow = true">管理远程仓库…</NButton>
       </div>
       <p class="hint">筛选分支 · 新建基于选定分支 · 右键可重命名 / 从此创建</p>
       <div class="tree-scroll">
         <NSpin :show="loading">
           <template v-if="favoriteTree.length">
-            <div class="section-title">Favorites</div>
+            <div class="section-title">收藏</div>
             <BranchTree
               :nodes="favoriteTree"
               :collapsed="treeCollapsed"
               :selected-name="selected?.name ?? null"
               :favorites="favoriteNameSet"
+              :updating-name="updatingName"
               @toggle="toggle"
               @select="selectBranch"
               @contextmenu="onBranchContext"
               @toggle-favorite="onToggleFavorite"
+              @update="runUpdateBranch"
             />
           </template>
-          <div class="section-title">Local</div>
+          <div class="section-title">本地</div>
           <BranchTree
             :nodes="localTree"
             :collapsed="treeCollapsed"
             :selected-name="selected?.name ?? null"
             :favorites="favoriteNameSet"
+            :updating-name="updatingName"
             @toggle="toggle"
             @select="selectBranch"
             @contextmenu="onBranchContext"
             @toggle-favorite="onToggleFavorite"
+            @update="runUpdateBranch"
           />
-          <div class="section-title">Remote</div>
+          <div class="section-title">远程</div>
           <BranchTree
             :nodes="remoteTree"
             :collapsed="treeCollapsed"
             :selected-name="selected?.name ?? null"
             :favorites="favoriteNameSet"
+            :updating-name="updatingName"
             @toggle="toggle"
             @select="selectBranch"
             @contextmenu="onBranchContext"
             @toggle-favorite="onToggleFavorite"
+            @update="runUpdateBranch"
           />
           <div
             v-if="branchFilter.trim() && !localTree.length && !remoteTree.length && !favoriteTree.length"
@@ -1150,7 +1357,7 @@ watch(
       <div class="history-head">
         <div class="history-head-top">
           <span v-if="selected" class="ref">
-            Commits · <strong>{{ selected.name }}</strong>
+            提交 · <strong>{{ selected.name }}</strong>
           </span>
           <span v-else class="ref">选择分支查看提交</span>
           <div v-if="pickedCount > 0" class="pick-bar">
@@ -1161,7 +1368,7 @@ watch(
               :loading="picking"
               @click="confirmCherryPick"
             >
-              Cherry-pick 到 {{ currentBranchName }}
+              拣选到 {{ currentBranchName }}
             </NButton>
             <NButton size="tiny" quaternary :disabled="picking" @click="clearPicked">
               清除
@@ -1401,7 +1608,7 @@ watch(
     <NModal
       v-model:show="updateFromShow"
       preset="dialog"
-      title="从远程更新（仅快进）"
+      title="从远程更新"
       positive-text="更新"
       negative-text="取消"
       :positive-button-props="{ loading: updating, disabled: !updateFromTarget }"

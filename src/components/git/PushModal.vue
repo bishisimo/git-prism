@@ -53,7 +53,7 @@ const remoteOptions = computed(() =>
 
 const title = computed(() => {
   if (props.mode === "force") return "强制推送";
-  if (props.mode === "force-with-lease") return "Force with lease";
+  if (props.mode === "force-with-lease") return "安全强制推送";
   if (props.mode === "pick") return "推送到远程";
   if (!hasUpstream.value) return "首次推送";
   return "推送到远程";
@@ -61,10 +61,10 @@ const title = computed(() => {
 
 const subtitle = computed(() => {
   if (props.mode === "force") return "将覆盖远程分支历史，请确认无他人依赖该提交";
-  if (props.mode === "force-with-lease") return "仅在远程未超前于你上次 fetch 时覆盖";
+  if (props.mode === "force-with-lease") return "仅在远程未超前于你上次获取时覆盖";
   if (props.branchName) return `推送分支 ${props.branchName}`;
-  if (!hasUpstream.value) return "选择 remote，并设置当前分支上游";
-  return "指定 remote 与推送选项";
+  if (!hasUpstream.value) return "选择远程仓库，并设置当前分支上游";
+  return "指定远程仓库与推送选项";
 });
 
 const pushHint = computed(() => {
@@ -115,7 +115,7 @@ async function doPush(opts: PushOptions) {
       await api.fetch(p.path);
     }
     await api.push(p.path, opts);
-    message.success("Push 完成");
+    message.success("推送完成");
     await store.refreshActiveProject();
     emit("done");
     close();
@@ -125,7 +125,7 @@ async function doPush(opts: PushOptions) {
     if (/non-fast-forward|rejected/i.test(err)) {
       dialog.warning({
         title: "推送被拒绝",
-        content: "远程有本地没有的提交。可先 Pull / Fetch，或在确认后使用 force-with-lease。",
+        content: "远程有本地没有的提交。可先拉取 / 获取，或在确认后使用安全强制推送。",
         positiveText: "知道了",
       });
     }
@@ -136,7 +136,7 @@ async function doPush(opts: PushOptions) {
 
 function confirmPush() {
   if (!remote.value) {
-    message.warning("请先选择 remote");
+    message.warning("请先选择远程仓库");
     return;
   }
 
@@ -152,20 +152,24 @@ function confirmPush() {
   if (opts.force) {
     dialog.error({
       title: "确认强制推送？",
-      content: "force 会覆盖远程历史，可能影响他人。仅在明确需要时使用。",
+      content: "强制推送会覆盖远程历史，可能影响他人。仅在明确需要时使用。",
       positiveText: "强制推送",
       negativeText: "取消",
-      onPositiveClick: () => doPush(opts),
+      onPositiveClick: () => {
+        void doPush(opts);
+      },
     });
     return;
   }
   if (opts.forceWithLease) {
     dialog.warning({
-      title: "确认 force-with-lease？",
-      content: "若远程在你上次 fetch 后有新提交，推送会被拒绝；否则会覆盖远程分支。",
+      title: "确认安全强制推送？",
+      content: "若远程在你上次获取后有新提交，推送会被拒绝；否则会覆盖远程分支。",
       positiveText: "继续",
       negativeText: "取消",
-      onPositiveClick: () => doPush(opts),
+      onPositiveClick: () => {
+        void doPush(opts);
+      },
     });
     return;
   }
@@ -205,12 +209,12 @@ function confirmPush() {
         </div>
 
         <label class="field">
-          <span class="field-label">Remote</span>
+          <span class="field-label">远程仓库</span>
           <NSelect
             v-model:value="remote"
             :options="remoteOptions"
             :loading="loadingRemotes"
-            placeholder="选择 remote"
+            placeholder="选择远程仓库"
             filterable
             size="medium"
           />
@@ -225,13 +229,13 @@ function confirmPush() {
             <NCheckbox v-model:checked="setUpstream">
               设为上游并推送（-u）
             </NCheckbox>
-            <NCheckbox v-model:checked="tags">同时推送 tags</NCheckbox>
+            <NCheckbox v-model:checked="tags">同时推送标签</NCheckbox>
             <NCheckbox
               v-if="git.allowForceWithLease"
               v-model:checked="forceWithLease"
               :disabled="force"
             >
-              Force with lease
+              安全强制推送
             </NCheckbox>
             <NCheckbox
               v-if="git.allowForce"
@@ -239,13 +243,13 @@ function confirmPush() {
               class="danger"
               @update:checked="(v: boolean) => v && (forceWithLease = false)"
             >
-              Force（危险）
+              强制推送（危险）
             </NCheckbox>
           </div>
         </div>
 
         <p v-if="!remotes.length && !loadingRemotes" class="banner warn">
-          尚未配置 remote。请先添加远程仓库地址。
+          尚未配置远程仓库。请先添加远程仓库地址。
         </p>
         <p v-else class="cmd" :title="pushHint">{{ pushHint }}</p>
       </div>

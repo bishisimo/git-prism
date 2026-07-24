@@ -35,16 +35,16 @@ const view = computed({
     <template v-else-if="store.activeProject">
       <ProjectToolbar />
       <NTabs v-model:value="view" type="line" size="small" class="view-tabs">
-        <NTabPane name="changes" tab="Changes" display-directive="show:lazy">
+        <NTabPane name="changes" tab="变更" display-directive="show:lazy">
           <ChangesView />
         </NTabPane>
-        <NTabPane name="branches" tab="Branches" display-directive="show:lazy">
+        <NTabPane name="branches" tab="分支" display-directive="show:lazy">
           <BranchesView />
         </NTabPane>
-        <NTabPane name="files" tab="Files" display-directive="show:lazy">
+        <NTabPane name="files" tab="文件" display-directive="show:lazy">
           <FilesView />
         </NTabPane>
-        <NTabPane name="reflog" tab="Reflog" display-directive="show:lazy">
+        <NTabPane name="reflog" tab="引用日志" display-directive="show:lazy">
           <ReflogView />
         </NTabPane>
       </NTabs>
@@ -52,7 +52,7 @@ const view = computed({
     <div v-else class="pick">
       <div class="pick-inner">
         <span class="pick-mark" aria-hidden="true" />
-        <p>选择左侧 Project 开始管理 Git</p>
+        <p>选择左侧项目开始管理 Git</p>
       </div>
     </div>
   </section>

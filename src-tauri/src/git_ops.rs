@@ -2357,6 +2357,83 @@ pub fn blame_file(path: &Path, rel: &str) -> AppResult<BlamePayload> {
     Ok(BlamePayload { commits, ranges })
 }
 
+/// 列出触及某文件（或行范围）的提交，供 Files 视图排查历史变更。
+///
+/// - 无行范围：`git log --follow -- <rel>`
+/// - 有行范围：`git log -L start,end:rel`（与 `--follow` 互斥）
+pub fn list_file_history(
+    path: &Path,
+    rel: &str,
+    limit: usize,
+    line_start: Option<u32>,
+    line_end: Option<u32>,
+) -> AppResult<Vec<CommitItem>> {
+    let _ = resolve_under(path, rel)?;
+    let rel = rel.trim().replace('\\', "/");
+    if rel.is_empty() {
+        return Err(AppError::msg("文件路径为空"));
+    }
+    let limit = limit.clamp(1, 500);
+    let limit_arg = format!("-n{limit}");
+    let fmt = "%H%x1f%h%x1f%s%x1f%an%x1f%ar%x1f%P";
+    let format_arg = format!("--format={fmt}");
+
+    let output = match (line_start, line_end) {
+        (Some(start), Some(end)) => {
+            let (lo, hi) = if start <= end {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            if lo == 0 {
+                return Err(AppError::msg("行号无效"));
+            }
+            let range_arg = format!("-L{lo},{hi}:{rel}");
+            // `-s` 只保留提交元数据；`-L` 与 `--follow` 不能同用
+            run_git(
+                path,
+                &["log", "-s", &limit_arg, &format_arg, &range_arg],
+            )?
+        }
+        _ => run_git(
+            path,
+            &[
+                "log",
+                &limit_arg,
+                &format_arg,
+                "--follow",
+                "--",
+                rel.as_str(),
+            ],
+        )?,
+    };
+
+    let mut items = Vec::new();
+    for line in output.lines() {
+        let parts: Vec<&str> = line.split('\u{1f}').collect();
+        if parts.len() < 5 {
+            continue;
+        }
+        let parents = if parts.len() >= 6 && !parts[5].is_empty() {
+            parts[5]
+                .split_whitespace()
+                .map(|s| s.to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        items.push(CommitItem {
+            hash: parts[0].into(),
+            short_hash: parts[1].into(),
+            subject: parts[2].into(),
+            author: parts[3].into(),
+            relative_time: parts[4].into(),
+            parents,
+        });
+    }
+    Ok(items)
+}
+
 fn format_blame_time(ts: i64) -> String {
     if ts <= 0 {
         return String::new();

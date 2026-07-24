@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import {
   NButton,
   NCheckbox,
+  NDropdown,
   NIcon,
   NInput,
   NSpin,
@@ -10,6 +11,7 @@ import {
   NRadioButton,
   useMessage,
 } from "naive-ui";
+import type { DropdownOption } from "naive-ui";
 import { CopyOutline, OpenOutline, SearchOutline } from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
@@ -24,6 +26,11 @@ const props = defineProps<{
   canStageHunk?: boolean;
   /** workingTree 且已暂存时可 unstage hunk */
   canUnstageHunk?: boolean;
+  /**
+   * 受控「忽略空白」。传入时不读写 changeSession，
+   * 供 Files 文件历史等无 ChangeSession 的场景使用。
+   */
+  ignoreWhitespace?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -39,22 +46,50 @@ const searchOpen = ref(false);
 const searchQuery = ref("");
 const searchInput = ref<{ focus: () => void } | null>(null);
 const hunkIndex = ref(0);
+/** 无 changeSession 且未受控时的本地忽略空白开关。 */
+const localIgnoreWs = ref(false);
 const ignoreWs = computed({
-  get: () => store.changeSession?.ignoreWhitespace ?? false,
+  get: () => {
+    if (props.ignoreWhitespace !== undefined) return props.ignoreWhitespace;
+    return store.changeSession?.ignoreWhitespace ?? localIgnoreWs.value;
+  },
   set: (v: boolean) => {
-    store.patchChangeSession({ ignoreWhitespace: v });
+    if (props.ignoreWhitespace !== undefined) {
+      emit("update:ignoreWhitespace", v);
+      return;
+    }
+    if (store.changeSession) {
+      store.patchChangeSession({ ignoreWhitespace: v });
+    } else {
+      localIgnoreWs.value = v;
+    }
     emit("update:ignoreWhitespace", v);
   },
 });
 
-async function copyPath() {
+async function copyPath(absolute: boolean) {
   if (!props.file) return;
+  const project = store.activeProject;
+  const text = absolute
+    ? project
+      ? `${project.path.replace(/\/$/, "")}/${props.file}`
+      : props.file
+    : props.file;
   try {
-    await navigator.clipboard.writeText(props.file);
-    message.success("已复制路径");
+    await navigator.clipboard.writeText(text);
+    message.success(absolute ? "已复制绝对路径" : "已复制相对路径");
   } catch {
     message.error("复制失败");
   }
+}
+
+const copyPathOptions: DropdownOption[] = [
+  { label: "复制相对路径", key: "rel" },
+  { label: "复制绝对路径", key: "abs" },
+];
+
+function onCopyPathSelect(key: string | number) {
+  void copyPath(key === "abs");
 }
 
 async function openExternal() {
@@ -359,16 +394,22 @@ defineExpose({
         <strong class="path" :title="file || undefined">{{
           file || "选择文件查看 diff"
         }}</strong>
-        <NButton
+        <NDropdown
           v-if="file"
-          size="tiny"
-          quaternary
-          class="path-action"
-          title="复制路径"
-          @click="copyPath"
+          trigger="click"
+          placement="bottom-start"
+          :options="copyPathOptions"
+          @select="onCopyPathSelect"
         >
-          <NIcon :component="CopyOutline" :size="14" />
-        </NButton>
+          <NButton
+            size="tiny"
+            quaternary
+            class="path-action"
+            title="复制路径"
+          >
+            <NIcon :component="CopyOutline" :size="14" />
+          </NButton>
+        </NDropdown>
         <NButton
           v-if="file"
           size="tiny"
@@ -669,6 +710,9 @@ defineExpose({
 
 .unified {
   display: flex;
+  /* 长行撑开宽度，由 body-scroll 横向滚动查看 */
+  width: max-content;
+  min-width: 100%;
   min-height: 100%;
   align-items: flex-start;
 }
@@ -713,7 +757,7 @@ defineExpose({
 }
 
 .code-col {
-  flex: 1;
+  flex: 1 0 auto;
   min-width: 0;
 }
 
@@ -721,7 +765,9 @@ defineExpose({
   padding: 0 8px 0 4px;
   white-space: pre;
   min-height: 1.55em;
-  overflow: hidden;
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
 }
 
 .code-line.hunk {
@@ -771,13 +817,24 @@ defineExpose({
   display: grid;
   grid-template-columns: 1fr 1fr;
   min-height: 100%;
+  width: 100%;
   align-items: start;
 }
 
 .pane {
   display: flex;
   min-width: 0;
+  overflow-x: auto;
   border-right: 1px solid var(--border);
+}
+
+.pane .code-col {
+  flex: 1 0 auto;
+}
+
+.pane .code-line {
+  width: max-content;
+  min-width: 100%;
 }
 
 .pane-right {

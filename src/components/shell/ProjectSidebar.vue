@@ -69,7 +69,7 @@ function statusClass(p: ProjectRef) {
     </div>
 
     <div class="section files">
-      <div class="section-head"><span>Workspace Files</span></div>
+      <div class="section-head"><span>工作区文件</span></div>
       <div v-if="!store.activeWorkspace.workspaceFiles.length" class="empty faint">
         （无额外工作区文件）
       </div>

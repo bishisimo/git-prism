@@ -40,13 +40,13 @@ function opSessionSubtitle(
     parts.push(`${source.currentHash}${subj}`);
   }
   if (source.stopReason === "edit") {
-    parts.push("修改后 Continue");
+    parts.push("修改后继续");
   } else if (source.stopReason === "message") {
-    parts.push("填写说明后 Continue");
+    parts.push("填写说明后继续");
   } else if (conflictCount > 0) {
-    parts.push(`${conflictCount} 个冲突 · 解决后 Continue`);
+    parts.push(`${conflictCount} 个冲突 · 解决后继续`);
   } else {
-    parts.push("可 Continue / Abort");
+    parts.push("可继续 / 中止");
   }
   return parts.join(" · ");
 }
@@ -176,6 +176,8 @@ export async function openCommitSession(
   opts?: {
     mode?: "embedded" | "focus";
     commitQueue?: CommitItem[];
+    /** 打开后选中的文件（如从 Files 历史进入）。 */
+    selectedPath?: string | null;
     returnToRange?: NonNullable<
       import("../types").ChangeSession["returnToRange"]
     >;
@@ -201,6 +203,7 @@ export async function openCommitSession(
     {
       mode: opts?.mode ?? "focus",
       ignoreWhitespace: prevIgnore,
+      selectedPath: opts?.selectedPath,
       commitQueue: queue,
       commitQueueIndex: idx >= 0 ? idx : 0,
       returnToRange: opts?.returnToRange ?? null,
@@ -295,6 +298,7 @@ export async function openQueuedCommit(store: AppStore, delta: number) {
   await openCommitSession(store, commit, {
     mode: store.changeBrowserMode,
     commitQueue: s.commitQueue,
+    selectedPath: s.selectedPath,
     returnToRange: s.returnToRange ?? undefined,
   });
 }
