@@ -11,6 +11,7 @@ import type {
   ChangesPayload,
   BranchComparePayload,
   ChangeFileEntry,
+  CheckoutRisk,
   CherryPickResult,
   CommitItem,
   ConflictAiContext,
@@ -92,6 +93,10 @@ export const api = {
   checkoutBranch: (path: string, name: string) =>
     invoke<void>("checkout_branch", { path, name }),
 
+  /** 评估切换到目标分支是否会覆盖未提交改动。 */
+  checkoutRisk: (path: string, name: string) =>
+    invoke<CheckoutRisk>("checkout_risk", { path, name }),
+
   createBranch: (path: string, name: string, checkout: boolean, startPoint?: string | null) =>
     invoke<void>("create_branch", {
       path,
@@ -123,6 +128,20 @@ export const api = {
 
   setUpstream: (path: string, branch: string, upstream: string) =>
     invoke<void>("set_upstream", { path, branch, upstream }),
+
+  /** 为指定本地分支配置跟踪远程（无需检出）。 */
+  setBranchRemote: (
+    path: string,
+    branch: string,
+    remote: string,
+    mergeBranch?: string | null,
+  ) =>
+    invoke<void>("set_branch_remote", {
+      path,
+      branch,
+      remote,
+      mergeBranch: mergeBranch ?? null,
+    }),
 
   /** Fast-forward local branch, or fetch a remote-tracking branch. */
   updateBranch: (path: string, name: string, isRemote: boolean, fromRef?: string | null) =>
@@ -161,12 +180,14 @@ export const api = {
     limit?: number,
     gitRef?: string | null,
     extraRefs?: string[] | null,
+    ensureHashes?: string[] | null,
   ) =>
     invoke<CommitItem[]>("list_commits", {
       path,
       limit,
       gitRef: gitRef ?? null,
       extraRefs: extraRefs ?? null,
+      ensureHashes: ensureHashes ?? null,
     }),
 
   compareRefs: (path: string, head: string, refs: string[]) =>

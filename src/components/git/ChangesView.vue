@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import ChangeBrowser from "./ChangeBrowser.vue";
 import { loadWorkingTreeSession } from "../../utils/changeSession";
 import { api } from "../../api/tauri";
 import { overviewFromOpState } from "../../utils/conflictFlow";
+import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 
 const store = useAppStore();
 const message = useMessage();
@@ -37,6 +38,24 @@ async function maybeOfferOverview() {
     // ignore
   }
 }
+
+const onChangesTab = computed(
+  () =>
+    store.activeWorkspace?.mainView === "changes" &&
+    !!store.activeProject &&
+    store.changeBrowserMode !== "focus",
+);
+
+/** 切回窗口时重载当前工作区变更（侧栏摘要由 AppShell 统一 refreshAllProjects）。 */
+useAutoRefreshOnFocus(async () => {
+  try {
+    await loadWorkingTreeSession(store, {
+      includeIgnored: browserRef.value?.showIgnored ?? false,
+    });
+  } catch (e) {
+    message.error(String(e));
+  }
+}, { enabled: onChangesTab });
 
 watch(
   () => store.activeProject?.path,

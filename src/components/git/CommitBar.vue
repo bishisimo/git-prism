@@ -317,9 +317,10 @@ async function generate() {
       <NInput
         v-model:value="messageText"
         type="textarea"
-        :rows="2"
+        :autosize="{ minRows: 1, maxRows: 8 }"
         placeholder="提交说明 — 描述本次变更…"
         :disabled="!stagedCount"
+        @update:value="saveActiveDraft"
       />
     </div>
     <div class="side">
@@ -443,7 +444,7 @@ async function generate() {
 
 .commit-btn {
   flex: 1;
-  min-height: 56px;
+  min-height: 34px; /* 对齐单行 textarea，随 body 增高一起拉长 */
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -460,8 +461,10 @@ async function generate() {
   flex: 1;
 }
 
+/* 单行时紧凑；有 body 时由 autosize 增高，超出 maxRows 再滚动 */
 .commit-bar :deep(.n-input .n-input__textarea-el) {
-  min-height: 56px;
+  line-height: 1.45;
+  resize: none;
 }
 
 .commit-bar :deep(.n-dropdown-option-body__label) {

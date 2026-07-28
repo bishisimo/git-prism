@@ -1,9 +1,22 @@
 use crate::error::{AppError, AppResult};
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 pub fn run_git(cwd: &Path, args: &[&str]) -> AppResult<String> {
     run_git_ok_codes(cwd, args, &[0])
+}
+
+/// 执行可能访问远程的 git 命令；读取设置中的超时并在超时后杀掉进程。
+pub fn run_git_network(cwd: &Path, args: &[&str]) -> AppResult<String> {
+    let secs = crate::settings::load_settings()
+        .map(|s| s.git.remote_timeout_secs)
+        .unwrap_or(120)
+        .clamp(5, 600);
+    run_git_timeout(cwd, args, &[0], secs)
 }
 
 /// 执行 git；退出码落在 `ok_codes` 内视为成功（如 `git grep` 无匹配时为 1）。
@@ -17,12 +30,94 @@ pub fn run_git_ok_codes(cwd: &Path, args: &[&str], ok_codes: &[i32]) -> AppResul
         .output()
         .map_err(|e| AppError::msg(format!("无法执行 git：{e}")))?;
 
-    let code = output.status.code().unwrap_or(-1);
-    if ok_codes.contains(&code) {
-        return Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_string());
+    finish_git_output(args, ok_codes, output.status.code(), &output.stdout, &output.stderr)
+}
+
+/// 带硬超时的 git 执行：超时则 `kill` 子进程，避免远程卡住拖死 UI。
+pub fn run_git_timeout(
+    cwd: &Path,
+    args: &[&str],
+    ok_codes: &[i32],
+    timeout_secs: u64,
+) -> AppResult<String> {
+    let timeout_secs = timeout_secs.clamp(5, 600);
+    let mut child = Command::new("git")
+        .args(["--no-pager"])
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_PAGER", "cat")
+        // HTTP：长时间几乎无进度时由 git 自行中止（秒）
+        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
+        .env("GIT_HTTP_LOW_SPEED_TIME", timeout_secs.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| AppError::msg(format!("无法执行 git：{e}")))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx_out, rx_out) = mpsc::channel::<Vec<u8>>();
+    let (tx_err, rx_err) = mpsc::channel::<Vec<u8>>();
+    if let Some(mut out) = stdout {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = out.read_to_end(&mut buf);
+            let _ = tx_out.send(buf);
+        });
+    } else {
+        let _ = tx_out.send(Vec::new());
+    }
+    if let Some(mut err) = stderr {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.read_to_end(&mut buf);
+            let _ = tx_err.send(buf);
+        });
+    } else {
+        let _ = tx_err.send(Vec::new());
     }
 
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let out_buf = rx_out.recv().unwrap_or_default();
+                let err_buf = rx_err.recv().unwrap_or_default();
+                return finish_git_output(args, ok_codes, status.code(), &out_buf, &err_buf);
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let summary = args.iter().take(4).cloned().collect::<Vec<_>>().join(" ");
+                    return Err(AppError::msg(format!(
+                        "远程操作超时（{timeout_secs} 秒），已中止：git {summary}"
+                    )));
+                }
+                thread::sleep(Duration::from_millis(40));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(AppError::msg(format!("等待 git 失败：{e}")));
+            }
+        }
+    }
+}
+
+fn finish_git_output(
+    args: &[&str],
+    ok_codes: &[i32],
+    code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> AppResult<String> {
+    let code = code.unwrap_or(-1);
+    if ok_codes.contains(&code) {
+        return Ok(String::from_utf8_lossy(stdout).trim_end().to_string());
+    }
+    let stderr = String::from_utf8_lossy(stderr).trim().to_string();
     Err(AppError::msg(if stderr.is_empty() {
         format!("git {:?} 失败 (exit {code})", args)
     } else {
@@ -33,7 +128,6 @@ pub fn run_git_ok_codes(cwd: &Path, args: &[&str], ok_codes: &[i32]) -> AppResul
 /// 向 git 标准输入写入内容（如 `git apply`）。
 pub fn run_git_with_stdin(cwd: &Path, args: &[&str], stdin: &str) -> AppResult<String> {
     use std::io::Write;
-    use std::process::Stdio;
     let mut child = Command::new("git")
         .args(["--no-pager"])
         .args(args)

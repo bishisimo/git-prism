@@ -18,6 +18,8 @@ const props = defineProps<{
   mode?: "default" | "pick" | "force-with-lease" | "force";
   /** When set, push this local branch instead of HEAD. */
   branchName?: string | null;
+  /** 目标分支的上游（如 origin/feature）；不传则回退到当前检出分支摘要。 */
+  branchUpstream?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -41,7 +43,14 @@ const loadingRemotes = ref(false);
 const git = computed(() => store.settings.git);
 const project = computed(() => store.activeProject);
 const branch = computed(() => props.branchName || project.value?.branch || null);
-const hasUpstream = computed(() => !!project.value?.summary.upstream);
+
+/** 本次推送目标分支的上游：优先 props，否则当前仓库摘要。 */
+const effectiveUpstream = computed(() => {
+  if (props.branchName) return props.branchUpstream ?? null;
+  return project.value?.summary.upstream ?? null;
+});
+
+const hasUpstream = computed(() => !!effectiveUpstream.value);
 const selectedRemote = computed(() => remotes.value.find((r) => r.name === remote.value) ?? null);
 
 const remoteOptions = computed(() =>
@@ -62,7 +71,7 @@ const title = computed(() => {
 const subtitle = computed(() => {
   if (props.mode === "force") return "将覆盖远程分支历史，请确认无他人依赖该提交";
   if (props.mode === "force-with-lease") return "仅在远程未超前于你上次获取时覆盖";
-  if (props.branchName) return `推送分支 ${props.branchName}`;
+  if (props.branchName) return `推送分支 ${props.branchName}（无需切换到该分支）`;
   if (!hasUpstream.value) return "选择远程仓库，并设置当前分支上游";
   return "指定远程仓库与推送选项";
 });
@@ -71,9 +80,15 @@ const pushHint = computed(() => {
   const b = branch.value || "HEAD";
   const r = remote.value || "remote";
   if (setUpstream.value || !hasUpstream.value) return `git push -u ${r} ${b}`;
-  if (props.mode === "pick") return `git push ${r} ${b}`;
+  if (props.mode === "pick" || props.branchName) return `git push ${r} ${b}`;
   return `git push ${r}`;
 });
+
+function remoteFromUpstream(up: string | null | undefined): string | null {
+  if (!up) return null;
+  const i = up.indexOf("/");
+  return i > 0 ? up.slice(0, i) : null;
+}
 
 watch(
   () => props.show,
@@ -86,7 +101,9 @@ watch(
     loadingRemotes.value = true;
     try {
       remotes.value = await api.listRemotes(project.value.path);
+      const fromBranch = remoteFromUpstream(effectiveUpstream.value);
       const prefer =
+        (fromBranch && remotes.value.some((r) => r.name === fromBranch) ? fromBranch : null) ??
         project.value.summary.remoteShort ??
         remotes.value.find((r) => r.name === "origin")?.name ??
         remotes.value[0]?.name ??
@@ -202,9 +219,9 @@ function confirmPush() {
             <span class="meta-label">分支</span>
             <code class="meta-value">{{ branch || "—" }}</code>
           </div>
-          <div v-if="hasUpstream && mode !== 'pick'" class="meta-item">
-            <span class="meta-label">上游</span>
-            <code class="meta-value">{{ project?.summary.upstream }}</code>
+          <div v-if="effectiveUpstream" class="meta-item">
+            <span class="meta-label">跟踪远程</span>
+            <code class="meta-value">{{ effectiveUpstream }}</code>
           </div>
         </div>
 
@@ -227,7 +244,7 @@ function confirmPush() {
           <span class="field-label">选项</span>
           <div class="checks">
             <NCheckbox v-model:checked="setUpstream">
-              设为上游并推送（-u）
+              设为该分支的跟踪远程（-u）
             </NCheckbox>
             <NCheckbox v-model:checked="tags">同时推送标签</NCheckbox>
             <NCheckbox

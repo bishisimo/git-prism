@@ -1,12 +1,14 @@
 use crate::error::{AppError, AppResult};
-use crate::git_cli::{current_branch, is_git_toplevel, run_git, run_git_ok_codes, run_git_with_stdin};
+use crate::git_cli::{
+    current_branch, is_git_toplevel, run_git, run_git_network, run_git_ok_codes, run_git_with_stdin,
+};
 use crate::models::{
     AddGitignoreResult, BlameCommitInfo, BlamePayload, BlameRange, BranchInfo, ChangeFile,
-    ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictStages, GrepHit,
-    GrepPayload, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteInfo,
+    ChangeFileEntry, ChangesPayload, CheckoutRisk, CherryPickResult, CommitItem, ConflictStages,
+    GrepHit, GrepPayload, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteInfo,
     RepoOpState, TreeNode,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -1167,10 +1169,120 @@ mod track_tests {
     }
 }
 
+#[cfg(test)]
+mod compare_parse_tests {
+    use super::{parse_left_right_count, parse_left_right_hashes};
+
+    #[test]
+    fn parses_left_right_count() {
+        assert_eq!(parse_left_right_count("3\t5\n"), (3, 5));
+        assert_eq!(parse_left_right_count("0 2"), (0, 2));
+        assert_eq!(parse_left_right_count(""), (0, 0));
+    }
+
+    #[test]
+    fn parses_left_right_hashes() {
+        let raw = "<aaa\n>bbb\n<ccc\n>ddd\n";
+        let (left, right) = parse_left_right_hashes(raw, 10);
+        assert_eq!(left, vec!["aaa", "ccc"]);
+        assert_eq!(right, vec!["bbb", "ddd"]);
+    }
+
+    #[test]
+    fn respects_exclusive_hash_cap() {
+        let raw = "<a1\n<a2\n<a3\n>b1\n";
+        let (left, right) = parse_left_right_hashes(raw, 2);
+        assert_eq!(left, vec!["a1", "a2"]);
+        assert_eq!(right, vec!["b1"]);
+    }
+}
+
 pub fn checkout_branch(path: &Path, name: &str) -> AppResult<()> {
     run_git(path, &["checkout", name])?;
     invalidate_status_cache(path);
     Ok(())
+}
+
+/// 评估切换到 `target` 时是否会覆盖未提交改动（干净工作区或可随身携带的改动视为无风险）。
+pub fn checkout_risk(path: &Path, target: &str) -> AppResult<CheckoutRisk> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err(AppError::msg("目标分支不能为空"));
+    }
+
+    let status = run_git(path, &["status", "--porcelain", "-uall"])?;
+    if status.trim().is_empty() {
+        return Ok(CheckoutRisk {
+            dirty: false,
+            overwrite_files: Vec::new(),
+        });
+    }
+
+    let mut dirty_tracked: HashSet<String> = HashSet::new();
+    let mut untracked: Vec<String> = Vec::new();
+    for line in status.lines().filter(|l| !l.is_empty()) {
+        if line.len() < 4 {
+            continue;
+        }
+        let code = &line[..2];
+        let mut rest = line[3..].trim();
+        // 重命名/复制：`old -> new`，覆盖风险看新路径。
+        if let Some((_, to)) = rest.split_once(" -> ") {
+            rest = to.trim();
+        }
+        let path_str = rest.trim_matches('"').to_string();
+        if path_str.is_empty() {
+            continue;
+        }
+        if code.contains('?') {
+            untracked.push(path_str);
+        } else {
+            dirty_tracked.insert(path_str);
+        }
+    }
+
+    let changing = run_git(path, &["diff", "--name-only", "HEAD", target]).unwrap_or_default();
+    let changing: HashSet<String> = changing
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+
+    let mut overwrite: Vec<String> = dirty_tracked
+        .into_iter()
+        .filter(|p| changing.contains(p))
+        .collect();
+
+    if !untracked.is_empty() {
+        let in_target = run_git(path, &["ls-tree", "-r", "--name-only", target]).unwrap_or_default();
+        let target_files: Vec<&str> = in_target
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        for u in &untracked {
+            let is_dir = u.ends_with('/');
+            let prefix = u.trim_end_matches('/');
+            for t in &target_files {
+                let hit = if is_dir {
+                    *t == prefix || t.starts_with(&format!("{prefix}/"))
+                } else {
+                    *t == u.as_str()
+                };
+                if hit {
+                    overwrite.push((*t).to_string());
+                }
+            }
+        }
+    }
+
+    overwrite.sort();
+    overwrite.dedup();
+    Ok(CheckoutRisk {
+        dirty: true,
+        overwrite_files: overwrite,
+    })
 }
 
 pub fn create_branch(
@@ -1332,11 +1444,11 @@ fn remote_tracking_local_name(remote_ref: &str) -> AppResult<&str> {
 }
 
 pub fn fetch(path: &Path) -> AppResult<String> {
-    run_git(path, &["fetch", "--all", "--prune"])
+    run_git_network(path, &["fetch", "--all", "--prune"])
 }
 
 pub fn pull(path: &Path) -> AppResult<String> {
-    run_git(path, &["pull", "--ff-only"])
+    run_git_network(path, &["pull", "--ff-only"])
 }
 
 pub fn push(path: &Path, opts: &PushOptions) -> AppResult<String> {
@@ -1374,7 +1486,7 @@ pub fn push(path: &Path, opts: &PushOptions) -> AppResult<String> {
         return Err(AppError::msg("设置上游时必须指定 remote"));
     }
 
-    run_git(path, &args)
+    run_git_network(path, &args)
 }
 
 pub fn list_remotes(path: &Path) -> AppResult<Vec<RemoteInfo>> {
@@ -1441,6 +1553,7 @@ pub fn remote_remove(path: &Path, name: &str) -> AppResult<()> {
 }
 
 /// Set upstream for a local branch, e.g. upstream=`origin/main`.
+/// 要求本地已有对应 `refs/remotes/...` 跟踪引用。
 pub fn set_upstream(path: &Path, branch: &str, upstream: &str) -> AppResult<()> {
     let branch = branch.trim();
     let upstream = upstream.trim();
@@ -1448,6 +1561,66 @@ pub fn set_upstream(path: &Path, branch: &str, upstream: &str) -> AppResult<()> 
         return Err(AppError::msg("分支与上游不能为空"));
     }
     run_git(path, &["branch", "--set-upstream-to", upstream, branch])?;
+    invalidate_status_cache(path);
+    Ok(())
+}
+
+/// 为本地分支配置跟踪远程（不必检出；远程上分支尚未 fetch 也可写入）。
+///
+/// 写入 `branch.<name>.remote` 与 `branch.<name>.merge`，之后对该分支的
+/// `push` / `pull` / 上游显示都会走指定 remote。
+pub fn set_branch_remote(
+    path: &Path,
+    branch: &str,
+    remote: &str,
+    merge_branch: Option<&str>,
+) -> AppResult<()> {
+    let branch = branch.trim();
+    let remote = remote.trim();
+    if branch.is_empty() || remote.is_empty() {
+        return Err(AppError::msg("分支与远程名称不能为空"));
+    }
+    if branch.contains("..") || branch.starts_with('-') {
+        return Err(AppError::msg("分支名非法"));
+    }
+    if remote.contains("..") || remote.contains('/') || remote.starts_with('-') {
+        return Err(AppError::msg("远程名称非法"));
+    }
+
+    let remotes = list_remotes(path)?;
+    if !remotes.iter().any(|r| r.name == remote) {
+        return Err(AppError::msg(format!(
+            "远程不存在：{remote}（可先在「管理远程仓库」中添加）"
+        )));
+    }
+
+    run_git(
+        path,
+        &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+    )
+    .map_err(|_| AppError::msg(format!("本地分支不存在：{branch}")))?;
+
+    let merge = merge_branch
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(branch);
+    if merge.contains("..") || merge.starts_with('-') {
+        return Err(AppError::msg("远程分支名非法"));
+    }
+    let merge_ref = if merge.starts_with("refs/") {
+        merge.to_string()
+    } else {
+        format!("refs/heads/{merge}")
+    };
+
+    run_git(
+        path,
+        &["config", &format!("branch.{branch}.remote"), remote],
+    )?;
+    run_git(
+        path,
+        &["config", &format!("branch.{branch}.merge"), &merge_ref],
+    )?;
     invalidate_status_cache(path);
     Ok(())
 }
@@ -1478,7 +1651,7 @@ pub fn update_branch(
     let (remote, remote_branch) = split_remote_ref(&source)?;
 
     // 先刷新远程跟踪分支（各 worktree 共享 refs）；限定单分支且跳过 tags，避免整仓拉取卡顿
-    run_git(path, &["fetch", "--no-tags", remote, remote_branch]).map_err(|e| {
+    run_git_network(path, &["fetch", "--no-tags", remote, remote_branch]).map_err(|e| {
         AppError::msg(format!("fetch {remote}/{remote_branch} 失败：{e}"))
     })?;
 
@@ -1546,7 +1719,7 @@ fn resolve_update_source(path: &Path, name: &str, from_ref: Option<&str>) -> App
 
 fn fetch_remote_tracking(path: &Path, remote_ref: &str) -> AppResult<String> {
     let (remote, remote_branch) = split_remote_ref(remote_ref)?;
-    run_git(path, &["fetch", "--no-tags", remote, remote_branch]).map_err(|e| {
+    run_git_network(path, &["fetch", "--no-tags", remote, remote_branch]).map_err(|e| {
         AppError::msg(format!("拉取 {remote_ref} 失败：{e}"))
     })?;
     Ok(format!("已更新远程跟踪分支 {remote_ref}"))
@@ -1822,18 +1995,43 @@ fn is_ancestor_of_head(path: &Path, hash: &str) -> AppResult<bool> {
     }
 }
 
+/// 单条 `git log --format` 记录的分隔格式（subject/author 可含制表符）。
+const COMMIT_LOG_FMT: &str = "%H%x1f%h%x1f%s%x1f%an%x1f%ar%x1f%P";
+
+fn parse_commit_log_line(line: &str) -> Option<CommitItem> {
+    let parts: Vec<&str> = line.split('\u{1f}').collect();
+    if parts.len() < 5 {
+        return None;
+    }
+    let parents = if parts.len() >= 6 && !parts[5].is_empty() {
+        parts[5]
+            .split_whitespace()
+            .map(|s| s.to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some(CommitItem {
+        hash: parts[0].into(),
+        short_hash: parts[1].into(),
+        subject: parts[2].into(),
+        author: parts[3].into(),
+        relative_time: parts[4].into(),
+        parents,
+    })
+}
+
 /// 列出提交历史。`git_ref` 为主线；`extra_refs` 为对比分支，一并纳入 `git log` 以便图中出现各 tip。
+/// `ensure_hashes`：若某哈希不在结果中（如深分叉的 merge-base），追加单条 log，保证锚点可见。
 pub fn list_commits(
     path: &Path,
     limit: usize,
     git_ref: Option<&str>,
     extra_refs: &[String],
+    ensure_hashes: &[String],
 ) -> AppResult<Vec<CommitItem>> {
-    // Record separator avoids breaking when subject/author contain tabs.
-    // parents (`%P`) are space-separated full hashes.
-    let fmt = "%H%x1f%h%x1f%s%x1f%an%x1f%ar%x1f%P";
     let limit_arg = format!("-n{limit}");
-    let format_arg = format!("--format={fmt}");
+    let format_arg = format!("--format={COMMIT_LOG_FMT}");
 
     let mut owned: Vec<String> = Vec::new();
     if let Some(r) = git_ref.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1862,34 +2060,41 @@ pub fn list_commits(
         run_git(path, &args)?
     };
     let mut items = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for line in output.lines() {
-        let parts: Vec<&str> = line.split('\u{1f}').collect();
-        if parts.len() < 5 {
+        if let Some(item) = parse_commit_log_line(line) {
+            seen.insert(item.hash.clone());
+            items.push(item);
+        }
+    }
+
+    for raw in ensure_hashes {
+        let hash = raw.trim();
+        if hash.is_empty() || seen.contains(hash) {
             continue;
         }
-        let parents = if parts.len() >= 6 && !parts[5].is_empty() {
-            parts[5]
-                .split_whitespace()
-                .map(|s| s.to_string())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        items.push(CommitItem {
-            hash: parts[0].into(),
-            short_hash: parts[1].into(),
-            subject: parts[2].into(),
-            author: parts[3].into(),
-            relative_time: parts[4].into(),
-            parents,
-        });
+        let one = format!("--format={COMMIT_LOG_FMT}");
+        match run_git(path, &["log", "-n1", &one, hash, "--"]) {
+            Ok(out) => {
+                if let Some(line) = out.lines().next() {
+                    if let Some(item) = parse_commit_log_line(line) {
+                        seen.insert(item.hash.clone());
+                        items.push(item);
+                    }
+                }
+            }
+            Err(_) => continue,
+        }
     }
+
     Ok(items)
 }
 
 const MAX_COMPARE_REFS: usize = 5;
+/// 单侧独有提交哈希上限，足够覆盖列表窗口着色。
+const MAX_EXCLUSIVE_HASHES: usize = 300;
 
-/// 解析当前分支相对各对比分支的 ahead/behind，并返回 tip 哈希供图上标注。
+/// 解析当前分支相对各对比分支的 tip / ahead / behind / merge-base / 独有提交集。
 pub fn compare_refs(
     path: &Path,
     head: &str,
@@ -1927,11 +2132,25 @@ pub fn compare_refs(
             Ok(s) => parse_left_right_count(&s),
             Err(_) => (0, 0),
         };
+        let merge_base = run_git(path, &["merge-base", head, name])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let (behind_hashes, ahead_hashes) = match run_git(
+            path,
+            &["rev-list", "--left-right", &range],
+        ) {
+            Ok(s) => parse_left_right_hashes(&s, MAX_EXCLUSIVE_HASHES),
+            Err(_) => (Vec::new(), Vec::new()),
+        };
         refs.push(crate::models::CompareRefInfo {
             name: name.to_string(),
             tip,
             ahead,
             behind,
+            merge_base,
+            ahead_hashes,
+            behind_hashes,
         });
     }
 
@@ -1949,6 +2168,29 @@ fn parse_left_right_count(raw: &str) -> (u32, u32) {
         .next()
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(0);
+    (left, right)
+}
+
+/// 解析 `rev-list --left-right A...B`：`<` = 仅 A（behind），`>` = 仅 B（ahead）。
+fn parse_left_right_hashes(raw: &str, cap: usize) -> (Vec<String>, Vec<String>) {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (mark, hash) = line.split_at(1);
+        let hash = hash.trim();
+        if hash.is_empty() {
+            continue;
+        }
+        match mark {
+            "<" if left.len() < cap => left.push(hash.to_string()),
+            ">" if right.len() < cap => right.push(hash.to_string()),
+            _ => {}
+        }
+    }
     (left, right)
 }
 

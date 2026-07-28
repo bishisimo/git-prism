@@ -10,6 +10,7 @@ import ChangeBrowser from "../git/ChangeBrowser.vue";
 import ConflictOverviewModal from "../git/ConflictOverviewModal.vue";
 import { NSpin } from "naive-ui";
 import { loadWorkingTreeSession } from "../../utils/changeSession";
+import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 
 const store = useAppStore();
 
@@ -22,6 +23,37 @@ const focusWorkingChrome = computed(() => {
   return k === "workingTree" || k === "conflict";
 });
 
+const workspaceOpen = computed(
+  () => !!store.activeWorkspace && !store.blueprintsPageOpen,
+);
+
+/**
+ * 切回窗口时刷新侧栏全部项目摘要（dirty / ahead / behind），
+ * Focus 工作区模式下同步重载当前变更列表。
+ */
+async function onWindowFocused() {
+  if (!workspaceOpen.value) return;
+  try {
+    await store.refreshAllProjects();
+    if (appFocus.value && focusWorkingChrome.value) {
+      await loadWorkingTreeSession(store);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+useAutoRefreshOnFocus(() => onWindowFocused(), {
+  enabled: workspaceOpen,
+});
+
+/** AppShell 收到 close 时 session 多半已关；仅兜底退出 focus。 */
+function onBrowserClose() {
+  if (store.changeBrowserMode === "focus") {
+    store.setChangeBrowserMode("embedded");
+  }
+}
+
 async function onFocusRefreshed() {
   const kind = store.changeSession?.source.kind;
   if (kind === "workingTree" || kind === "conflict") {
@@ -31,13 +63,6 @@ async function onFocusRefreshed() {
     } catch {
       // ignore
     }
-  }
-}
-
-/** AppShell 收到 close 时 session 多半已关；仅兜底退出 focus。 */
-function onBrowserClose() {
-  if (store.changeBrowserMode === "focus") {
-    store.setChangeBrowserMode("embedded");
   }
 }
 </script>

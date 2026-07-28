@@ -24,6 +24,12 @@ export interface GraphRow {
 /** Soft cap so dense histories stay readable in the list gutter. */
 export const MAX_GRAPH_LANES = 10;
 
+/** Tip → preferred lane so compare branches keep stable columns. */
+export interface GraphTipHint {
+  hash: string;
+  preferLane: number;
+}
+
 function normalizeParents(parents: unknown): string[] {
   if (Array.isArray(parents)) {
     return parents.filter((p): p is string => typeof p === "string" && p.length > 0);
@@ -42,9 +48,25 @@ function findFreeLane(active: (string | null)[]): number {
   return active.findIndex((h) => h === null);
 }
 
-function allocateLane(active: (string | null)[], hash: string): number {
+function allocateLane(
+  active: (string | null)[],
+  hash: string,
+  preferLane?: number,
+): number {
   const existing = findLane(active, hash);
   if (existing !== -1) return existing;
+
+  if (
+    preferLane !== undefined &&
+    preferLane >= 0 &&
+    preferLane < MAX_GRAPH_LANES
+  ) {
+    while (active.length <= preferLane) active.push(null);
+    if (active[preferLane] === null) {
+      active[preferLane] = hash;
+      return preferLane;
+    }
+  }
 
   const free = findFreeLane(active);
   if (free !== -1) {
@@ -73,14 +95,25 @@ function trimTrailingNulls(active: (string | null)[]) {
  * Assigns lanes and edges for a newest-first commit list using parent hashes.
  * First parent continues the current lane; additional parents open new lanes
  * (merge forks). Pass-through lanes keep vertical continuity between rows.
+ * Optional tip hints pin compare/main tips to stable columns when free.
  */
-export function layoutCommitGraph(commits: GraphCommit[]): GraphRow[] {
+export function layoutCommitGraph(
+  commits: GraphCommit[],
+  tips?: GraphTipHint[],
+): GraphRow[] {
+  const preferByHash = new Map<string, number>();
+  if (tips) {
+    for (const t of tips) {
+      if (t.hash && t.preferLane >= 0) preferByHash.set(t.hash, t.preferLane);
+    }
+  }
+
   const active: (string | null)[] = [];
   const rows: GraphRow[] = [];
 
   for (const commit of commits) {
     if (!commit?.hash) continue;
-    const lane = allocateLane(active, commit.hash);
+    const lane = allocateLane(active, commit.hash, preferByHash.get(commit.hash));
     const parents = normalizeParents(commit.parents);
 
     const next: (string | null)[] = active.map((h) => (h === commit.hash ? null : h));

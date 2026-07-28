@@ -31,6 +31,35 @@
   --mono: "JetBrains Mono", ui-monospace, monospace;
   --radius: 5px;
   --sidebar-w: 268px;
+
+  /*
+   * 提交图色槽（白底高对比、色相均匀错开；0 = 品牌主线）
+   * 顺序：teal · blue · amber · violet · rose · indigo · coral · lime · fuchsia · sky
+   */
+  --graph-0: #0f8f8a;
+  --graph-0-soft: #d8f3f1;
+  --graph-1: #1a6fd4;
+  --graph-1-soft: #dceafb;
+  --graph-2: #d48900;
+  --graph-2-soft: #fef0d2;
+  --graph-3: #7c3bed;
+  --graph-3-soft: #ebe4ff;
+  --graph-4: #e11d6a;
+  --graph-4-soft: #fce0eb;
+  --graph-5: #3b46d4;
+  --graph-5-soft: #e0e3fc;
+  --graph-6: #e04e2a;
+  --graph-6-soft: #fce4dc;
+  --graph-7: #5b8f14;
+  --graph-7-soft: #e8f2d4;
+  --graph-8: #c026d3;
+  --graph-8-soft: #f7dffb;
+  --graph-9: #0284c7;
+  --graph-9-soft: #d7effa;
+  --graph-shared: #94a3b0;
+  --graph-shared-soft: #eef1f4;
+  --graph-base: #5c6b7a;
+  --graph-base-soft: #e6eaee;
 }
 
 *,

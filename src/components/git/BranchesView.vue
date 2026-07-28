@@ -45,7 +45,18 @@ import {
   flatBranchNodes,
   type BranchNode,
 } from "../../utils/branchTree";
-import { layoutCommitGraph, type GraphRow } from "../../utils/commitGraph";
+import {
+  layoutCommitGraph,
+  type GraphRow,
+  type GraphTipHint,
+} from "../../utils/commitGraph";
+import {
+  compareSlotToneId,
+  laneToneId,
+  toneCssVar,
+  toneSoftCssVar,
+  type GraphToneId,
+} from "../../utils/graphTones";
 import { useDragWidth } from "../../composables/useDragWidth";
 import { openCommitSession, openRangeSession, loadWorkingTreeSession } from "../../utils/changeSession";
 import { presentConflictPause } from "../../utils/conflictFlow";
@@ -136,8 +147,12 @@ const remotesShow = ref(false);
 const pushShow = ref(false);
 const pushMode = ref<"default" | "pick">("pick");
 const pushBranch = ref<string | null>(null);
+const pushBranchUpstream = ref<string | null>(null);
 const setUpstreamShow = ref(false);
-const upstreamTarget = ref<string | null>(null);
+const trackRemoteName = ref<string | null>(null);
+const trackRemoteBranch = ref("");
+const remoteRepoOptions = ref<{ label: string; value: string }[]>([]);
+const loadingTrackRemotes = ref(false);
 const updateFromShow = ref(false);
 const updateFromTarget = ref<string | null>(null);
 const updating = ref(false);
@@ -240,15 +255,33 @@ const addCompareOptions = computed(() => {
     }));
 });
 
-const compareSummaryParts = computed(() =>
-  compareInfos.value.map((r) => {
-    const bits: string[] = [];
-    if (r.ahead) bits.push(`↑${r.ahead}`);
-    if (r.behind) bits.push(`↓${r.behind}`);
-    if (!bits.length) bits.push("齐平");
-    return `vs ${r.name} ${bits.join(" ")}`;
-  }),
-);
+/** 提交相对对比的归属：主线独有 / 某对比分支独有 / 分叉点 / 共有。 */
+type CommitSide =
+  | { kind: "head" }
+  | { kind: "compare"; name: string }
+  | { kind: "base" }
+  | { kind: "shared" };
+
+function shortHash(hash: string | null | undefined): string {
+  if (!hash) return "";
+  return hash.length > 7 ? hash.slice(0, 7) : hash;
+}
+
+function compareChipBits(r: CompareRefInfo): string {
+  const bits: string[] = [];
+  if (r.ahead) bits.push(`↑${r.ahead}`);
+  if (r.behind) bits.push(`↓${r.behind}`);
+  if (!bits.length) bits.push("齐平");
+  return bits.join(" ");
+}
+
+function compareChipTitle(r: CompareRefInfo): string {
+  const rel = compareChipBits(r);
+  const base = r.mergeBase ? ` · 分叉于 ${shortHash(r.mergeBase)}` : "";
+  return `vs ${r.name}：${rel}${base} · 点击查看总和变更`;
+}
+
+const comparing = computed(() => compareInfos.value.length > 0);
 
 /** tip 哈希 → 落在该提交上的分支名（主线 + 对比）。 */
 const tipLabelMap = computed(() => {
@@ -268,13 +301,108 @@ function tipLabelsFor(hash: string): string[] {
   return tipLabelMap.value.get(hash) ?? [];
 }
 
-/** 对比分支着色：主线用 accent，其余按名称稳定轮换。 */
-function tipToneClass(name: string): string {
-  if (name === selected.value?.name) return "tone-current";
-  const palette = ["tone-a", "tone-b", "tone-c", "tone-d", "tone-e"];
-  let h = 0;
-  for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return palette[h % palette.length]!;
+const mergeBaseSet = computed(() => {
+  const set = new Set<string>();
+  for (const r of compareInfos.value) {
+    if (r.mergeBase) set.add(r.mergeBase);
+  }
+  return set;
+});
+
+function isMergeBase(hash: string): boolean {
+  return mergeBaseSet.value.has(hash);
+}
+
+/** 主线 tone-0；对比分支按加入顺序占 tone-1..，与 lane 对齐。 */
+function tipToneId(name: string): GraphToneId {
+  if (name === selected.value?.name) return "tone-0";
+  const idx = compareInfos.value.findIndex((r) => r.name === name);
+  if (idx >= 0) return compareSlotToneId(idx);
+  return "tone-shared";
+}
+
+/** 独有提交集：ahead → 主线；behind → 对应对比分支名。 */
+const exclusiveMaps = computed(() => {
+  const ahead = new Set<string>();
+  const behind = new Map<string, string>();
+  for (const r of compareInfos.value) {
+    for (const h of r.aheadHashes ?? []) ahead.add(h);
+    for (const h of r.behindHashes ?? []) {
+      if (!behind.has(h)) behind.set(h, r.name);
+    }
+  }
+  return { ahead, behind };
+});
+
+function sideFor(hash: string): CommitSide {
+  if (!compareInfos.value.length) return { kind: "head" };
+  if (mergeBaseSet.value.has(hash)) return { kind: "base" };
+  const cmp = exclusiveMaps.value.behind.get(hash);
+  if (cmp) return { kind: "compare", name: cmp };
+  if (exclusiveMaps.value.ahead.has(hash)) return { kind: "head" };
+  return { kind: "shared" };
+}
+
+function sideToneId(side: CommitSide): GraphToneId {
+  if (side.kind === "head") return "tone-0";
+  if (side.kind === "compare") return tipToneId(side.name);
+  if (side.kind === "base") return "tone-base";
+  return "tone-shared";
+}
+
+/** 节点色：无对比按 lane；对比按归属。 */
+function nodeToneId(lane: number, side: CommitSide): GraphToneId {
+  if (!comparing.value) return laneToneId(lane);
+  return sideToneId(side);
+}
+
+function toneStyle(tone: GraphToneId): Record<string, string> {
+  return {
+    "--g": toneCssVar(tone),
+    "--g-soft": toneSoftCssVar(tone),
+  };
+}
+
+/** 主线 tip → lane 0；各对比 tip → lane 1..n。 */
+const graphTipHints = computed((): GraphTipHint[] => {
+  const hints: GraphTipHint[] = [];
+  if (headTip.value) hints.push({ hash: headTip.value, preferLane: 0 });
+  compareInfos.value.forEach((r, i) => {
+    if (r.tip) hints.push({ hash: r.tip, preferLane: Math.min(i + 1, 9) });
+  });
+  return hints;
+});
+
+/** 对比模式：lane → tip 色槽（穿行边）。 */
+const laneToneByLane = computed(() => {
+  const map = new Map<number, GraphToneId>();
+  if (!comparing.value) return map;
+  map.set(0, "tone-0");
+  compareInfos.value.forEach((_, i) => {
+    map.set(Math.min(i + 1, 9), compareSlotToneId(i));
+  });
+  return map;
+});
+
+/**
+ * 边着色：
+ * - 无对比：按 fromLane 色槽
+ * - 对比·共有/分叉点：中性
+ * - 对比·独有：自身边跟归属；穿行边跟 lane tip
+ */
+function edgeToneId(
+  fromLane: number,
+  toLane: number,
+  commitLane: number,
+  side: CommitSide,
+): GraphToneId {
+  if (!comparing.value) return laneToneId(fromLane);
+  if (side.kind === "shared") return "tone-shared";
+  if (side.kind === "base") return "tone-base";
+  if (fromLane === commitLane || toLane === commitLane) {
+    return sideToneId(side);
+  }
+  return laneToneByLane.value.get(fromLane) ?? laneToneId(fromLane);
 }
 
 const graphRows = computed(() => {
@@ -284,6 +412,7 @@ const graphRows = computed(() => {
         hash: c.hash,
         parents: c.parents ?? [],
       })),
+      graphTipHints.value,
     );
   } catch {
     return [] as GraphRow[];
@@ -292,15 +421,29 @@ const graphRows = computed(() => {
 
 const commitRows = computed(() => {
   const byHash = new Map(graphRows.value.map((row) => [row.hash, row]));
-  return commits.value.map((commit) => ({
-    commit,
-    graph: byHash.get(commit.hash) ?? {
+  return commits.value.map((commit) => {
+    const side = sideFor(commit.hash);
+    const graph = byHash.get(commit.hash) ?? {
       hash: commit.hash,
       lane: 0,
       laneCount: 1,
       edges: [] as GraphRow["edges"],
-    },
-  }));
+    };
+    const sideTone = sideToneId(side);
+    const nodeTone = nodeToneId(graph.lane, side);
+    return {
+      commit,
+      side,
+      sideTone,
+      nodeTone,
+      rowTone: comparing.value ? sideTone : nodeTone,
+      graph,
+      edges: graph.edges.map((e) => ({
+        ...e,
+        tone: edgeToneId(e.fromLane, e.toLane, graph.lane, side),
+      })),
+    };
+  });
 });
 
 const graphWidth = computed(() => {
@@ -319,6 +462,13 @@ function edgePoints(fromLane: number, toLane: number): string {
   const x2 = laneX(toLane);
   const mid = ROW_H / 2;
   return `${x1},0 ${x1},${mid} ${x2},${mid} ${x2},${ROW_H}`;
+}
+
+/** merge-base 菱形节点；`r` 可覆盖默认半径以画外圈。 */
+function baseDiamondPoints(lane: number, r = DOT_R + 2.25): string {
+  const cx = laneX(lane);
+  const cy = ROW_H / 2;
+  return `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`;
 }
 
 const pickedSet = computed(() => new Set(pickedHashes.value));
@@ -654,7 +804,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
   if (!branch.isCurrent) {
     opts.push(
       menuItem({
-        label: "切换到此分支…",
+        label: "切换到此分支",
         key: "checkout",
         icon: ArrowForwardOutline,
         tone: "accent",
@@ -736,17 +886,16 @@ const menuOptions = computed<DropdownOption[]>(() => {
   if (branch.upstream) {
     opts.push(
       menuItem({
-        label: `上游：${branch.upstream}`,
-        key: "upstream-info",
+        label: `更改跟踪远程… · ${branch.upstream}`,
+        key: "set-upstream",
         icon: LinkOutline,
-        tone: "faint",
-        disabled: true,
+        tone: "info",
       }),
     );
   } else {
     opts.push(
       menuItem({
-        label: "设置上游…",
+        label: "设置跟踪远程…",
         key: "set-upstream",
         icon: LinkOutline,
         tone: "info",
@@ -799,10 +948,36 @@ async function loadHistory(branchName: string) {
     .getCompareBranches(project.repoKey)
     .filter((n) => n && n !== branchName)
     .slice(0, MAX_COMPARE);
+
+  let ensureHashes: string[] = [];
   try {
+    if (extras.length) {
+      try {
+        const cmp = await api.compareRefs(project.path, branchName, extras);
+        if (seq !== historyReqId) return;
+        headTip.value = cmp.headTip;
+        compareInfos.value = cmp.refs;
+        const valid = new Set(cmp.refs.map((r) => r.name));
+        const pruned = extras.filter((n) => valid.has(n));
+        if (pruned.length !== extras.length) {
+          await store.setCompareBranches(project.repoKey, pruned);
+        }
+        ensureHashes = cmp.refs
+          .map((r) => r.mergeBase)
+          .filter((h): h is string => !!h);
+      } catch {
+        if (seq !== historyReqId) return;
+        headTip.value = null;
+        compareInfos.value = [];
+      }
+    } else {
+      headTip.value = null;
+      compareInfos.value = [];
+    }
+
     // 仅轻量 log，不预拉 show/patch；超时避免一直转圈
     const rows = await Promise.race([
-      api.listCommits(project.path, 80, branchName, extras),
+      api.listCommits(project.path, 80, branchName, extras, ensureHashes),
       new Promise<never>((_, reject) => {
         window.setTimeout(() => reject(new Error("加载提交超时，请重试")), 20_000);
       }),
@@ -818,20 +993,15 @@ async function loadHistory(branchName: string) {
       return { ...c, parents };
     });
 
-    try {
-      const cmp = await api.compareRefs(project.path, branchName, extras);
-      if (seq !== historyReqId) return;
-      headTip.value = cmp.headTip;
-      compareInfos.value = cmp.refs;
-      const valid = new Set(cmp.refs.map((r) => r.name));
-      const pruned = extras.filter((n) => valid.has(n));
-      if (pruned.length !== extras.length) {
-        await store.setCompareBranches(project.repoKey, pruned);
+    // 无对比时仍解析主线 tip，供 tip 标签使用
+    if (!extras.length) {
+      try {
+        const cmp = await api.compareRefs(project.path, branchName, []);
+        if (seq !== historyReqId) return;
+        headTip.value = cmp.headTip;
+      } catch {
+        /* tip 标签可选 */
       }
-    } catch {
-      if (seq !== historyReqId) return;
-      headTip.value = null;
-      compareInfos.value = [];
     }
   } catch (e) {
     if (seq !== historyReqId) return;
@@ -993,11 +1163,11 @@ function onMenuSelect(key: string | number) {
   if (key === "push") {
     pushMode.value = "pick";
     pushBranch.value = branch.name;
+    pushBranchUpstream.value = branch.upstream;
     pushShow.value = true;
   }
   if (key === "set-upstream") {
-    upstreamTarget.value = remoteBranchOptions.value[0]?.value ?? null;
-    setUpstreamShow.value = true;
+    void openTrackRemoteModal(branch);
   }
   if (key === "use-as-upstream") {
     void setUpstreamFromRemote(branch.name);
@@ -1085,18 +1255,69 @@ async function setUpstreamFromRemote(remoteRef: string) {
   }
 }
 
-async function confirmSetUpstream() {
+async function openTrackRemoteModal(branch: BranchInfo) {
   const project = store.activeProject;
-  const branch = menuBranch.value;
-  if (!project || !branch || !upstreamTarget.value) return;
+  if (!project) return;
+  loadingTrackRemotes.value = true;
   try {
-    await api.setUpstream(project.path, branch.name, upstreamTarget.value);
-    message.success(`已设置上游 ${upstreamTarget.value}`);
-    setUpstreamShow.value = false;
-    await reload();
-    await store.refreshActiveProject();
+    const remotes = await api.listRemotes(project.path);
+    remoteRepoOptions.value = remotes.map((r) => ({
+      label: r.name,
+      value: r.name,
+    }));
+    const up = branch.upstream;
+    if (up && up.includes("/")) {
+      const slash = up.indexOf("/");
+      trackRemoteName.value = up.slice(0, slash);
+      trackRemoteBranch.value = up.slice(slash + 1);
+    } else {
+      trackRemoteName.value =
+        remotes.find((r) => r.name === "origin")?.name ?? remotes[0]?.name ?? null;
+      trackRemoteBranch.value = branch.name;
+    }
+    if (
+      trackRemoteName.value &&
+      !remoteRepoOptions.value.some((o) => o.value === trackRemoteName.value)
+    ) {
+      trackRemoteName.value = remoteRepoOptions.value[0]?.value ?? null;
+    }
+    setUpstreamShow.value = true;
   } catch (e) {
     message.error(String(e));
+  } finally {
+    loadingTrackRemotes.value = false;
+  }
+}
+
+async function confirmSetUpstream(): Promise<boolean> {
+  const project = store.activeProject;
+  const branch = menuBranch.value;
+  const remote = trackRemoteName.value?.trim();
+  const mergeBranch = trackRemoteBranch.value.trim() || branch?.name;
+  if (!project || !branch || !remote || !mergeBranch) {
+    message.warning("请选择远程并填写远程分支名");
+    return false;
+  }
+  const nextUp = `${remote}/${mergeBranch}`;
+  if (branch.upstream === nextUp) {
+    setUpstreamShow.value = false;
+    return true;
+  }
+  const changing = !!branch.upstream;
+  try {
+    await api.setBranchRemote(project.path, branch.name, remote, mergeBranch);
+    message.success(
+      changing
+        ? `已将 ${branch.name} 的跟踪远程改为 ${nextUp}`
+        : `已为 ${branch.name} 设置跟踪远程 ${nextUp}`,
+    );
+    setUpstreamShow.value = false;
+    await softRefreshBranches();
+    await store.refreshActiveProject();
+    return true;
+  } catch (e) {
+    message.error(String(e));
+    return false;
   }
 }
 
@@ -1151,25 +1372,45 @@ async function refreshBranchList(opts: { resetCollapse: boolean }) {
   }
 }
 
-function checkout(name: string) {
-  dialog.warning({
-    title: "切换分支",
-    content: `确定切换到「${name}」？未提交的改动可能导致冲突或丢失。`,
-    positiveText: "切换",
-    negativeText: "取消",
-    onPositiveClick: async () => {
-      const project = store.activeProject;
-      if (!project) return;
-      try {
-        await api.checkoutBranch(project.path, name);
-        message.success(`已切换到 ${name}`);
-        await reload();
-        await store.refreshActiveProject();
-      } catch (e) {
-        message.error(String(e));
-      }
-    },
-  });
+async function doCheckout(name: string) {
+  const project = store.activeProject;
+  if (!project) return;
+  try {
+    await api.checkoutBranch(project.path, name);
+    message.success(`已切换到 ${name}`);
+    await reload();
+    await store.refreshActiveProject();
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+async function checkout(name: string) {
+  const project = store.activeProject;
+  if (!project) return;
+  try {
+    const risk = await api.checkoutRisk(project.path, name);
+    if (risk.overwriteFiles.length === 0) {
+      await doCheckout(name);
+      return;
+    }
+    const preview = risk.overwriteFiles.slice(0, 8).join("\n");
+    const more =
+      risk.overwriteFiles.length > 8
+        ? `\n…另有 ${risk.overwriteFiles.length - 8} 个文件`
+        : "";
+    dialog.warning({
+      title: "切换分支有丢失风险",
+      content: `以下未提交改动会被「${name}」覆盖：\n${preview}${more}\n\n请先提交或贮藏后再切换。`,
+      positiveText: "仍要切换",
+      negativeText: "取消",
+      onPositiveClick: () => {
+        void doCheckout(name);
+      },
+    });
+  } catch (e) {
+    message.error(String(e));
+  }
 }
 
 async function create() {
@@ -1377,16 +1618,24 @@ watch(
           <span v-else class="head-hint">单击查看详情 · 右键查看变更 · ⌘/Ctrl 多选 · Shift 范围</span>
         </div>
         <div v-if="selected" class="compare-row">
+          <span class="compare-label">对比</span>
           <span
             v-for="r in compareInfos"
             :key="r.name"
             class="compare-chip"
-            :class="tipToneClass(r.name)"
-            :title="`vs ${r.name}：↑${r.ahead} ↓${r.behind} · 点击查看总和变更`"
+            :class="{ even: !r.ahead && !r.behind }"
+            :style="toneStyle(tipToneId(r.name))"
+            :title="compareChipTitle(r)"
             role="button"
             @click="openRangeAgainst(r.name)"
           >
             <span class="chip-name">{{ r.name }}</span>
+            <span class="chip-stats" aria-hidden="true">
+              <span v-if="r.ahead" class="stat ahead">↑{{ r.ahead }}</span>
+              <span v-if="r.behind" class="stat behind">↓{{ r.behind }}</span>
+              <span v-if="!r.ahead && !r.behind" class="stat even">齐平</span>
+            </span>
+            <span v-if="r.mergeBase" class="chip-base">{{ shortHash(r.mergeBase) }}</span>
             <button
               type="button"
               class="chip-x"
@@ -1406,8 +1655,18 @@ watch(
           >
             +
           </NButton>
-          <span v-if="compareSummaryParts.length" class="compare-summary">
-            {{ compareSummaryParts.join(" · ") }}
+          <span v-if="comparing" class="compare-legend" aria-hidden="true">
+            <span class="leg" :style="toneStyle('tone-0')">本分支</span>
+            <span
+              v-for="r in compareInfos"
+              :key="`leg-${r.name}`"
+              class="leg"
+              :style="toneStyle(tipToneId(r.name))"
+            >
+              {{ r.name }}
+            </span>
+            <span class="leg" :style="toneStyle('tone-shared')">共有</span>
+            <span class="leg leg-base" :style="toneStyle('tone-base')">分叉点</span>
           </span>
         </div>
       </div>
@@ -1415,7 +1674,7 @@ watch(
         <div v-if="historyLoading" class="history-loading">加载提交…</div>
         <div v-else class="commit-list">
             <button
-              v-for="({ commit: c, graph }, index) in commitRows"
+              v-for="({ commit: c, graph, side, sideTone, nodeTone, edges }, index) in commitRows"
               :key="c.hash"
               type="button"
               class="commit-row"
@@ -1423,11 +1682,27 @@ watch(
                 active: activeCommitHash === c.hash,
                 picked: isPicked(c.hash),
                 'has-tips': tipLabelsFor(c.hash).length > 0,
+                'is-base': side.kind === 'base',
+                'is-exclusive': side.kind === 'head' || side.kind === 'compare',
+                'is-shared': comparing && side.kind === 'shared',
+                comparing,
               }"
+              :style="
+                comparing && (side.kind === 'head' || side.kind === 'compare')
+                  ? toneStyle(sideTone)
+                  : undefined
+              "
               :title="c.subject"
               @click="onCommitClick(c, index, $event)"
               @contextmenu="onCommitContext(c, index, $event)"
             >
+              <span
+                class="side-bar"
+                :class="{
+                  on: comparing && (side.kind === 'head' || side.kind === 'compare'),
+                }"
+                aria-hidden="true"
+              />
               <span class="graph" :style="{ width: `${graphWidth}px` }">
                 <svg
                   class="graph-svg"
@@ -1437,28 +1712,58 @@ watch(
                   aria-hidden="true"
                 >
                   <polyline
-                    v-for="(e, i) in graph.edges"
+                    v-for="(e, i) in edges"
                     :key="`${c.hash}-e-${i}`"
                     class="graph-edge"
+                    :style="toneStyle(e.tone)"
                     fill="none"
                     :points="edgePoints(e.fromLane, e.toLane)"
                   />
-                  <circle
-                    class="graph-dot"
-                    :class="{ tip: tipLabelsFor(c.hash).length > 0 }"
-                    :cx="laneX(graph.lane)"
-                    :cy="ROW_H / 2"
-                    :r="tipLabelsFor(c.hash).length ? DOT_R + 1 : DOT_R"
-                  />
+                  <template v-if="isMergeBase(c.hash)">
+                    <polygon
+                      class="graph-base-halo"
+                      :points="baseDiamondPoints(graph.lane, DOT_R + 3.5)"
+                    />
+                    <polygon
+                      class="graph-base"
+                      :points="baseDiamondPoints(graph.lane)"
+                    />
+                  </template>
+                  <template v-else>
+                    <circle
+                      v-if="tipLabelsFor(c.hash).length"
+                      class="graph-tip-ring"
+                      :style="toneStyle(nodeTone)"
+                      :cx="laneX(graph.lane)"
+                      :cy="ROW_H / 2"
+                      :r="DOT_R + 3"
+                    />
+                    <circle
+                      class="graph-dot"
+                      :class="{ tip: tipLabelsFor(c.hash).length > 0 }"
+                      :style="toneStyle(nodeTone)"
+                      :cx="laneX(graph.lane)"
+                      :cy="ROW_H / 2"
+                      :r="tipLabelsFor(c.hash).length ? DOT_R + 1.25 : DOT_R"
+                    />
+                  </template>
                 </svg>
               </span>
               <span class="hash">{{ c.shortHash }}</span>
               <span class="tip-tags">
                 <span
+                  v-if="isMergeBase(c.hash)"
+                  class="tip-tag tip-base"
+                  :style="toneStyle('tone-base')"
+                  title="分叉点（merge-base）"
+                >
+                  分叉点
+                </span>
+                <span
                   v-for="t in tipLabelsFor(c.hash)"
                   :key="t"
                   class="tip-tag"
-                  :class="tipToneClass(t)"
+                  :style="toneStyle(tipToneId(t))"
                 >
                   {{ t }}
                 </span>
@@ -1518,6 +1823,7 @@ watch(
       v-model:show="pushShow"
       :mode="pushMode"
       :branch-name="pushBranch"
+      :branch-upstream="pushBranchUpstream"
       @done="reload"
     />
 
@@ -1587,22 +1893,54 @@ watch(
     <NModal
       v-model:show="setUpstreamShow"
       preset="dialog"
-      title="设置上游"
-      positive-text="确定"
+      :title="menuBranch?.upstream ? '更改跟踪远程' : '设置跟踪远程'"
+      :positive-text="menuBranch?.upstream ? '更改' : '确定'"
       negative-text="取消"
+      :positive-button-props="{
+        loading: loadingTrackRemotes,
+        disabled:
+          !trackRemoteName ||
+          !trackRemoteBranch.trim() ||
+          `${trackRemoteName}/${trackRemoteBranch.trim()}` === menuBranch?.upstream,
+      }"
       @positive-click="confirmSetUpstream"
     >
       <p class="upstream-hint">
         为本地分支
         <strong>{{ menuBranch?.name }}</strong>
-        选择远程跟踪分支：
+        指定推送/拉取所用的远程（无需切换到该分支）。
       </p>
-      <NSelect
-        v-model:value="upstreamTarget"
-        :options="remoteBranchOptions"
-        filterable
-        placeholder="如 origin/main"
-      />
+      <p v-if="menuBranch?.upstream" class="upstream-hint">
+        当前跟踪：
+        <strong>{{ menuBranch.upstream }}</strong>
+      </p>
+      <div class="create-form">
+        <label class="field">
+          <span class="field-label">远程仓库</span>
+          <NSelect
+            v-model:value="trackRemoteName"
+            :options="remoteRepoOptions"
+            :loading="loadingTrackRemotes"
+            filterable
+            placeholder="如 origin"
+          />
+        </label>
+        <label class="field">
+          <span class="field-label">远程分支名</span>
+          <NInput
+            v-model:value="trackRemoteBranch"
+            placeholder="默认与本地分支同名"
+            @keyup.enter="confirmSetUpstream"
+          />
+        </label>
+      </div>
+      <p class="upstream-hint">
+        将写入
+        <code>branch.{{ menuBranch?.name }}.remote</code>
+        /
+        <code>merge</code>
+        。可在「管理远程仓库」中添加更多 remote。
+      </p>
     </NModal>
 
     <NModal
@@ -1639,7 +1977,7 @@ watch(
       <p class="upstream-hint">
         相对
         <strong>{{ selected?.name }}</strong>
-        在提交图中标注所选分支 tip，并显示 ahead / behind。
+        在提交图中按归属着色，标注 tip / 分叉点，并显示 ahead / behind。
       </p>
       <NSelect
         v-model:value="addCompareTarget"
@@ -1812,80 +2150,119 @@ watch(
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
+}
+
+.compare-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+  flex-shrink: 0;
 }
 
 .compare-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  max-width: 220px;
-  padding: 1px 2px 1px 8px;
+  gap: 6px;
+  max-width: 320px;
+  padding: 3px 4px 3px 10px;
   border-radius: 999px;
   border: 1px solid transparent;
   font-size: 11px;
   font-family: var(--mono);
   font-weight: 600;
   cursor: pointer;
+  color: var(--g);
+  background: var(--g-soft);
+  border-color: color-mix(in srgb, var(--g) 32%, transparent);
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease,
+    border-color 0.12s ease,
+    background 0.12s ease;
 }
 
-.compare-chip.tone-a,
-.tip-tag.tone-a {
-  color: var(--info);
-  background: var(--info-soft);
-  border-color: color-mix(in srgb, var(--info) 22%, transparent);
+.compare-chip:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 1px 0 color-mix(in srgb, currentColor 18%, transparent);
 }
 
-.compare-chip.tone-b,
-.tip-tag.tone-b {
-  color: var(--warn);
-  background: var(--warn-soft);
-  border-color: color-mix(in srgb, var(--warn) 22%, transparent);
-}
-
-.compare-chip.tone-c,
-.tip-tag.tone-c {
-  color: var(--ok);
-  background: var(--ok-soft);
-  border-color: color-mix(in srgb, var(--ok) 22%, transparent);
-}
-
-.compare-chip.tone-d,
-.tip-tag.tone-d {
-  color: #7a4fb3;
-  background: #efe8f8;
-  border-color: color-mix(in srgb, #7a4fb3 22%, transparent);
-}
-
-.compare-chip.tone-e,
-.tip-tag.tone-e {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 22%, transparent);
+.compare-chip:active {
+  transform: translateY(0);
 }
 
 .chip-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 120px;
+}
+
+.chip-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.chip-stats .stat {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 999px;
+}
+
+/* ↑ 本分支独有 → accent；↓ 对比分支独有 → chip 色 */
+.chip-stats .stat.ahead {
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+}
+
+.chip-stats .stat.behind {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.chip-stats .stat.even {
+  font-weight: 600;
+  opacity: 0.85;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.chip-base {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.72;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.chip-base::before {
+  content: "⋯";
+  margin-right: 2px;
+  opacity: 0.7;
 }
 
 .chip-x {
   border: none;
   background: transparent;
   color: inherit;
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: pointer;
   font-size: 14px;
   line-height: 1;
   padding: 2px 6px;
   border-radius: 999px;
+  transition: opacity 0.12s ease, background 0.12s ease;
 }
 
 .chip-x:hover {
   opacity: 1;
-  background: color-mix(in srgb, currentColor 12%, transparent);
+  background: color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .compare-add {
@@ -1895,11 +2272,41 @@ watch(
   color: var(--text-dim);
 }
 
-.compare-summary {
-  font-size: 11px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
+.compare-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin-left: 4px;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.compare-legend .leg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--g);
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-legend .leg::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--g);
+  flex-shrink: 0;
+  opacity: 0.95;
+}
+
+.compare-legend .leg-base::before {
+  border-radius: 1px;
+  transform: rotate(45deg);
+  width: 6px;
+  height: 6px;
 }
 
 .history-body {
@@ -1927,36 +2334,73 @@ watch(
 
 .commit-row {
   display: grid;
-  grid-template-columns: auto 72px auto minmax(0, 1fr) auto;
+  grid-template-columns: 3px auto 72px auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 10px;
   width: 100%;
   border: none;
   background: transparent;
   text-align: left;
-  padding: 0 12px;
+  padding: 0 12px 0 0;
   height: 36px;
   border-radius: var(--radius);
   cursor: pointer;
   color: var(--text);
   box-sizing: border-box;
+  position: relative;
+  transition: background 0.1s ease;
 }
 
 .commit-row:hover {
   background: var(--bg-hover);
 }
 
-.commit-row.active {
+.commit-row.active,
+.commit-row.picked,
+.commit-row.picked.active {
   background: var(--accent-soft);
 }
 
 .commit-row.picked {
-  background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.commit-row.picked.active {
-  background: var(--accent-soft);
+/* 对比：独有行用该归属色 soft 底 */
+.commit-row.comparing.is-exclusive:not(.active):not(.picked) {
+  background: var(--g-soft);
+}
+
+.commit-row.comparing.is-exclusive:hover:not(.active):not(.picked) {
+  background: color-mix(in srgb, var(--g) 14%, var(--g-soft));
+}
+
+.commit-row.comparing.is-shared .subject,
+.commit-row.comparing.is-shared .hash,
+.commit-row.comparing.is-shared .meta {
+  opacity: 0.72;
+}
+
+.commit-row.is-base {
+  background: var(--graph-base-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--graph-base) 18%, transparent);
+}
+
+.commit-row.is-base .subject {
+  font-weight: 600;
+}
+
+.side-bar {
+  width: 3px;
+  height: 20px;
+  border-radius: 999px;
+  justify-self: center;
+  background: transparent;
+  border: none;
+}
+
+.side-bar.on {
+  background: var(--g);
+  opacity: 0.95;
 }
 
 .graph {
@@ -1964,7 +2408,7 @@ watch(
   align-items: stretch;
   flex-shrink: 0;
   height: 36px;
-  margin-left: -4px;
+  margin-left: -2px;
 }
 
 .graph-svg {
@@ -1973,27 +2417,40 @@ watch(
 }
 
 .graph-edge {
-  stroke: var(--accent);
-  stroke-width: 1.5;
+  stroke: var(--g, var(--graph-shared));
+  stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
-  opacity: 0.55;
+  opacity: 0.92;
+  fill: none;
 }
 
 .graph-dot {
-  fill: var(--accent);
+  fill: var(--g, var(--graph-shared));
   stroke: var(--bg-panel);
-  stroke-width: 1.5;
+  stroke-width: 1.75;
 }
 
 .graph-dot.tip {
-  fill: var(--accent-deep);
   stroke-width: 2;
 }
 
-.commit-row:hover .graph-dot,
-.commit-row.active .graph-dot {
-  fill: var(--accent-deep);
+.graph-tip-ring {
+  fill: none;
+  stroke: var(--g, var(--graph-shared));
+  stroke-width: 1.35;
+  opacity: 0.5;
+}
+
+.graph-base-halo {
+  fill: color-mix(in srgb, var(--graph-base) 22%, transparent);
+  stroke: none;
+}
+
+.graph-base {
+  fill: var(--graph-base);
+  stroke: var(--bg-panel);
+  stroke-width: 1.75;
 }
 
 .hash {
@@ -2008,7 +2465,7 @@ watch(
   align-items: center;
   gap: 4px;
   min-width: 0;
-  max-width: 220px;
+  max-width: 240px;
 }
 
 .tip-tag {
@@ -2016,19 +2473,19 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
   font-size: 10px;
   font-family: var(--mono);
   font-weight: 700;
-  line-height: 1.4;
-  border: 1px solid transparent;
+  line-height: 1.35;
+  color: var(--g);
+  background: var(--g-soft);
+  border: 1px solid color-mix(in srgb, var(--g) 30%, transparent);
 }
 
-.tip-tag.tone-current {
-  color: var(--accent-deep);
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+.tip-tag.tip-base {
+  letter-spacing: 0.02em;
 }
 
 .subject {

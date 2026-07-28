@@ -144,6 +144,15 @@ pub fn checkout_branch(path: String, name: String) -> Result<(), String> {
     git_ops::checkout_branch(&path_buf(&path), &name).map_err(String::from)
 }
 
+/// 评估切换分支是否会覆盖未提交改动。
+#[tauri::command]
+pub fn checkout_risk(
+    path: String,
+    name: String,
+) -> Result<crate::models::CheckoutRisk, String> {
+    git_ops::checkout_risk(&path_buf(&path), &name).map_err(String::from)
+}
+
 #[tauri::command]
 pub fn create_branch(
     path: String,
@@ -213,6 +222,23 @@ pub fn remote_remove(path: String, name: String) -> Result<(), String> {
 #[tauri::command]
 pub fn set_upstream(path: String, branch: String, upstream: String) -> Result<(), String> {
     git_ops::set_upstream(&path_buf(&path), &branch, &upstream).map_err(String::from)
+}
+
+/// 为指定本地分支配置跟踪远程（无需检出该分支）。
+#[tauri::command]
+pub fn set_branch_remote(
+    path: String,
+    branch: String,
+    remote: String,
+    merge_branch: Option<String>,
+) -> Result<(), String> {
+    git_ops::set_branch_remote(
+        &path_buf(&path),
+        &branch,
+        &remote,
+        merge_branch.as_deref(),
+    )
+    .map_err(String::from)
 }
 
 #[tauri::command]
@@ -288,18 +314,21 @@ pub fn list_commits(
     limit: Option<usize>,
     git_ref: Option<String>,
     extra_refs: Option<Vec<String>>,
+    ensure_hashes: Option<Vec<String>>,
 ) -> Result<Vec<CommitItem>, String> {
     let extras = extra_refs.unwrap_or_default();
+    let ensure = ensure_hashes.unwrap_or_default();
     git_ops::list_commits(
         &path_buf(&path),
         limit.unwrap_or(50),
         git_ref.as_deref(),
         &extras,
+        &ensure,
     )
     .map_err(String::from)
 }
 
-/// 当前查看分支相对所选对比分支的 tip / ahead / behind。
+/// 当前查看分支相对所选对比分支的 tip / ahead / behind / merge-base。
 #[tauri::command]
 pub fn compare_refs(
     path: String,

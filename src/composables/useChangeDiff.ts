@@ -91,6 +91,8 @@ export function useChangeDiff() {
       store.changeSession?.selectedPath,
       store.changeSession?.selectedStaged,
       store.changeSession?.ignoreWhitespace,
+      // 工作区重载时路径/状态可能不变，靠 revision 强制重拉 diff
+      store.changeSession?.revision,
     ],
     () => {
       void loadDiff();

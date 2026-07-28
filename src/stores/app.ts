@@ -193,10 +193,12 @@ export const useAppStore = defineStore("app", () => {
       opts?.selectedPath,
       opts?.selectedStaged,
     );
+    const prevRev = changeSession.value?.revision ?? 0;
     changeSession.value = {
       source,
       meta,
       files,
+      revision: prevRev + 1,
       selectedPath: selected?.path ?? null,
       selectedStaged: selected?.staged ?? null,
       pathFilter: "",
@@ -222,6 +224,7 @@ export const useAppStore = defineStore("app", () => {
     const s = changeSession.value;
     if (!s) return;
     s.files = files;
+    s.revision += 1;
     if (meta) s.meta = { ...s.meta, ...meta };
     const selected = resolveChangeSelection(files, s.selectedPath, s.selectedStaged);
     s.selectedPath = selected?.path ?? null;

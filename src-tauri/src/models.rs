@@ -73,6 +73,16 @@ pub struct RemoteInfo {
     pub push_url: Option<String>,
 }
 
+/// 切换分支前的工作区风险：仅当本地改动会被目标分支覆盖时才算有风险。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutRisk {
+    /// 工作区是否有未提交改动（含未跟踪文件）。
+    pub dirty: bool,
+    /// 切换到目标分支时会被覆盖、因而有丢失风险的路径。
+    pub overwrite_files: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PushOptions {
@@ -349,6 +359,13 @@ pub struct GitSettings {
     pub allow_force_with_lease: bool,
     pub allow_force: bool,
     pub fetch_before_push: bool,
+    /// fetch / push / pull 等远程操作超时（秒）；超时后中止子进程。
+    #[serde(default = "default_remote_timeout_secs")]
+    pub remote_timeout_secs: u64,
+}
+
+fn default_remote_timeout_secs() -> u64 {
+    120
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -407,6 +424,15 @@ pub struct CompareRefInfo {
     pub ahead: u32,
     /// 对比分支有、当前分支没有的提交数
     pub behind: u32,
+    /// 两分支最近共同祖先；无法解析时为 `None`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_base: Option<String>,
+    /// 仅在当前分支上的提交哈希（相对本对比分支，有上限）
+    #[serde(default)]
+    pub ahead_hashes: Vec<String>,
+    /// 仅在对比分支上的提交哈希（相对当前分支，有上限）
+    #[serde(default)]
+    pub behind_hashes: Vec<String>,
 }
 
 /// 对比摘要：当前分支 tip + 各对比分支相对位置。
@@ -425,6 +451,7 @@ impl Default for GitSettings {
             allow_force_with_lease: true,
             allow_force: false,
             fetch_before_push: false,
+            remote_timeout_secs: default_remote_timeout_secs(),
         }
     }
 }

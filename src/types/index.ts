@@ -13,6 +13,13 @@ export interface ProjectGitSummary {
   op?: string;
 }
 
+/** 切换分支前的工作区风险评估。 */
+export interface CheckoutRisk {
+  dirty: boolean;
+  /** 会被目标分支覆盖、有丢失风险的路径。 */
+  overwriteFiles: string[];
+}
+
 export interface ProjectRef {
   id: string;
   name: string;
@@ -127,6 +134,8 @@ export interface ChangeSession {
   source: ChangeSource;
   meta: ChangeSessionMeta;
   files: ChangeFileEntry[];
+  /** 每次重新加载工作区/变更列表时递增，驱动 diff 等派生数据刷新。 */
+  revision: number;
   selectedPath: string | null;
   /** workingTree 下区分同路径 staged/unstaged。 */
   selectedStaged: boolean | null;
@@ -252,6 +261,12 @@ export interface CompareRefInfo {
   tip: string;
   ahead: number;
   behind: number;
+  /** 两分支最近共同祖先；无法解析时缺省。 */
+  mergeBase?: string | null;
+  /** 仅在当前分支上的提交（相对本对比分支，有上限）。 */
+  aheadHashes?: string[];
+  /** 仅在对比分支上的提交（相对当前分支，有上限）。 */
+  behindHashes?: string[];
 }
 
 export interface BranchComparePayload {
