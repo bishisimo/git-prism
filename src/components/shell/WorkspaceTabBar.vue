@@ -6,9 +6,21 @@ import { computed, ref } from "vue";
 import { AddOutline, SettingsOutline, GridOutline, ChevronDownOutline } from "@vicons/ionicons5";
 import { NIcon } from "naive-ui";
 import BlueprintWizardModal from "./BlueprintWizardModal.vue";
+import WatchBell from "./WatchBell.vue";
+import { useBranchWatchPoller } from "../../composables/useBranchWatchPoller";
+import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 
 const store = useAppStore();
 const wizardShow = ref(false);
+
+const watchEnabled = computed(() => store.settings.watchedBaselines.length > 0);
+const { probing, probeNow } = useBranchWatchPoller({
+  enabled: watchEnabled,
+});
+
+useAutoRefreshOnFocus(() => {
+  if (watchEnabled.value) void probeNow();
+}, { debounceMs: 400 });
 
 const recentOptions = computed<DropdownOption[]>(() =>
   store.settings.recentWorkspaces.slice(0, 8).map((p) => ({
@@ -94,6 +106,7 @@ function workspaceDirty(id: string) {
         <template #icon><NIcon :component="GridOutline" /></template>
         总览
       </NButton>
+      <WatchBell :probing="probing" @probe="probeNow" />
       <NButton quaternary size="tiny" @click="store.openSettings()">
         <template #icon><NIcon :component="SettingsOutline" /></template>
       </NButton>

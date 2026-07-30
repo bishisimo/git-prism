@@ -28,6 +28,10 @@ export interface ProjectRef {
   repoKey: string;
   branch: string | null;
   summary: ProjectGitSummary;
+  /** 规范化远程 URL，跨 clone / worktree 对齐同一远程。 */
+  remoteKey?: string | null;
+  /** 远程短名，如 org/repo。 */
+  remoteLabel?: string | null;
 }
 
 export interface FileEntry {
@@ -382,6 +386,60 @@ export interface AppSettings {
   favoriteBranches: Record<string, string[]>;
   /** repoKey → Branches 视图对比分支名 */
   compareBranches: Record<string, string[]>;
+  /** 按远程仓库订阅的开发基线（与 workspace 无关） */
+  watchedBaselines: BranchWatch[];
+  /** `remoteKey::branch` → 上次探测 tip */
+  watchTips: Record<string, string>;
+  /** 基线 tip 变更通知 */
+  watchEvents: WatchEvent[];
+}
+
+/** 订阅某远程的基线分支（main / develop 等）。 */
+export interface BranchWatch {
+  remoteKey: string;
+  remoteName: string;
+  branch: string;
+  label: string;
+  createdAt: number;
+}
+
+/** 基线变更区间内的单条提交摘要。 */
+export interface WatchCommitSummary {
+  hash: string;
+  author: string;
+  subject: string;
+}
+
+/** tip 变更区间摘要。 */
+export interface WatchRangeSummary {
+  commitCount: number;
+  authors: string[];
+  commits: WatchCommitSummary[];
+}
+
+/** 基线远程 tip 变更事件。 */
+export interface WatchEvent {
+  id: string;
+  remoteKey: string;
+  label: string;
+  branch: string;
+  oldTip: string;
+  newTip: string;
+  detectedAt: number;
+  read: boolean;
+  /** old..new 提交数 */
+  commitCount?: number;
+  /** 区间内提交作者（去重） */
+  authors?: string[];
+  /** 近期提交摘要 */
+  commits?: WatchCommitSummary[];
+}
+
+export interface RemoteIdentity {
+  remoteKey: string;
+  remoteName: string;
+  label: string;
+  fetchUrl: string;
 }
 
 export type MainView =

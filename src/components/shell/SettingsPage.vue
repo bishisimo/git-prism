@@ -7,6 +7,7 @@ import {
   NIcon,
   NInput,
   NInputNumber,
+  NModal,
   NSelect,
   NSwitch,
   NTabs,
@@ -17,7 +18,8 @@ import {
 import { InformationCircleOutline } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import type { AppSettings } from "../../types";
+import type { AppSettings, BranchWatch } from "../../types";
+import { splitRemoteBranch } from "../../utils/branchWatch";
 
 const store = useAppStore();
 const message = useMessage();
@@ -55,6 +57,9 @@ function cloneSettings(s: AppSettings): AppSettings {
     },
     favoriteBranches: {},
     compareBranches: {},
+    watchedBaselines: [],
+    watchTips: {},
+    watchEvents: [],
   };
   const raw = JSON.parse(JSON.stringify(s)) as Partial<AppSettings>;
   return {
@@ -64,6 +69,9 @@ function cloneSettings(s: AppSettings): AppSettings {
     ai: { ...base.ai, ...(raw.ai ?? {}) },
     favoriteBranches: { ...(raw.favoriteBranches ?? {}) },
     compareBranches: { ...(raw.compareBranches ?? {}) },
+    watchedBaselines: [...(raw.watchedBaselines ?? [])],
+    watchTips: { ...(raw.watchTips ?? {}) },
+    watchEvents: [...(raw.watchEvents ?? [])],
   };
 }
 
@@ -177,6 +185,257 @@ function removeRecent(path: string) {
   draft.recentWorkspaces = draft.recentWorkspaces.filter((p) => p !== path);
 }
 
+/** 按远程分组的已订阅项。 */
+const watchGroups = computed(() => {
+  const order: string[] = [];
+  const map = new Map<
+    string,
+    { remoteKey: string; label: string; remoteName: string; branches: BranchWatch[] }
+  >();
+  for (const w of draft.watchedBaselines) {
+    let g = map.get(w.remoteKey);
+    if (!g) {
+      g = {
+        remoteKey: w.remoteKey,
+        label: w.label || w.remoteKey,
+        remoteName: w.remoteName || "origin",
+        branches: [],
+      };
+      map.set(w.remoteKey, g);
+      order.push(w.remoteKey);
+    }
+    g.branches.push(w);
+  }
+  for (const g of map.values()) {
+    g.branches.sort((a, b) => a.branch.localeCompare(b.branch));
+  }
+  return order.map((k) => map.get(k)!);
+});
+
+/** 已打开 workspace 中可订阅的远程（按 remoteKey 去重）。 */
+const availableRemotes = computed(() => {
+  const map = new Map<
+    string,
+    { remoteKey: string; label: string; remoteName: string; path: string; name: string }
+  >();
+  for (const p of store.allOpenProjects()) {
+    if (!p.remoteKey || !p.path) continue;
+    if (map.has(p.remoteKey)) continue;
+    map.set(p.remoteKey, {
+      remoteKey: p.remoteKey,
+      label: p.remoteLabel || p.remoteKey,
+      remoteName: p.summary.remoteShort || "origin",
+      path: p.path,
+      name: p.name,
+    });
+  }
+  return [...map.values()];
+});
+
+const addWatchShow = ref(false);
+/** 仅添加分支时锁定远程；null 表示「添加项目」可选远程。 */
+const addWatchLockedKey = ref<string | null>(null);
+const addRemoteKey = ref<string | null>(null);
+const addBranches = ref<string[]>([]);
+const addBranchOptions = ref<{ label: string; value: string }[]>([]);
+const addBranchesLoading = ref(false);
+const addSubmitting = ref(false);
+
+const addRemoteOptions = computed(() => {
+  const locked = addWatchLockedKey.value;
+  const remotes = availableRemotes.value;
+  if (locked) {
+    const hit = remotes.find((r) => r.remoteKey === locked);
+    if (hit) {
+      return [{ label: `${hit.label}（${hit.name}）`, value: hit.remoteKey }];
+    }
+    const g = watchGroups.value.find((x) => x.remoteKey === locked);
+    return [
+      {
+        label: g?.label ?? locked,
+        value: locked,
+      },
+    ];
+  }
+  // 添加项目：仍可列出已有远程（便于补分支），未打开的仅显示已订阅组
+  const opts = remotes.map((r) => ({
+    label: `${r.label} · ${r.name}`,
+    value: r.remoteKey,
+  }));
+  for (const g of watchGroups.value) {
+    if (!opts.some((o) => o.value === g.remoteKey)) {
+      opts.push({ label: `${g.label}（未打开本地项目）`, value: g.remoteKey });
+    }
+  }
+  return opts;
+});
+
+const addModalTitle = computed(() =>
+  addWatchLockedKey.value ? "添加订阅分支" : "添加远程项目并订阅分支",
+);
+
+function resolveProbePath(remoteKey: string): string | null {
+  const open = availableRemotes.value.find((r) => r.remoteKey === remoteKey);
+  if (open) return open.path;
+  const projects = store.findProjectsByRemoteKey(remoteKey);
+  return projects[0]?.path ?? null;
+}
+
+function resolveRemoteMeta(remoteKey: string): {
+  label: string;
+  remoteName: string;
+  path: string | null;
+} {
+  const open = availableRemotes.value.find((r) => r.remoteKey === remoteKey);
+  if (open) {
+    return { label: open.label, remoteName: open.remoteName, path: open.path };
+  }
+  const g = watchGroups.value.find((x) => x.remoteKey === remoteKey);
+  return {
+    label: g?.label ?? remoteKey,
+    remoteName: g?.remoteName ?? "origin",
+    path: resolveProbePath(remoteKey),
+  };
+}
+
+async function loadAddBranchOptions(remoteKey: string) {
+  addBranchOptions.value = [];
+  addBranches.value = [];
+  const meta = resolveRemoteMeta(remoteKey);
+  if (!meta.path) {
+    message.warning("该远程未打开本地项目，无法列出分支；请先打开对应仓库");
+    return;
+  }
+  addBranchesLoading.value = true;
+  try {
+    const list = await api.listBranches(meta.path);
+    const remote = meta.remoteName;
+    const subscribed = new Set(
+      draft.watchedBaselines
+        .filter((w) => w.remoteKey === remoteKey)
+        .map((w) => w.branch),
+    );
+    const opts: { label: string; value: string }[] = [];
+    const seen = new Set<string>();
+    for (const b of list) {
+      if (!b.isRemote) continue;
+      const parts = splitRemoteBranch(b.name);
+      if (!parts || parts.remote !== remote) continue;
+      if (seen.has(parts.branch) || subscribed.has(parts.branch)) continue;
+      seen.add(parts.branch);
+      opts.push({ label: `${parts.remote}/${parts.branch}`, value: parts.branch });
+    }
+    opts.sort((a, b) => a.value.localeCompare(b.value));
+    addBranchOptions.value = opts;
+    if (!opts.length) {
+      message.info("没有可订阅的远程分支（可能都已订阅）");
+    }
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    addBranchesLoading.value = false;
+  }
+}
+
+function openAddProject() {
+  if (!availableRemotes.value.length && !watchGroups.value.length) {
+    message.warning("请先打开至少一个带远程的 Git 项目");
+    return;
+  }
+  addWatchLockedKey.value = null;
+  addRemoteKey.value = null;
+  addBranches.value = [];
+  addBranchOptions.value = [];
+  addWatchShow.value = true;
+}
+
+function openAddBranches(remoteKey: string) {
+  addWatchLockedKey.value = remoteKey;
+  addRemoteKey.value = remoteKey;
+  addBranches.value = [];
+  addWatchShow.value = true;
+  void loadAddBranchOptions(remoteKey);
+}
+
+watch(addRemoteKey, (key, prev) => {
+  if (!addWatchShow.value || !key || key === prev) return;
+  if (addWatchLockedKey.value && key !== addWatchLockedKey.value) return;
+  void loadAddBranchOptions(key);
+});
+
+function closeAddWatch() {
+  addWatchShow.value = false;
+  addWatchLockedKey.value = null;
+  addRemoteKey.value = null;
+  addBranches.value = [];
+  addBranchOptions.value = [];
+}
+
+async function confirmAddWatch() {
+  const remoteKey = addRemoteKey.value;
+  if (!remoteKey) {
+    message.warning("请选择远程项目");
+    return;
+  }
+  if (!addBranches.value.length) {
+    message.warning("请至少选择一个分支");
+    return;
+  }
+  addSubmitting.value = true;
+  try {
+    const meta = resolveRemoteMeta(remoteKey);
+    const now = Date.now();
+    let added = 0;
+    for (const branch of addBranches.value) {
+      if (
+        draft.watchedBaselines.some((w) => w.remoteKey === remoteKey && w.branch === branch)
+      ) {
+        continue;
+      }
+      draft.watchedBaselines.push({
+        remoteKey,
+        remoteName: meta.remoteName,
+        branch,
+        label: meta.label,
+        createdAt: now,
+      });
+      added += 1;
+    }
+    if (!added) {
+      message.info("所选分支均已订阅");
+    } else {
+      message.success(`已加入 ${added} 个分支（保存后生效）`);
+    }
+    closeAddWatch();
+  } finally {
+    addSubmitting.value = false;
+  }
+}
+
+function removeWatch(remoteKey: string, branch: string) {
+  draft.watchedBaselines = draft.watchedBaselines.filter(
+    (w) => !(w.remoteKey === remoteKey && w.branch === branch),
+  );
+  const tipKey = `${remoteKey}::${branch}`;
+  if (draft.watchTips[tipKey] != null) {
+    const tips = { ...draft.watchTips };
+    delete tips[tipKey];
+    draft.watchTips = tips;
+  }
+}
+
+function removeWatchProject(remoteKey: string) {
+  const branches = draft.watchedBaselines
+    .filter((w) => w.remoteKey === remoteKey)
+    .map((w) => w.branch);
+  draft.watchedBaselines = draft.watchedBaselines.filter((w) => w.remoteKey !== remoteKey);
+  const tips = { ...draft.watchTips };
+  for (const branch of branches) {
+    delete tips[`${remoteKey}::${branch}`];
+  }
+  draft.watchTips = tips;
+}
+
 async function openRecent(path: string) {
   await store.openWorkspacePath(path);
   if (store.activeWorkspace?.rootPath === path) {
@@ -273,6 +532,112 @@ function close() {
               </div>
             </div>
             <div v-else class="recent-empty">暂无最近打开的 Workspace</div>
+          </div>
+        </NTabPane>
+
+        <NTabPane name="watches" tab="基线订阅">
+          <div class="pane pane-wide">
+            <div class="section-head">
+              <h2>远程基线订阅</h2>
+              <p>
+                先添加远程项目，再从该远程的分支列表中选择要关注的基线；
+                tip 变化会出现在顶栏铃铛。订阅与 Workspace / worktree 无关，按远程对齐。
+              </p>
+            </div>
+            <div class="watch-toolbar">
+              <NButton size="small" type="primary" secondary @click="openAddProject">
+                添加远程项目…
+              </NButton>
+            </div>
+            <div v-if="watchGroups.length" class="watch-groups">
+              <section
+                v-for="g in watchGroups"
+                :key="g.remoteKey"
+                class="watch-group"
+              >
+                <header class="watch-group-head">
+                  <div class="watch-group-title">
+                    <span class="watch-label">{{ g.label }}</span>
+                    <span class="watch-key" :title="g.remoteKey">{{ g.remoteKey }}</span>
+                  </div>
+                  <div class="watch-group-actions">
+                    <NButton size="tiny" @click="openAddBranches(g.remoteKey)">
+                      添加分支…
+                    </NButton>
+                    <NButton
+                      size="tiny"
+                      quaternary
+                      type="error"
+                      @click="removeWatchProject(g.remoteKey)"
+                    >
+                      移除项目
+                    </NButton>
+                  </div>
+                </header>
+                <ul class="watch-branch-list">
+                  <li v-for="w in g.branches" :key="w.branch" class="watch-branch-row">
+                    <span class="watch-branch">{{ w.remoteName }}/{{ w.branch }}</span>
+                    <NButton
+                      size="tiny"
+                      quaternary
+                      type="error"
+                      @click="removeWatch(w.remoteKey, w.branch)"
+                    >
+                      取消
+                    </NButton>
+                  </li>
+                </ul>
+              </section>
+            </div>
+            <div v-else class="recent-empty">
+              暂无订阅。点击「添加远程项目」，选择已打开的仓库后再勾选要关注的分支。
+            </div>
+
+            <NModal
+              v-model:show="addWatchShow"
+              preset="card"
+              :title="addModalTitle"
+              style="width: 440px"
+              :mask-closable="false"
+              @after-leave="closeAddWatch"
+            >
+              <NForm label-placement="top">
+                <NFormItem label="远程项目" required>
+                  <NSelect
+                    v-model:value="addRemoteKey"
+                    :options="addRemoteOptions"
+                    :disabled="!!addWatchLockedKey"
+                    filterable
+                    placeholder="选择已打开仓库对应的远程"
+                  />
+                </NFormItem>
+                <NFormItem label="订阅分支" required>
+                  <NSelect
+                    v-model:value="addBranches"
+                    multiple
+                    filterable
+                    :options="addBranchOptions"
+                    :loading="addBranchesLoading"
+                    :disabled="!addRemoteKey || addBranchesLoading"
+                    placeholder="从远程分支中多选"
+                    :max-tag-count="4"
+                  />
+                </NFormItem>
+              </NForm>
+              <template #footer>
+                <div class="modal-foot">
+                  <NButton @click="closeAddWatch">取消</NButton>
+                  <NButton
+                    type="primary"
+                    :loading="addSubmitting"
+                    :disabled="!addRemoteKey || !addBranches.length"
+                    @click="confirmAddWatch"
+                  >
+                    添加
+                  </NButton>
+                </div>
+              </template>
+            </NModal>
           </div>
         </NTabPane>
 
@@ -654,6 +1019,89 @@ function close() {
   border: 1px dashed var(--border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg-muted) 55%, transparent);
+}
+
+.watch-toolbar {
+  margin-bottom: 12px;
+}
+
+.watch-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.watch-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-muted) 45%, transparent);
+  overflow: hidden;
+}
+
+.watch-group-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.watch-group-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.watch-group-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.watch-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.watch-key {
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-branch-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+}
+
+.watch-branch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.watch-branch-row:hover {
+  background: color-mix(in srgb, var(--bg-hover) 70%, transparent);
+}
+
+.watch-branch {
+  font-size: 12px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--accent);
+}
+
+.modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .ai-split {

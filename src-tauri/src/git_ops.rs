@@ -5,8 +5,8 @@ use crate::git_cli::{
 use crate::models::{
     AddGitignoreResult, BlameCommitInfo, BlamePayload, BlameRange, BranchInfo, ChangeFile,
     ChangeFileEntry, ChangesPayload, CheckoutRisk, CherryPickResult, CommitItem, ConflictStages,
-    GrepHit, GrepPayload, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteInfo,
-    RepoOpState, TreeNode,
+    GrepHit, GrepPayload, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteIdentity,
+    RemoteInfo, RepoOpState, TreeNode, WatchCommitSummary, WatchRangeSummary,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -1518,6 +1518,284 @@ pub fn list_remotes(path: &Path) -> AppResult<Vec<RemoteInfo>> {
     let mut remotes: Vec<_> = map.into_values().collect();
     remotes.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(remotes)
+}
+
+/// 将远程 URL 规范化为跨协议/凭据稳定的 `remoteKey`（小写 host/path）。
+pub fn normalize_remote_key(url: &str) -> String {
+    let url = url.trim();
+    if url.is_empty() {
+        return String::new();
+    }
+
+    let mut s = if let Some(rest) = url.strip_prefix("git@") {
+        // git@host:path/to/repo.git
+        if let Some((host, path)) = rest.split_once(':') {
+            format!("{host}/{path}")
+        } else {
+            rest.to_string()
+        }
+    } else if let Some(rest) = url
+        .strip_prefix("ssh://")
+        .or_else(|| url.strip_prefix("git://"))
+    {
+        // ssh://git@host/path 或 ssh://host/path
+        rest.split('@').next_back().unwrap_or(rest).to_string()
+    } else if let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    {
+        if let Some(idx) = rest.find('@') {
+            rest[idx + 1..].to_string()
+        } else {
+            rest.to_string()
+        }
+    } else {
+        url.to_string()
+    };
+
+    if let Some(stripped) = s.strip_suffix(".git") {
+        s = stripped.to_string();
+    }
+    while s.ends_with('/') {
+        s.pop();
+    }
+    // 去掉默认端口噪音
+    s = s
+        .replace(":443/", "/")
+        .replace(":80/", "/")
+        .replace(":22/", "/");
+    s.to_lowercase()
+}
+
+/// 从 remoteKey 提取短展示名（末两段，如 `org/repo`）。
+pub fn remote_label_from_key(key: &str) -> String {
+    let parts: Vec<&str> = key.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() >= 2 {
+        format!("{}/{}", parts[parts.len() - 2], parts[parts.len() - 1])
+    } else if !key.is_empty() {
+        key.to_string()
+    } else {
+        "remote".into()
+    }
+}
+
+/// 解析仓库主远程身份：优先 `origin`，否则取第一个 remote。
+pub fn resolve_remote_identity(path: &Path) -> AppResult<Option<RemoteIdentity>> {
+    let remotes = list_remotes(path)?;
+    if remotes.is_empty() {
+        return Ok(None);
+    }
+    let remote = remotes
+        .iter()
+        .find(|r| r.name == "origin")
+        .unwrap_or(&remotes[0]);
+    let fetch_url = if remote.fetch_url.is_empty() {
+        remote.push_url.clone().unwrap_or_default()
+    } else {
+        remote.fetch_url.clone()
+    };
+    if fetch_url.is_empty() {
+        return Ok(None);
+    }
+    let remote_key = normalize_remote_key(&fetch_url);
+    if remote_key.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(RemoteIdentity {
+        label: remote_label_from_key(&remote_key),
+        remote_key,
+        remote_name: remote.name.clone(),
+        fetch_url,
+    }))
+}
+
+/// 用 `ls-remote` 探测远程分支 tip（不更新本地 refs）。
+pub fn probe_branch_tips(
+    path: &Path,
+    remote: &str,
+    branches: &[String],
+) -> AppResult<HashMap<String, String>> {
+    let remote = remote.trim();
+    if remote.is_empty() || remote.starts_with('-') {
+        return Err(AppError::msg("remote 名称非法"));
+    }
+    let mut owned: Vec<String> = vec!["ls-remote".into(), remote.to_string()];
+    let mut wanted: Vec<String> = Vec::new();
+    for b in branches {
+        let b = b.trim();
+        if b.is_empty() || b.contains("..") || b.starts_with('-') || b.contains('\0') {
+            continue;
+        }
+        // 只接受简单分支名，禁止路径穿越
+        if b.contains('/') && b.split('/').any(|p| p == ".." || p.is_empty()) {
+            continue;
+        }
+        wanted.push(b.to_string());
+        owned.push(format!("refs/heads/{b}"));
+    }
+    if wanted.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let args: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
+    let out = run_git_network(path, &args)?;
+    let mut tips: HashMap<String, String> = HashMap::new();
+    for line in out.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(oid) = parts.next() else { continue };
+        let Some(refname) = parts.next() else { continue };
+        let Some(name) = refname.strip_prefix("refs/heads/") else {
+            continue;
+        };
+        if wanted.iter().any(|w| w == name) {
+            tips.insert(name.to_string(), oid.to_string());
+        }
+    }
+    Ok(tips)
+}
+
+/// 拉取远程分支后，汇总 `old_tip..new_tip` 的作者与近期提交。
+/// 平台 MR 合入人需托管 API；此处用 git 提交作者 / merge 说明作近似。
+pub fn summarize_watch_update(
+    path: &Path,
+    remote: &str,
+    branch: &str,
+    old_tip: &str,
+    new_tip: &str,
+) -> AppResult<WatchRangeSummary> {
+    let remote = remote.trim();
+    let branch = branch.trim();
+    let old_tip = old_tip.trim();
+    let new_tip = new_tip.trim();
+    if remote.is_empty() || remote.starts_with('-') {
+        return Err(AppError::msg("remote 名称非法"));
+    }
+    if branch.is_empty()
+        || branch.contains("..")
+        || branch.starts_with('-')
+        || branch.contains('\0')
+    {
+        return Err(AppError::msg("分支名非法"));
+    }
+    if old_tip.is_empty() || new_tip.is_empty() {
+        return Err(AppError::msg("tip 不能为空"));
+    }
+
+    ensure_watch_tips_fetched(path, remote, branch, old_tip, new_tip)?;
+
+    let format_arg = format!("--format={COMMIT_LOG_FMT}");
+    let range = format!("{old_tip}..{new_tip}");
+
+    let count_out = run_git(path, &["rev-list", "--count", &range]).unwrap_or_default();
+    let commit_count: u32 = count_out.trim().parse().unwrap_or(0);
+
+    // 与 list_commits 相同的行式格式，避免 %x1e 被 trim / 解析踩坑
+    let log = match run_git(path, &["log", "-n12", &format_arg, &range, "--"]) {
+        Ok(s) if !s.trim().is_empty() => s,
+        _ => run_git(path, &["log", "-n1", &format_arg, new_tip, "--"]).unwrap_or_default(),
+    };
+
+    let mut commits: Vec<WatchCommitSummary> = Vec::new();
+    let mut authors: Vec<String> = Vec::new();
+    for line in log.lines() {
+        let Some(item) = parse_commit_log_line(line) else {
+            continue;
+        };
+        if item.author.is_empty() {
+            continue;
+        }
+        if !authors.iter().any(|a| a == &item.author) && authors.len() < 8 {
+            authors.push(item.author.clone());
+        }
+        if commits.len() < 8 {
+            commits.push(WatchCommitSummary {
+                hash: item.hash,
+                author: item.author,
+                subject: item.subject,
+            });
+        }
+    }
+
+    if commits.is_empty() && authors.is_empty() {
+        return Err(AppError::msg(format!(
+            "无法解析 {old_tip}..{new_tip} 的提交作者（对象可能未拉取）"
+        )));
+    }
+
+    Ok(WatchRangeSummary {
+        commit_count: if commit_count > 0 {
+            commit_count
+        } else {
+            commits.len() as u32
+        },
+        authors,
+        commits,
+    })
+}
+
+/// 尽量把 old/new tip 对应对象拉到本地，供 `git log` 解析作者。
+fn ensure_watch_tips_fetched(
+    path: &Path,
+    remote: &str,
+    branch: &str,
+    old_tip: &str,
+    new_tip: &str,
+) -> AppResult<()> {
+    let need_fetch = !oid_exists(path, new_tip) || !oid_exists(path, old_tip);
+    if !need_fetch {
+        return Ok(());
+    }
+
+    let refspec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
+    let fetch_err = run_git_network(path, &["fetch", "--no-tags", remote, &refspec]).err();
+
+    if !oid_exists(path, new_tip) {
+        // 宽松再试：按分支名拉取
+        if let Err(e2) = run_git_network(path, &["fetch", "--no-tags", remote, branch]) {
+            return Err(fetch_err.unwrap_or(e2));
+        }
+    }
+
+    if !oid_exists(path, new_tip) {
+        return Err(AppError::msg(format!(
+            "拉取后仍无法解析新 tip {new_tip}"
+        )));
+    }
+    Ok(())
+}
+
+fn oid_exists(path: &Path, oid: &str) -> bool {
+    run_git(path, &["cat-file", "-e", &format!("{oid}^{{commit}}")]).is_ok()
+}
+
+#[cfg(test)]
+mod remote_key_tests {
+    use super::{normalize_remote_key, remote_label_from_key};
+
+    #[test]
+    fn normalizes_scp_https_ssh() {
+        assert_eq!(
+            normalize_remote_key("git@github.com:Org/Repo.git"),
+            "github.com/org/repo"
+        );
+        assert_eq!(
+            normalize_remote_key("https://github.com/Org/Repo.git"),
+            "github.com/org/repo"
+        );
+        assert_eq!(
+            normalize_remote_key("https://user:token@github.com/Org/Repo"),
+            "github.com/org/repo"
+        );
+        assert_eq!(
+            normalize_remote_key("ssh://git@gitlab.com/group/repo.git"),
+            "gitlab.com/group/repo"
+        );
+    }
+
+    #[test]
+    fn label_takes_last_two() {
+        assert_eq!(remote_label_from_key("github.com/org/repo"), "org/repo");
+        assert_eq!(remote_label_from_key("org/repo"), "org/repo");
+    }
 }
 
 pub fn remote_add(path: &Path, name: &str, url: &str) -> AppResult<()> {

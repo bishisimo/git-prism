@@ -100,6 +100,9 @@ fn build_project(path: &Path, name: &str) -> AppResult<ProjectRef> {
     let branch = current_branch(path);
     let repo_key = git_common_dir(path).unwrap_or_else(|| path.to_string_lossy().to_string());
     let summary = summarize_git(path).unwrap_or_default();
+    let identity = crate::git_ops::resolve_remote_identity(path)
+        .ok()
+        .flatten();
 
     Ok(ProjectRef {
         id: Uuid::new_v4().to_string(),
@@ -109,6 +112,8 @@ fn build_project(path: &Path, name: &str) -> AppResult<ProjectRef> {
         repo_key,
         branch,
         summary,
+        remote_key: identity.as_ref().map(|i| i.remote_key.clone()),
+        remote_label: identity.as_ref().map(|i| i.label.clone()),
     })
 }
 

@@ -27,6 +27,7 @@ import {
   GitBranchOutline,
   GitCommitOutline,
   LinkOutline,
+  NotificationsOutline,
   PencilOutline,
   Star,
   StarOutline,
@@ -60,6 +61,7 @@ import {
 import { useDragWidth } from "../../composables/useDragWidth";
 import { openCommitSession, openRangeSession, loadWorkingTreeSession } from "../../utils/changeSession";
 import { presentConflictPause } from "../../utils/conflictFlow";
+import { splitRemoteBranch } from "../../utils/branchWatch";
 
 /** 右键菜单项语义色：图标必用，高频操作可同时着色文案。 */
 type MenuTone = "accent" | "info" | "ok" | "warn" | "danger" | "dim" | "faint";
@@ -759,6 +761,19 @@ const menuOptions = computed<DropdownOption[]>(() => {
       tone: "warn",
     }),
   );
+  // 基线订阅：远程分支，或本地分支的上游短名
+  const watchTarget = resolveWatchTarget(branch);
+  if (watchTarget) {
+    const watching = store.isBaselineWatched(watchTarget.remoteKey, watchTarget.branch);
+    opts.push(
+      menuItem({
+        label: watching ? `取消关注基线 · ${watchTarget.branch}` : `关注基线 · ${watchTarget.branch}`,
+        key: "watch-baseline",
+        icon: NotificationsOutline,
+        tone: "info",
+      }),
+    );
+  }
   opts.push({ type: "divider", key: "d0" });
   if (branch.isRemote) {
     // 远程：同步 / 基于此创建 优先，变基与设上游次之
@@ -1142,12 +1157,88 @@ async function onToggleFavorite(branch: BranchInfo) {
   }
 }
 
+/** 从分支解析可订阅的远程基线（需项目已有 remoteKey）。 */
+function resolveWatchTarget(branch: BranchInfo): {
+  remoteKey: string;
+  remoteName: string;
+  branch: string;
+  label: string;
+} | null {
+  const project = store.activeProject;
+  const remoteKey = project?.remoteKey;
+  if (!project || !remoteKey) return null;
+  const label = project.remoteLabel || remoteKey;
+  if (branch.isRemote) {
+    const parts = splitRemoteBranch(branch.name);
+    if (!parts) return null;
+    return {
+      remoteKey,
+      remoteName: parts.remote,
+      branch: parts.branch,
+      label,
+    };
+  }
+  if (branch.upstream) {
+    const parts = splitRemoteBranch(branch.upstream);
+    if (!parts) return null;
+    return {
+      remoteKey,
+      remoteName: parts.remote,
+      branch: parts.branch,
+      label,
+    };
+  }
+  // 常见本地基线名：直接订同名远程分支
+  if (["main", "master", "develop", "dev"].includes(branch.name)) {
+    return {
+      remoteKey,
+      remoteName: project.summary.remoteShort || "origin",
+      branch: branch.name,
+      label,
+    };
+  }
+  return null;
+}
+
+async function onToggleWatchBaseline(branch: BranchInfo) {
+  const target = resolveWatchTarget(branch);
+  if (!target) {
+    message.warning("无法解析远程身份，请确认项目已配置 remote");
+    return;
+  }
+  try {
+    if (store.isBaselineWatched(target.remoteKey, target.branch)) {
+      await store.removeBaselineWatch(target.remoteKey, target.branch);
+      message.success(`已取消关注 ${target.label} · ${target.branch}`);
+      return;
+    }
+    await store.addBaselineWatch(target);
+    // 立即探测并写入 tip 种子，避免首次误报
+    const path = store.activeProject?.path;
+    if (path) {
+      try {
+        const tips = await api.probeBranchTips(path, target.remoteName, [target.branch]);
+        await store.applyProbedTips(target.remoteKey, target.label, tips);
+      } catch {
+        // 订阅已保存；探测失败可稍后由轮询重试
+      }
+    }
+    message.success(`已关注基线 ${target.label} · ${target.branch}`);
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
 function onMenuSelect(key: string | number) {
   const branch = menuBranch.value;
   menuShow.value = false;
   if (!branch) return;
   if (key === "favorite") {
     void onToggleFavorite(branch);
+    return;
+  }
+  if (key === "watch-baseline") {
+    void onToggleWatchBaseline(branch);
     return;
   }
   if (key === "checkout") checkout(branch.name);

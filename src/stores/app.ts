@@ -5,6 +5,7 @@ import { createDiscreteApi } from "naive-ui";
 import { api } from "../api/tauri";
 import type {
   AppSettings,
+  BranchWatch,
   ChangeBrowserMode,
   ChangeFileEntry,
   ChangeSession,
@@ -15,10 +16,15 @@ import type {
   MainView,
   OpenWorkspace,
   ProjectRef,
+  WatchEvent,
+  WatchRangeSummary,
 } from "../types";
 import { capabilitiesFor } from "../utils/changeCapabilities";
+import { watchTipKey, pruneNonLatestWatchEvents, latestWatchEventIds } from "../utils/branchWatch";
 
 const { message } = createDiscreteApi(["message"]);
+
+const MAX_WATCH_EVENTS = 50;
 
 function emptySettings(): AppSettings {
   return {
@@ -50,6 +56,9 @@ function emptySettings(): AppSettings {
     },
     favoriteBranches: {},
     compareBranches: {},
+    watchedBaselines: [],
+    watchTips: {},
+    watchEvents: [],
   };
 }
 
@@ -94,6 +103,9 @@ export const useAppStore = defineStore("app", () => {
       ai: { ...emptySettings().ai, ...(loaded.ai ?? {}) },
       favoriteBranches: { ...(loaded.favoriteBranches ?? {}) },
       compareBranches: { ...(loaded.compareBranches ?? {}) },
+      watchedBaselines: [...(loaded.watchedBaselines ?? [])],
+      watchTips: { ...(loaded.watchTips ?? {}) },
+      watchEvents: [...(loaded.watchEvents ?? [])],
     };
   }
 
@@ -571,6 +583,195 @@ export const useAppStore = defineStore("app", () => {
     await persistSettings();
   }
 
+  const unreadWatchCount = computed(
+    () => settings.value.watchEvents.filter((e) => !e.read).length,
+  );
+
+  /** 已打开 workspace 中的全部项目（扁平）。 */
+  function allOpenProjects(): ProjectRef[] {
+    return workspaces.value.flatMap((w) => w.projects);
+  }
+
+  function findProjectsByRemoteKey(remoteKey: string): ProjectRef[] {
+    return allOpenProjects().filter((p) => p.remoteKey === remoteKey);
+  }
+
+  /** 订阅远程基线；首次写入 tip 种子（不发通知）。 */
+  async function addBaselineWatch(watch: Omit<BranchWatch, "createdAt"> & { createdAt?: number }) {
+    const branch = watch.branch.trim();
+    const remoteKey = watch.remoteKey.trim();
+    if (!branch || !remoteKey) return;
+    const exists = settings.value.watchedBaselines.some(
+      (w) => w.remoteKey === remoteKey && w.branch === branch,
+    );
+    if (exists) return;
+    const entry: BranchWatch = {
+      remoteKey,
+      remoteName: watch.remoteName.trim() || "origin",
+      branch,
+      label: watch.label.trim() || remoteKey,
+      createdAt: watch.createdAt ?? Date.now(),
+    };
+    settings.value.watchedBaselines = [...settings.value.watchedBaselines, entry];
+    await persistSettings();
+  }
+
+  async function removeBaselineWatch(remoteKey: string, branch: string) {
+    settings.value.watchedBaselines = settings.value.watchedBaselines.filter(
+      (w) => !(w.remoteKey === remoteKey && w.branch === branch),
+    );
+    const tipKey = watchTipKey(remoteKey, branch);
+    if (settings.value.watchTips[tipKey] != null) {
+      const tips = { ...settings.value.watchTips };
+      delete tips[tipKey];
+      settings.value.watchTips = tips;
+    }
+    await persistSettings();
+  }
+
+  function isBaselineWatched(remoteKey: string, branch: string): boolean {
+    return settings.value.watchedBaselines.some(
+      (w) => w.remoteKey === remoteKey && w.branch === branch,
+    );
+  }
+
+  /** 记录 tip；若相对上次 tip 变化则追加通知。首次仅种子。返回新事件数。 */
+  async function applyProbedTips(
+    remoteKey: string,
+    label: string,
+    tips: Record<string, string>,
+    enrichments?: Record<string, WatchRangeSummary>,
+  ): Promise<number> {
+    let added = 0;
+    let tipsChanged = false;
+    const nextTips = { ...settings.value.watchTips };
+    let nextEvents = [...settings.value.watchEvents];
+    const now = Date.now();
+
+    for (const [branch, newTip] of Object.entries(tips)) {
+      if (!newTip) continue;
+      const key = watchTipKey(remoteKey, branch);
+      const oldTip = nextTips[key];
+      if (oldTip !== newTip) {
+        nextTips[key] = newTip;
+        tipsChanged = true;
+      }
+      if (!oldTip || oldTip === newTip) continue;
+      const dup = nextEvents.some(
+        (e) =>
+          !e.read &&
+          e.remoteKey === remoteKey &&
+          e.branch === branch &&
+          e.newTip === newTip,
+      );
+      if (dup) continue;
+      const enrich = enrichments?.[branch];
+      // 保留同分支历史未读；仅用户点「已读过时」时才清理非最新
+      const ev: WatchEvent = {
+        id: `${remoteKey}:${branch}:${newTip}:${now}`,
+        remoteKey,
+        label,
+        branch,
+        oldTip,
+        newTip,
+        detectedAt: now,
+        read: false,
+        commitCount: enrich?.commitCount ?? 0,
+        authors: enrich?.authors ?? [],
+        commits: enrich?.commits ?? [],
+      };
+      nextEvents.unshift(ev);
+      added += 1;
+    }
+
+    if (!tipsChanged && added === 0) return 0;
+
+    if (added > 0) {
+      nextEvents = nextEvents.slice(0, MAX_WATCH_EVENTS);
+      settings.value.watchEvents = nextEvents;
+    }
+    if (tipsChanged) {
+      settings.value.watchTips = nextTips;
+    }
+    await persistSettings();
+    return added;
+  }
+
+  /**
+   * 已读：最新一条仅标记保留；历史条目移除。
+   */
+  async function markWatchEventRead(id: string) {
+    const latestIds = latestWatchEventIds(settings.value.watchEvents);
+    if (latestIds.has(id)) {
+      let changed = false;
+      const next = settings.value.watchEvents.map((e) => {
+        if (e.id !== id || e.read) return e;
+        changed = true;
+        return { ...e, read: true };
+      });
+      if (!changed) return;
+      settings.value.watchEvents = next;
+    } else {
+      const next = settings.value.watchEvents.filter((e) => e.id !== id);
+      if (next.length === settings.value.watchEvents.length) return;
+      settings.value.watchEvents = next;
+    }
+    await persistSettings();
+  }
+
+  /**
+   * 清理过时：去掉该远程非最新通知，并将保留的最新条目标记已读。
+   */
+  async function markRemoteWatchEventsRead(remoteKey: string) {
+    const pruned = pruneNonLatestWatchEvents(settings.value.watchEvents, remoteKey);
+    const next = pruned.map((e) =>
+      e.remoteKey === remoteKey ? { ...e, read: true } : e,
+    );
+    settings.value.watchEvents = next;
+    await persistSettings();
+  }
+
+  /** 全局清理过时：每分支只留最新并标已读。 */
+  async function markAllWatchEventsRead() {
+    const pruned = pruneNonLatestWatchEvents(settings.value.watchEvents);
+    const next = pruned.map((e) => ({ ...e, read: true }));
+    settings.value.watchEvents = next;
+    await persistSettings();
+  }
+
+  /** 清掉「已读且非最新」的历史；最新已读予以保留。 */
+  async function pruneReadWatchEvents() {
+    const latestIds = latestWatchEventIds(settings.value.watchEvents);
+    const next = settings.value.watchEvents.filter(
+      (e) => !e.read || latestIds.has(e.id),
+    );
+    if (next.length === settings.value.watchEvents.length) return;
+    settings.value.watchEvents = next;
+    await persistSettings();
+  }
+
+  /** 为缺少作者摘要的已有通知补全 git log 信息。 */
+  async function patchWatchEventSummary(id: string, summary: WatchRangeSummary) {
+    const next = settings.value.watchEvents.map((e) => {
+      if (e.id !== id) return e;
+      return {
+        ...e,
+        commitCount: summary.commitCount || e.commitCount || 0,
+        authors: summary.authors.length ? summary.authors : e.authors ?? [],
+        commits: summary.commits.length ? summary.commits : e.commits ?? [],
+      };
+    });
+    settings.value.watchEvents = next;
+    await persistSettings();
+  }
+
+  /** 缺少作者/提交摘要的通知。 */
+  function sparseWatchEvents(): WatchEvent[] {
+    return settings.value.watchEvents.filter(
+      (e) => !(e.authors?.length) && !(e.commits?.length),
+    );
+  }
+
   /** 将当前 Workspace 的项目保存为蓝图。 */
   async function saveActiveAsBlueprint(name: string) {
     const ws = activeWorkspace.value;
@@ -678,6 +879,19 @@ export const useAppStore = defineStore("app", () => {
     renameBranchRefs,
     getCompareBranches,
     setCompareBranches,
+    unreadWatchCount,
+    allOpenProjects,
+    findProjectsByRemoteKey,
+    addBaselineWatch,
+    removeBaselineWatch,
+    isBaselineWatched,
+    applyProbedTips,
+    markWatchEventRead,
+    markRemoteWatchEventsRead,
+    markAllWatchEventsRead,
+    pruneReadWatchEvents,
+    patchWatchEventSummary,
+    sparseWatchEvents,
   };
 });
 

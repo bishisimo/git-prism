@@ -23,6 +23,12 @@ pub struct ProjectRef {
     pub repo_key: String,
     pub branch: Option<String>,
     pub summary: ProjectGitSummary,
+    /// 规范化远程 URL（跨 clone / worktree / workspace 对齐同一远程）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_key: Option<String>,
+    /// 远程短名展示，如 `org/repo`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -347,6 +353,81 @@ pub struct AppSettings {
     /// 按仓库持久化的 Branches 对比分支名（用于提交图 tip 标注）
     #[serde(default)]
     pub compare_branches: HashMap<String, Vec<String>>,
+    /// 按远程仓库订阅的开发基线分支（与 workspace / worktree 无关）。
+    #[serde(default)]
+    pub watched_baselines: Vec<BranchWatch>,
+    /// `remoteKey::branch` → 上次探测到的 tip OID。
+    #[serde(default)]
+    pub watch_tips: HashMap<String, String>,
+    /// 基线 tip 变更通知（跨会话保留未读）。
+    #[serde(default)]
+    pub watch_events: Vec<WatchEvent>,
+}
+
+/// 订阅某远程仓库的基线分支（如 main / develop）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchWatch {
+    pub remote_key: String,
+    /// 探测用的 remote 名提示（通常 `origin`）。
+    pub remote_name: String,
+    pub branch: String,
+    /// 展示名，如 `org/repo`。
+    pub label: String,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+/// 基线变更区间内的单条提交摘要。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchCommitSummary {
+    pub hash: String,
+    pub author: String,
+    pub subject: String,
+}
+
+/// 基线 tip 变更区间摘要（作者 / 近期提交）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchRangeSummary {
+    pub commit_count: u32,
+    pub authors: Vec<String>,
+    pub commits: Vec<WatchCommitSummary>,
+}
+
+/// 基线分支远程 tip 变更事件。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchEvent {
+    pub id: String,
+    pub remote_key: String,
+    pub label: String,
+    pub branch: String,
+    pub old_tip: String,
+    pub new_tip: String,
+    pub detected_at: i64,
+    #[serde(default)]
+    pub read: bool,
+    /// `old..new` 提交数；无法解析时为 0。
+    #[serde(default)]
+    pub commit_count: u32,
+    /// 区间内提交作者（去重，有上限）。
+    #[serde(default)]
+    pub authors: Vec<String>,
+    /// 区间内最近若干提交（用于展示谁改了什么）。
+    #[serde(default)]
+    pub commits: Vec<WatchCommitSummary>,
+}
+
+/// 仓库主远程身份（用于订阅对齐）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteIdentity {
+    pub remote_key: String,
+    pub remote_name: String,
+    pub label: String,
+    pub fetch_url: String,
 }
 
 /// App-level Git defaults (not per-repo remote URLs).
@@ -409,6 +490,9 @@ impl Default for AppSettings {
             ai: AiSettings::default(),
             favorite_branches: HashMap::new(),
             compare_branches: HashMap::new(),
+            watched_baselines: Vec::new(),
+            watch_tips: HashMap::new(),
+            watch_events: Vec::new(),
         }
     }
 }

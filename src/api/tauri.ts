@@ -25,9 +25,11 @@ import type {
   RangeFilesPayload,
   RebaseResult,
   ReflogEntry,
+  RemoteIdentity,
   RemoteInfo,
   RepoOpState,
   AddGitignoreResult,
+  WatchRangeSummary,
   TreeNode,
   WorkspaceScan,
 } from "../types";
@@ -116,6 +118,31 @@ export const api = {
     invoke<string>("git_push", { path, options: options ?? null }),
 
   listRemotes: (path: string) => invoke<RemoteInfo[]>("list_remotes", { path }),
+
+  resolveRemoteIdentity: (path: string) =>
+    invoke<RemoteIdentity | null>("resolve_remote_identity", { path }),
+
+  /** ls-remote 探测远程分支 tip；返回 branch → oid。 */
+  probeBranchTips: (path: string, remote: string, branches: string[]) =>
+    invoke<Record<string, string>>("probe_branch_tips", { path, remote, branches }),
+
+  /** 拉取分支并汇总 tip 变更的作者与近期提交。 */
+  summarizeWatchUpdate: (
+    path: string,
+    remote: string,
+    branch: string,
+    oldTip: string,
+    newTip: string,
+  ) =>
+    invoke<WatchRangeSummary>("summarize_watch_update", {
+      path,
+      remote,
+      branch,
+      oldTip,
+      newTip,
+    }),
+
+  normalizeRemoteKey: (url: string) => invoke<string>("normalize_remote_key", { url }),
 
   remoteAdd: (path: string, name: string, url: string) =>
     invoke<void>("remote_add", { path, name, url }),

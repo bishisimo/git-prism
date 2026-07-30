@@ -6,11 +6,12 @@ use crate::models::{
     BlueprintInstantiateResult, BlueprintMemberPreview, BlueprintProjectInput, BranchComparePayload,
     BranchInfo, ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictExplainResult,
     ConflictHunkSuggestion, ConflictStages, GrepPayload, ProjectGitSummary,
-    ProjectRef, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteInfo, RepoOpState,
-    TreeNode, WorkspaceScan,
+    ProjectRef, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteIdentity,
+    RemoteInfo, RepoOpState, TreeNode, WatchRangeSummary, WorkspaceScan,
 };
 use crate::settings;
 use crate::workspace;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 fn path_buf(path: &str) -> PathBuf {
@@ -202,6 +203,56 @@ pub async fn git_push(path: String, options: Option<PushOptions>) -> Result<Stri
 #[tauri::command]
 pub fn list_remotes(path: String) -> Result<Vec<RemoteInfo>, String> {
     git_ops::list_remotes(&path_buf(&path)).map_err(String::from)
+}
+
+/// 解析仓库主远程身份（remoteKey / label），供基线订阅对齐。
+#[tauri::command]
+pub fn resolve_remote_identity(path: String) -> Result<Option<RemoteIdentity>, String> {
+    git_ops::resolve_remote_identity(&path_buf(&path)).map_err(String::from)
+}
+
+/// 用 ls-remote 探测远程分支 tip；返回 branch → oid。
+#[tauri::command]
+pub async fn probe_branch_tips(
+    path: String,
+    remote: String,
+    branches: Vec<String>,
+) -> Result<HashMap<String, String>, String> {
+    tokio::task::spawn_blocking(move || {
+        git_ops::probe_branch_tips(&path_buf(&path), &remote, &branches)
+    })
+    .await
+    .map_err(|e| format!("probe_branch_tips 任务失败：{e}"))?
+    .map_err(String::from)
+}
+
+/// 拉取分支并汇总 tip 变更区间的作者与近期提交。
+#[tauri::command]
+pub async fn summarize_watch_update(
+    path: String,
+    remote: String,
+    branch: String,
+    old_tip: String,
+    new_tip: String,
+) -> Result<WatchRangeSummary, String> {
+    tokio::task::spawn_blocking(move || {
+        git_ops::summarize_watch_update(
+            &path_buf(&path),
+            &remote,
+            &branch,
+            &old_tip,
+            &new_tip,
+        )
+    })
+    .await
+    .map_err(|e| format!("summarize_watch_update 任务失败：{e}"))?
+    .map_err(String::from)
+}
+
+/// 规范化远程 URL 为 remoteKey。
+#[tauri::command]
+pub fn normalize_remote_key(url: String) -> Result<String, String> {
+    Ok(git_ops::normalize_remote_key(&url))
 }
 
 #[tauri::command]
