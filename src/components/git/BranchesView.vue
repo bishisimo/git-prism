@@ -109,9 +109,9 @@ function menuItem(opts: {
   };
 }
 
-const LANE_W = 14;
+const LANE_W = 16;
 const ROW_H = 36;
-const DOT_R = 3.5;
+const DOT_R = 4.25;
 const MAX_COMPARE = 5;
 
 const store = useAppStore();
@@ -389,7 +389,7 @@ const laneToneByLane = computed(() => {
 /**
  * 边着色：
  * - 无对比：按 fromLane 色槽
- * - 对比·共有/分叉点：中性
+ * - 对比·共有：中性灰；分叉点：危险红
  * - 对比·独有：自身边跟归属；穿行边跟 lane tip
  */
 function edgeToneId(
@@ -455,22 +455,39 @@ const graphWidth = computed(() => {
 });
 
 function laneX(lane: number): number {
-  return 6 + lane * LANE_W + LANE_W / 2;
+  return 8 + lane * LANE_W + LANE_W / 2;
 }
 
-/** Polyline points: enter from top, meet at mid, exit to bottom lane. */
-function edgePoints(fromLane: number, toLane: number): string {
+/**
+ * Fork / SourceTree 风格边线：同列垂直，跨列在行中用三次贝塞尔平滑拐弯。
+ */
+function edgePath(fromLane: number, toLane: number): string {
   const x1 = laneX(fromLane);
   const x2 = laneX(toLane);
+  if (Math.abs(x1 - x2) < 0.5) {
+    return `M ${x1} 0 L ${x2} ${ROW_H}`;
+  }
   const mid = ROW_H / 2;
-  return `${x1},0 ${x1},${mid} ${x2},${mid} ${x2},${ROW_H}`;
+  const bend = Math.min(11, ROW_H * 0.32);
+  return `M ${x1} 0 L ${x1} ${mid - bend} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${mid + bend} L ${x2} ${ROW_H}`;
 }
 
 /** merge-base 菱形节点；`r` 可覆盖默认半径以画外圈。 */
-function baseDiamondPoints(lane: number, r = DOT_R + 2.25): string {
+function baseDiamondPoints(lane: number, r = DOT_R + 2.5): string {
   const cx = laneX(lane);
   const cy = ROW_H / 2;
   return `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`;
+}
+
+function parentCount(c: CommitItem): number {
+  const raw = c.parents as unknown;
+  if (Array.isArray(raw)) return raw.filter((p) => typeof p === "string" && p).length;
+  if (typeof raw === "string" && raw.trim()) return raw.split(/\s+/).filter(Boolean).length;
+  return 0;
+}
+
+function isMergeCommit(c: CommitItem): boolean {
+  return parentCount(c) > 1;
 }
 
 const pickedSet = computed(() => new Set(pickedHashes.value));
@@ -1802,22 +1819,37 @@ watch(
                   :viewBox="`0 0 ${graphWidth} ${ROW_H}`"
                   aria-hidden="true"
                 >
-                  <polyline
+                  <path
                     v-for="(e, i) in edges"
                     :key="`${c.hash}-e-${i}`"
                     class="graph-edge"
                     :style="toneStyle(e.tone)"
                     fill="none"
-                    :points="edgePoints(e.fromLane, e.toLane)"
+                    :d="edgePath(e.fromLane, e.toLane)"
                   />
                   <template v-if="isMergeBase(c.hash)">
                     <polygon
                       class="graph-base-halo"
-                      :points="baseDiamondPoints(graph.lane, DOT_R + 3.5)"
+                      :points="baseDiamondPoints(graph.lane, DOT_R + 4)"
                     />
                     <polygon
                       class="graph-base"
                       :points="baseDiamondPoints(graph.lane)"
+                    />
+                  </template>
+                  <template v-else-if="isMergeCommit(c)">
+                    <circle
+                      class="graph-merge-outer"
+                      :style="toneStyle(nodeTone)"
+                      :cx="laneX(graph.lane)"
+                      :cy="ROW_H / 2"
+                      :r="DOT_R + 1.5"
+                    />
+                    <circle
+                      class="graph-merge-inner"
+                      :cx="laneX(graph.lane)"
+                      :cy="ROW_H / 2"
+                      :r="DOT_R - 1.1"
                     />
                   </template>
                   <template v-else>
@@ -1827,7 +1859,7 @@ watch(
                       :style="toneStyle(nodeTone)"
                       :cx="laneX(graph.lane)"
                       :cy="ROW_H / 2"
-                      :r="DOT_R + 3"
+                      :r="DOT_R + 3.25"
                     />
                     <circle
                       class="graph-dot"
@@ -1835,7 +1867,7 @@ watch(
                       :style="toneStyle(nodeTone)"
                       :cx="laneX(graph.lane)"
                       :cy="ROW_H / 2"
-                      :r="tipLabelsFor(c.hash).length ? DOT_R + 1.25 : DOT_R"
+                      :r="tipLabelsFor(c.hash).length ? DOT_R + 0.75 : DOT_R"
                     />
                   </template>
                 </svg>
@@ -2500,6 +2532,8 @@ watch(
   flex-shrink: 0;
   height: 36px;
   margin-left: -2px;
+  border-radius: var(--radius);
+  background: var(--bg-muted);
 }
 
 .graph-svg {
@@ -2509,39 +2543,51 @@ watch(
 
 .graph-edge {
   stroke: var(--g, var(--graph-shared));
-  stroke-width: 1.75;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
-  opacity: 0.92;
+  opacity: 0.95;
   fill: none;
+  vector-effect: non-scaling-stroke;
 }
 
 .graph-dot {
   fill: var(--g, var(--graph-shared));
-  stroke: var(--bg-panel);
-  stroke-width: 1.75;
+  stroke: var(--bg-muted);
+  stroke-width: 2;
 }
 
 .graph-dot.tip {
-  stroke-width: 2;
+  stroke-width: 2.25;
 }
 
 .graph-tip-ring {
   fill: none;
   stroke: var(--g, var(--graph-shared));
-  stroke-width: 1.35;
-  opacity: 0.5;
+  stroke-width: 1.6;
+  opacity: 0.72;
+}
+
+.graph-merge-outer {
+  fill: var(--g, var(--graph-shared));
+  stroke: var(--bg-muted);
+  stroke-width: 2;
+}
+
+.graph-merge-inner {
+  fill: var(--bg-muted);
+  stroke: none;
 }
 
 .graph-base-halo {
-  fill: color-mix(in srgb, var(--graph-base) 22%, transparent);
+  fill: color-mix(in srgb, var(--graph-base) 28%, transparent);
   stroke: none;
 }
 
 .graph-base {
   fill: var(--graph-base);
-  stroke: var(--bg-panel);
-  stroke-width: 1.75;
+  stroke: var(--bg-muted);
+  stroke-width: 2;
 }
 
 .hash {

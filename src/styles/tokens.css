@@ -56,33 +56,35 @@
   --scrollbar-thumb-hover: #8b949e;
 
   /*
-   * 提交图色槽（白底高对比；0 = 品牌主线）
-   * teal · blue · amber · violet · rose · indigo · coral · lime · fuchsia · sky
+   * 提交图色槽（白底干净高饱和；色相错开 ≥60°，避免 teal+蓝 邻色发浑）
+   * 0 主线 teal · 1 橙 · 2 紫 · 3 玫红 · 4 蓝 · 5 珊瑚 · 6 靛 · 7 青柠 · 8 品红 · 9 天空
+   * 对比分支从 1 起：首对比为橙，与主线形成冷暖互补。
    */
   --graph-0: #0a7a75;
-  --graph-0-soft: #c8ebe8;
-  --graph-1: #0969da;
-  --graph-1-soft: #ddf0ff;
-  --graph-2: #9a6700;
-  --graph-2-soft: #fff3d4;
-  --graph-3: #8250df;
-  --graph-3-soft: #f0e7ff;
-  --graph-4: #bf3989;
-  --graph-4-soft: #fce0eb;
-  --graph-5: #4c4fbf;
-  --graph-5-soft: #e0e3fc;
-  --graph-6: #bc4c00;
-  --graph-6-soft: #ffe8d6;
-  --graph-7: #4d7c0f;
-  --graph-7-soft: #e8f2d4;
-  --graph-8: #a21caf;
-  --graph-8-soft: #f7dffb;
-  --graph-9: #0550ae;
-  --graph-9-soft: #d7effa;
+  --graph-0-soft: #d5f3f0;
+  --graph-1: #d97706;
+  --graph-1-soft: #ffedd5;
+  --graph-2: #7c3aed;
+  --graph-2-soft: #ede9fe;
+  --graph-3: #db2777;
+  --graph-3-soft: #fce7f3;
+  --graph-4: #2563eb;
+  --graph-4-soft: #dbeafe;
+  --graph-5: #ea580c;
+  --graph-5-soft: #ffedd5;
+  --graph-6: #4f46e5;
+  --graph-6-soft: #e0e7ff;
+  --graph-7: #65a30d;
+  --graph-7-soft: #ecfccb;
+  --graph-8: #c026d3;
+  --graph-8-soft: #fae8ff;
+  --graph-9: #0284c7;
+  --graph-9-soft: #e0f2fe;
   --graph-shared: #6e7781;
   --graph-shared-soft: #e8ebef;
-  --graph-base: #4d5562;
-  --graph-base-soft: #dde3ea;
+  /* 分叉点（merge-base）：危险红，不占用对比色槽 */
+  --graph-base: #cf222e;
+  --graph-base-soft: #ffe8ea;
 }
 
 [data-theme="dark"] {
@@ -135,30 +137,32 @@
   --scrollbar-thumb: #4e5158;
   --scrollbar-thumb-hover: #6a6e76;
 
+  /* 与浅色同序：主线 teal → 橙 → 紫 → 玫 → 蓝 … */
   --graph-0: #3dccb8;
   --graph-0-soft: #1a3d38;
-  --graph-1: #589df6;
-  --graph-1-soft: #1a2c42;
-  --graph-2: #e2a336;
-  --graph-2-soft: #3d3118;
-  --graph-3: #b39ddb;
-  --graph-3-soft: #2e2640;
-  --graph-4: #f06292;
-  --graph-4-soft: #3d1e2c;
-  --graph-5: #7986cb;
-  --graph-5-soft: #262840;
-  --graph-6: #ff8a65;
-  --graph-6-soft: #3d2618;
-  --graph-7: #aed581;
+  --graph-1: #f59e0b;
+  --graph-1-soft: #3d2e12;
+  --graph-2: #a78bfa;
+  --graph-2-soft: #2a2240;
+  --graph-3: #f472b6;
+  --graph-3-soft: #3d1e2e;
+  --graph-4: #60a5fa;
+  --graph-4-soft: #1a2c42;
+  --graph-5: #fb923c;
+  --graph-5-soft: #3d2618;
+  --graph-6: #818cf8;
+  --graph-6-soft: #222840;
+  --graph-7: #a3e635;
   --graph-7-soft: #2a331c;
-  --graph-8: #ce93d8;
-  --graph-8-soft: #352038;
-  --graph-9: #4fc3f7;
+  --graph-8: #e879f9;
+  --graph-8-soft: #351e3a;
+  --graph-9: #38bdf8;
   --graph-9-soft: #183040;
   --graph-shared: #6f737a;
   --graph-shared-soft: #34363a;
-  --graph-base: #9da0a8;
-  --graph-base-soft: #34363a;
+  /* 分叉点（merge-base）：危险红 */
+  --graph-base: #e05454;
+  --graph-base-soft: #3d1f1f;
 }
 
 *,
