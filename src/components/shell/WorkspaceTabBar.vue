@@ -119,7 +119,7 @@ function workspaceDirty(id: string) {
 <style scoped>
 .ws-tabs {
   height: 36px;
-  background: color-mix(in srgb, var(--bg-muted) 88%, #d9ebea);
+  background: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: stretch;
@@ -147,7 +147,7 @@ function workspaceDirty(id: string) {
 }
 
 .ws-tab:hover {
-  background: rgba(255, 255, 255, 0.55);
+  background: var(--bg-hover);
   color: var(--text);
 }
 
@@ -226,7 +226,7 @@ function workspaceDirty(id: string) {
 }
 
 .ws-add:hover {
-  background: rgba(255, 255, 255, 0.75);
+  background: var(--bg-hover);
   color: var(--text);
 }
 

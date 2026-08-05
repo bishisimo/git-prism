@@ -77,13 +77,13 @@ const view = computed({
   display: flex !important;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg-panel);
+  background: var(--bg-editor);
 }
 
 .view-tabs :deep(.n-tabs-nav) {
   padding: 0 16px;
   flex-shrink: 0;
-  background: var(--bg-panel);
+  background: var(--bg-toolbar);
 }
 
 .view-tabs :deep(.n-tabs-nav-scroll-content) {
@@ -120,9 +120,7 @@ const view = computed({
   display: grid;
   place-items: center;
   color: var(--text-dim);
-  background:
-    radial-gradient(600px 280px at 50% 30%, #d9ebea 0%, transparent 65%),
-    var(--bg-panel);
+  background: var(--bg-editor);
 }
 
 .pick-inner {

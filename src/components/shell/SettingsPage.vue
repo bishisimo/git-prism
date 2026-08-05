@@ -19,6 +19,7 @@ import { InformationCircleOutline } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { AppSettings, BranchWatch } from "../../types";
+import { applyAppearance } from "../../theme/appearance";
 import { splitRemoteBranch } from "../../utils/branchWatch";
 
 const store = useAppStore();
@@ -55,6 +56,11 @@ function cloneSettings(s: AppSettings): AppSettings {
       timeoutSecs: 60,
       assistConflicts: true,
     },
+    appearance: {
+      theme: "system",
+      uiFont: "source-sans",
+      fontSize: 13,
+    },
     favoriteBranches: {},
     compareBranches: {},
     watchedBaselines: [],
@@ -67,6 +73,7 @@ function cloneSettings(s: AppSettings): AppSettings {
     ...raw,
     git: { ...base.git, ...(raw.git ?? {}) },
     ai: { ...base.ai, ...(raw.ai ?? {}) },
+    appearance: { ...base.appearance, ...(raw.appearance ?? {}) },
     favoriteBranches: { ...(raw.favoriteBranches ?? {}) },
     compareBranches: { ...(raw.compareBranches ?? {}) },
     watchedBaselines: [...(raw.watchedBaselines ?? [])],
@@ -84,6 +91,39 @@ watch(
   },
   { immediate: true },
 );
+
+/** 设置页内即时预览外观；关闭未保存时由 close() 还原。 */
+watch(
+  () => ({
+    theme: draft.appearance.theme,
+    uiFont: draft.appearance.uiFont,
+    fontSize: draft.appearance.fontSize,
+  }),
+  (appearance) => {
+    if (!store.showSettings) return;
+    applyAppearance(appearance);
+  },
+);
+
+const themeOptions = [
+  { label: "浅色", value: "light" },
+  { label: "深色", value: "dark" },
+  { label: "跟随系统", value: "system" },
+];
+
+const uiFontOptions = [
+  { label: "Source Sans 3", value: "source-sans" },
+  { label: "JetBrains Mono", value: "jetbrains-mono" },
+  { label: "系统默认", value: "system" },
+];
+
+const fontSizeOptions = [
+  { label: "12", value: 12 },
+  { label: "13", value: 13 },
+  { label: "14", value: 14 },
+  { label: "15", value: 15 },
+  { label: "16", value: 16 },
+];
 
 const providerOptions = [
   { label: "OpenAI 兼容 API", value: "openai_compatible" },
@@ -446,8 +486,10 @@ async function openRecent(path: string) {
 async function save() {
   saving.value = true;
   try {
+    draft.appearance.fontSize = Number(draft.appearance.fontSize) as AppSettings["appearance"]["fontSize"];
     store.settings = cloneSettings(draft);
     await store.persistSettings();
+    applyAppearance(store.settings.appearance);
     message.success("设置已保存");
   } catch (e) {
     message.error(String(e));
@@ -461,6 +503,7 @@ async function testAi() {
   try {
     store.settings = cloneSettings(draft);
     await store.persistSettings();
+    applyAppearance(store.settings.appearance);
     const msg = await api.testAiConnection();
     message.success(`连接成功：${msg.slice(0, 80)}`);
   } catch (e) {
@@ -471,6 +514,7 @@ async function testAi() {
 }
 
 function close() {
+  applyAppearance(store.settings.appearance);
   store.closeSettings();
 }
 </script>
@@ -503,6 +547,23 @@ function close() {
                 <NSelect v-model:value="draft.diffMode" :options="diffModeOptions" />
               </NFormItem>
             </NForm>
+          </div>
+        </NTabPane>
+
+        <NTabPane name="appearance" tab="外观">
+          <div class="pane">
+            <NForm label-placement="left" label-width="140">
+              <NFormItem label="主题">
+                <NSelect v-model:value="draft.appearance.theme" :options="themeOptions" />
+              </NFormItem>
+              <NFormItem label="UI 字体">
+                <NSelect v-model:value="draft.appearance.uiFont" :options="uiFontOptions" />
+              </NFormItem>
+              <NFormItem label="字号">
+                <NSelect v-model:value="draft.appearance.fontSize" :options="fontSizeOptions" />
+              </NFormItem>
+            </NForm>
+            <p class="hint">更改会即时预览；点「保存」后持久化，点「返回」未保存则还原。</p>
           </div>
         </NTabPane>
 
@@ -805,9 +866,7 @@ function close() {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background:
-    radial-gradient(900px 400px at 0% 0%, #d9ebea 0%, transparent 55%),
-    var(--bg-window);
+  background: var(--bg-window);
 }
 
 .bar {

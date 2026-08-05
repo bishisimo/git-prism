@@ -1,4 +1,4 @@
-/* Light read-only code tokens for Files / Workspace file preview (teal-neutral, no purple). */
+/* Code tokens for Files / Workspace file preview — teal-neutral IDE syntax. */
 .hljs-code,
 .hljs-code .hljs {
   color: var(--text);
@@ -6,21 +6,21 @@
 
 .hljs-code .hljs-comment,
 .hljs-code .hljs-quote {
-  color: #7a8b9a;
+  color: var(--text-faint);
   font-style: italic;
 }
 
 .hljs-code .hljs-keyword,
 .hljs-code .hljs-selector-tag,
 .hljs-code .hljs-addition {
-  color: #0a6e6a;
+  color: var(--accent-deep);
 }
 
 .hljs-code .hljs-literal,
 .hljs-code .hljs-number,
 .hljs-code .hljs-bullet,
 .hljs-code .hljs-link {
-  color: #b45309;
+  color: var(--warn);
 }
 
 .hljs-code .hljs-string,
@@ -28,7 +28,7 @@
 .hljs-code .hljs-section,
 .hljs-code .hljs-attribute,
 .hljs-code .hljs-meta .hljs-string {
-  color: #2f8a4e;
+  color: var(--ok);
 }
 
 .hljs-code .hljs-name,
@@ -38,25 +38,25 @@
 .hljs-code .hljs-built_in,
 .hljs-code .hljs-selector-id,
 .hljs-code .hljs-selector-class {
-  color: #2f6bad;
+  color: var(--info);
 }
 
 .hljs-code .hljs-attr,
 .hljs-code .hljs-variable,
 .hljs-code .hljs-template-variable,
 .hljs-code .hljs-params {
-  color: #1a2330;
+  color: var(--text);
 }
 
 .hljs-code .hljs-meta,
 .hljs-code .hljs-doctag,
 .hljs-code .hljs-symbol,
 .hljs-code .hljs-regexp {
-  color: #0f766e;
+  color: var(--accent);
 }
 
 .hljs-code .hljs-deletion {
-  color: #c23b3b;
+  color: var(--danger);
 }
 
 .hljs-code .hljs-emphasis {

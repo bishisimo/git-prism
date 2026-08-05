@@ -335,6 +335,43 @@ pub struct BlamePayload {
     pub ranges: Vec<BlameRange>,
 }
 
+/// 外观偏好：主题 / UI 字体 / 字号。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppearanceSettings {
+    /// light | dark | system
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// source-sans | jetbrains-mono | system
+    #[serde(default = "default_ui_font")]
+    pub ui_font: String,
+    /// 12 | 13 | 14 | 15 | 16
+    #[serde(default = "default_font_size")]
+    pub font_size: u32,
+}
+
+fn default_theme() -> String {
+    "system".into()
+}
+
+fn default_ui_font() -> String {
+    "source-sans".into()
+}
+
+fn default_font_size() -> u32 {
+    13
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            theme: default_theme(),
+            ui_font: default_ui_font(),
+            font_size: default_font_size(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -347,6 +384,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub git: GitSettings,
     pub ai: AiSettings,
+    #[serde(default)]
+    pub appearance: AppearanceSettings,
     /// 按仓库 common-dir（repoKey）持久化的收藏分支名
     #[serde(default)]
     pub favorite_branches: HashMap<String, Vec<String>>,
@@ -488,6 +527,7 @@ impl Default for AppSettings {
             open_workspaces: vec![],
             git: GitSettings::default(),
             ai: AiSettings::default(),
+            appearance: AppearanceSettings::default(),
             favorite_branches: HashMap::new(),
             compare_branches: HashMap::new(),
             watched_baselines: Vec::new(),

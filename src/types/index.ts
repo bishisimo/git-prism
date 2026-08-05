@@ -373,6 +373,17 @@ export interface GitSettings {
   fetchBeforePush: boolean;
 }
 
+export type ThemePreference = "light" | "dark" | "system";
+export type UiFontPreference = "source-sans" | "jetbrains-mono" | "system";
+export type UiFontSize = 12 | 13 | 14 | 15 | 16;
+
+/** 外观：主题 / UI 字体 / 字号。 */
+export interface AppearanceSettings {
+  theme: ThemePreference;
+  uiFont: UiFontPreference;
+  fontSize: UiFontSize;
+}
+
 export interface AppSettings {
   restoreSession: boolean;
   scanDepth: number;
@@ -382,6 +393,7 @@ export interface AppSettings {
   openWorkspaces: string[];
   git: GitSettings;
   ai: AiSettings;
+  appearance: AppearanceSettings;
   /** repoKey → 收藏的分支全名（本地或远程） */
   favoriteBranches: Record<string, string[]>;
   /** repoKey → Branches 视图对比分支名 */

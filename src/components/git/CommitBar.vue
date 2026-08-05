@@ -340,7 +340,7 @@ async function generate() {
 
 <style scoped>
 .commit-bar {
-  background: color-mix(in srgb, var(--bg-panel) 92%, var(--bg-muted));
+  background: var(--bg-toolbar);
   border-top: 1px solid var(--border);
   padding: 12px 14px;
   display: flex;

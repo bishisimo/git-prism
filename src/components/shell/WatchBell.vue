@@ -468,7 +468,7 @@ function formatTime(ts: number): string {
 }
 
 .proj-item:hover {
-  background: rgba(255, 255, 255, 0.55);
+  background: var(--bg-hover);
   color: var(--text);
 }
 

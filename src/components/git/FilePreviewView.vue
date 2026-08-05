@@ -45,7 +45,7 @@ h2 {
   margin: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #fafbfc;
+  background: var(--bg-editor);
   padding: 16px 18px;
   font-family: var(--mono);
   font-size: 12.5px;

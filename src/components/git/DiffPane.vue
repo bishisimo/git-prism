@@ -600,7 +600,7 @@ defineExpose({
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #f7f9fb;
+  background: var(--bg-editor);
 }
 
 .header {
@@ -740,7 +740,7 @@ defineExpose({
   position: sticky;
   left: 0;
   z-index: 1;
-  background: #f7f9fb;
+  background: var(--bg-editor);
   border-right: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
 }
 
@@ -863,7 +863,7 @@ defineExpose({
 
 .gutter-line.empty,
 .code-line.empty {
-  background: #eef1f4;
+  background: var(--bg-muted);
 }
 
 .gutter-line.ctx,

@@ -1270,7 +1270,7 @@ defineExpose({ showIgnored, loading });
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg-panel);
+  background: var(--bg-editor);
 }
 
 .change-browser.focus {
@@ -1285,6 +1285,7 @@ defineExpose({ showIgnored, loading });
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+  background: var(--bg-toolbar);
 }
 
 .chrome-left,
@@ -1364,9 +1365,7 @@ defineExpose({ showIgnored, loading });
 .range-commits {
   overflow: auto;
   border-right: 1px solid var(--border);
-  background: var(--bg-panel);
-  min-width: 0;
-  padding: 8px 0;
+  background: var(--bg-sidebar);
 }
 
 .range-head {

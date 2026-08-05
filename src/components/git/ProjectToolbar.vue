@@ -227,7 +227,7 @@ function onPushMenu(key: string | number) {
 <style scoped>
 .chrome {
   height: 42px;
-  background: var(--bg-panel);
+  background: var(--bg-toolbar);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;

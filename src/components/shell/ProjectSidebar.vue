@@ -120,7 +120,7 @@ function statusClass(p: ProjectRef) {
 .sidebar {
   position: relative;
   height: 100%;
-  background: var(--bg-panel);
+  background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -354,6 +354,6 @@ function statusClass(p: ProjectRef) {
   margin-top: auto;
   padding: 10px;
   border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-panel) 88%, var(--bg-muted));
+  background: var(--bg-muted);
 }
 </style>

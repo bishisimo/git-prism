@@ -253,7 +253,7 @@ function findBlameRange(ranges: BlameRange[], lineNo: number): BlameRange | unde
 const BLAME_HUES = [200, 165, 25, 145, 350, 190, 55, 175, 15, 210, 130, 40];
 
 function colorForCommit(commit: string): string {
-  if (!commit || /^0+$/.test(commit)) return "#94a3b8";
+  if (!commit || /^0+$/.test(commit)) return "var(--text-faint)";
   let h = 2166136261;
   for (let i = 0; i < commit.length; i++) {
     h ^= commit.charCodeAt(i);
@@ -1140,7 +1140,7 @@ watch(
             </span>
           </NButton>
           <span class="blame-label">Blame</span>
-          <NSpin v-if="blameLoading" :size="14" stroke="#64748b" />
+          <NSpin v-if="blameLoading" :size="14" stroke="var(--text-faint)" />
           <NSwitch
             size="small"
             :value="blameOn"
@@ -1518,7 +1518,7 @@ watch(
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #fafbfc;
+  background: var(--bg-editor);
   overflow: hidden;
 }
 
@@ -1595,9 +1595,9 @@ watch(
   max-width: 360px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: #1f2933;
-  color: #f5f7fa;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-elevated);
   pointer-events: none;
 }
 
@@ -1673,19 +1673,19 @@ watch(
 }
 
 .code-row.match {
-  background: color-mix(in srgb, #eab308 18%, transparent);
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
 }
 
 .code-row.match-active {
-  background: color-mix(in srgb, #ca8a04 28%, transparent);
+  background: color-mix(in srgb, var(--warn) 28%, transparent);
 }
 
 .code-row.line-selected {
-  background: color-mix(in srgb, #0ea5e9 14%, transparent);
+  background: color-mix(in srgb, var(--info) 14%, transparent);
 }
 
 .code-row.line-selected.match {
-  background: color-mix(in srgb, #0ea5e9 10%, color-mix(in srgb, #eab308 14%, transparent));
+  background: color-mix(in srgb, var(--info) 10%, color-mix(in srgb, var(--warn) 14%, transparent));
 }
 
 .gutter {
@@ -1703,7 +1703,7 @@ watch(
   border-right: 1px solid var(--border);
   user-select: none;
   -webkit-user-select: none;
-  background: #f3f6f8;
+  background: var(--bg-muted);
   box-sizing: border-box;
 }
 
@@ -1745,7 +1745,7 @@ watch(
 
 .ln:hover {
   color: var(--text-dim);
-  background: color-mix(in srgb, #0ea5e9 8%, var(--bg-panel));
+  background: color-mix(in srgb, var(--info) 8%, var(--bg-panel));
 }
 
 .text {

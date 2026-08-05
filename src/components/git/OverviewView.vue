@@ -204,7 +204,7 @@ tr:hover td {
 }
 
 .pill.danger {
-  background: #fceaea;
+  background: var(--danger-soft);
   color: var(--danger);
 }
 

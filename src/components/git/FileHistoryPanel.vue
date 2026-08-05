@@ -253,7 +253,7 @@ watch(
 .fh-list {
   min-width: 0;
   overflow: auto;
-  background: #fafbfc;
+  background: var(--bg-editor);
   border-right: 1px solid var(--border);
 }
 
@@ -264,7 +264,7 @@ watch(
 
 .fh-splitter:hover,
 .fh-splitter:active {
-  background: color-mix(in srgb, #0ea5e9 35%, transparent);
+  background: color-mix(in srgb, var(--info) 35%, transparent);
 }
 
 .fh-empty {
@@ -275,7 +275,7 @@ watch(
 }
 
 .fh-empty.error {
-  color: #b45309;
+  color: var(--warn);
 }
 
 .fh-row {
@@ -298,13 +298,13 @@ watch(
 }
 
 .fh-row.active {
-  background: color-mix(in srgb, #0ea5e9 12%, transparent);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
 }
 
 .fh-row .hash {
   font-family: var(--mono);
   font-size: 11px;
-  color: #0369a1;
+  color: var(--info);
 }
 
 .fh-row .subject {
@@ -340,7 +340,7 @@ watch(
 
 .fh-diff-meta .hash {
   font-family: var(--mono);
-  color: #0369a1;
+  color: var(--info);
   flex-shrink: 0;
 }
 

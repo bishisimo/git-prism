@@ -1,65 +1,164 @@
 :root {
-  --bg-app: #e8eef2;
-  --bg-window: #f3f5f7;
+  /*
+   * 浅色 · Primer / JetBrains 高对比方案
+   * 原则：正文 ≥ WCAG AA；chrome 与 editor 明度差清晰；边框对白底可见
+   * 参考：GitHub Primer Light + JetBrains New UI Light
+   */
+  --bg-app: #e6e8ec;
+  --bg-window: #eef0f3;
+  --bg-chrome: #e8ebef;
+  --bg-sidebar: #f0f2f5;
+  --bg-toolbar: #f6f8fa;
   --bg-panel: #ffffff;
-  --bg-muted: #eaeff3;
-  --bg-hover: #f0f4f7;
-  --border: #d5dee6;
-  --border-strong: #b8c5d0;
-  --text: #1a2330;
-  --text-dim: #5c6b7a;
-  --text-faint: #8a98a6;
-  --accent: #0f8f8a;
-  --accent-soft: #d8f3f1;
-  --accent-deep: #0a6e6a;
-  --warn: #c47a12;
-  --warn-soft: #f8ecd9;
-  --danger: #c23b3b;
-  --ok: #2f8a4e;
-  --ok-soft: #e4f3ea;
-  /* Changes 列表 Unstaged 等状态色 */
-  --info: #2f6bad;
-  --info-soft: #e3eef8;
-  --diff-del-bg: #fceaea;
-  --diff-add-bg: #e6f5eb;
-  --diff-hunk-bg: #eef3f7;
-  --shadow-soft: 0 1px 2px rgba(26, 35, 48, 0.04), 0 4px 12px rgba(26, 35, 48, 0.04);
-  --focus-ring: 0 0 0 2px rgba(15, 143, 138, 0.28);
-  --splitter: #d5dee6;
-  --splitter-active: #0f8f8a;
+  --bg-elevated: #ffffff;
+  --bg-editor: #ffffff;
+  --bg-input: #ffffff;
+  --bg-muted: #e8ebef;
+  --bg-hover: #dde3ea;
+  --bg-active: #d0d7de;
+  --border: #c8d0d9;
+  --border-strong: #9aa4b0;
+  --border-subtle: #dde3ea;
+  /* #1F2328 on #fff ≈ 16:1；dim ≈ 5.5:1；faint 仅装饰 */
+  --text: #1f2328;
+  --text-dim: #4d5562;
+  --text-faint: #6e7781;
+  --accent: #0a7a75;
+  --accent-soft: #c8ebe8;
+  --accent-deep: #055f5b;
+  --warn: #9a6700;
+  --warn-soft: #fff3d4;
+  --danger: #cf222e;
+  --danger-soft: #ffe8ea;
+  --ok: #1a7f37;
+  --ok-soft: #dafbe1;
+  --info: #0969da;
+  --info-soft: #ddf0ff;
+  --diff-del-bg: #ffebe9;
+  --diff-add-bg: #dafbe1;
+  --diff-hunk-bg: #eef1f5;
+  --diff-del-fg: #a40e26;
+  --diff-add-fg: #116329;
+  --shadow-soft: 0 1px 2px rgba(31, 35, 40, 0.06), 0 3px 12px rgba(31, 35, 40, 0.06);
+  --shadow-elevated: 0 2px 8px rgba(31, 35, 40, 0.12), 0 8px 24px rgba(31, 35, 40, 0.1);
+  --focus-ring: 0 0 0 2px rgba(10, 122, 117, 0.35);
+  --selection: rgba(10, 122, 117, 0.2);
+  --splitter: #c8d0d9;
+  --splitter-active: #0a7a75;
   --sans: "Source Sans 3", "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
-  --radius: 5px;
+  --app-font-size: 13px;
+  --radius: 4px;
   --sidebar-w: 268px;
+  --bg-wash-a: transparent;
+  --bg-wash-b: transparent;
+  --scrollbar-thumb: #b0b8c2;
+  --scrollbar-thumb-hover: #8b949e;
 
   /*
-   * 提交图色槽（白底高对比、色相均匀错开；0 = 品牌主线）
-   * 顺序：teal · blue · amber · violet · rose · indigo · coral · lime · fuchsia · sky
+   * 提交图色槽（白底高对比；0 = 品牌主线）
+   * teal · blue · amber · violet · rose · indigo · coral · lime · fuchsia · sky
    */
-  --graph-0: #0f8f8a;
-  --graph-0-soft: #d8f3f1;
-  --graph-1: #1a6fd4;
-  --graph-1-soft: #dceafb;
-  --graph-2: #d48900;
-  --graph-2-soft: #fef0d2;
-  --graph-3: #7c3bed;
-  --graph-3-soft: #ebe4ff;
-  --graph-4: #e11d6a;
+  --graph-0: #0a7a75;
+  --graph-0-soft: #c8ebe8;
+  --graph-1: #0969da;
+  --graph-1-soft: #ddf0ff;
+  --graph-2: #9a6700;
+  --graph-2-soft: #fff3d4;
+  --graph-3: #8250df;
+  --graph-3-soft: #f0e7ff;
+  --graph-4: #bf3989;
   --graph-4-soft: #fce0eb;
-  --graph-5: #3b46d4;
+  --graph-5: #4c4fbf;
   --graph-5-soft: #e0e3fc;
-  --graph-6: #e04e2a;
-  --graph-6-soft: #fce4dc;
-  --graph-7: #5b8f14;
+  --graph-6: #bc4c00;
+  --graph-6-soft: #ffe8d6;
+  --graph-7: #4d7c0f;
   --graph-7-soft: #e8f2d4;
-  --graph-8: #c026d3;
+  --graph-8: #a21caf;
   --graph-8-soft: #f7dffb;
-  --graph-9: #0284c7;
+  --graph-9: #0550ae;
   --graph-9-soft: #d7effa;
-  --graph-shared: #94a3b0;
-  --graph-shared-soft: #eef1f4;
-  --graph-base: #5c6b7a;
-  --graph-base-soft: #e6eaee;
+  --graph-shared: #6e7781;
+  --graph-shared-soft: #e8ebef;
+  --graph-base: #4d5562;
+  --graph-base-soft: #dde3ea;
+}
+
+[data-theme="dark"] {
+  /*
+   * 深色 · JetBrains New UI / Darcula 气质
+   * 深灰 chrome · 更深编辑区 · 亮语义色
+   */
+  --bg-app: #1e1f22;
+  --bg-window: #2b2d30;
+  --bg-chrome: #2b2d30;
+  --bg-sidebar: #2b2d30;
+  --bg-toolbar: #2b2d30;
+  --bg-panel: #313335;
+  --bg-elevated: #393b40;
+  --bg-editor: #1e1f22;
+  --bg-input: #1e1f22;
+  --bg-muted: #34363a;
+  --bg-hover: #3c3f44;
+  --bg-active: #43454a;
+  --border: #43454a;
+  --border-strong: #5a5d64;
+  --border-subtle: #353739;
+  --text: #dfe1e5;
+  --text-dim: #9da0a8;
+  --text-faint: #6f737a;
+  --accent: #3dccb8;
+  --accent-soft: #1a3d38;
+  --accent-deep: #5fd9c8;
+  --warn: #e2a336;
+  --warn-soft: #3d3118;
+  --danger: #e05454;
+  --danger-soft: #3d1f1f;
+  --ok: #5aad6a;
+  --ok-soft: #1c3324;
+  --info: #589df6;
+  --info-soft: #1a2c42;
+  --diff-del-bg: #402424;
+  --diff-add-bg: #1e3326;
+  --diff-hunk-bg: #2a2c30;
+  --diff-del-fg: #f09595;
+  --diff-add-fg: #8fd49a;
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 16px rgba(0, 0, 0, 0.28);
+  --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.35);
+  --focus-ring: 0 0 0 2px rgba(61, 204, 184, 0.38);
+  --selection: rgba(61, 204, 184, 0.28);
+  --splitter: #43454a;
+  --splitter-active: #3dccb8;
+  --bg-wash-a: transparent;
+  --bg-wash-b: transparent;
+  --scrollbar-thumb: #4e5158;
+  --scrollbar-thumb-hover: #6a6e76;
+
+  --graph-0: #3dccb8;
+  --graph-0-soft: #1a3d38;
+  --graph-1: #589df6;
+  --graph-1-soft: #1a2c42;
+  --graph-2: #e2a336;
+  --graph-2-soft: #3d3118;
+  --graph-3: #b39ddb;
+  --graph-3-soft: #2e2640;
+  --graph-4: #f06292;
+  --graph-4-soft: #3d1e2c;
+  --graph-5: #7986cb;
+  --graph-5-soft: #262840;
+  --graph-6: #ff8a65;
+  --graph-6-soft: #3d2618;
+  --graph-7: #aed581;
+  --graph-7-soft: #2a331c;
+  --graph-8: #ce93d8;
+  --graph-8-soft: #352038;
+  --graph-9: #4fc3f7;
+  --graph-9-soft: #183040;
+  --graph-shared: #6f737a;
+  --graph-shared-soft: #34363a;
+  --graph-base: #9da0a8;
+  --graph-base-soft: #34363a;
 }
 
 *,
@@ -76,11 +175,9 @@ body,
   width: 100%;
   overflow: hidden;
   font-family: var(--sans);
+  font-size: var(--app-font-size, 13px);
   color: var(--text);
-  background:
-    radial-gradient(1200px 520px at 8% -12%, #d9ebea 0%, transparent 55%),
-    radial-gradient(900px 480px at 100% 0%, #e4ebf2 0%, transparent 50%),
-    var(--bg-window);
+  background: var(--bg-window);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -91,8 +188,8 @@ textarea {
 }
 
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -100,17 +197,18 @@ textarea {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c5d0da;
+  background: var(--scrollbar-thumb);
   border-radius: 4px;
-  border: 1px solid transparent;
+  border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a8b6c3;
+  background: var(--scrollbar-thumb-hover);
   background-clip: padding-box;
+  border: 2px solid transparent;
 }
 
 ::selection {
-  background: rgba(15, 143, 138, 0.18);
+  background: var(--selection);
 }

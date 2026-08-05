@@ -1014,7 +1014,7 @@ async function focusEdit() {
   font-size: 12px;
   line-height: 1.4;
   color: var(--accent-deep);
-  background: color-mix(in srgb, var(--accent-soft) 75%, #fff);
+  background: color-mix(in srgb, var(--accent-soft) 75%, var(--bg-panel));
   border-bottom: 1px solid var(--border);
 }
 
@@ -1097,7 +1097,7 @@ async function focusEdit() {
 }
 
 .base-head {
-  background: color-mix(in srgb, #94a3b8 22%, transparent);
+  background: color-mix(in srgb, var(--text-faint) 22%, transparent);
 }
 
 .mid-head {
@@ -1121,7 +1121,7 @@ async function focusEdit() {
   overflow: auto;
   flex: 1;
   min-height: 0;
-  background: #f7f9fb;
+  background: var(--bg-editor);
 }
 
 .base-empty {
@@ -1132,19 +1132,19 @@ async function focusEdit() {
 }
 
 .left-col .code {
-  background: color-mix(in srgb, var(--diff-add-bg) 40%, #f7f9fb);
+  background: color-mix(in srgb, var(--diff-add-bg) 40%, var(--bg-editor));
 }
 
 .right-col .code {
-  background: color-mix(in srgb, var(--diff-del-bg) 40%, #f7f9fb);
+  background: color-mix(in srgb, var(--diff-del-bg) 40%, var(--bg-editor));
 }
 
 .base-col .code {
-  background: color-mix(in srgb, #94a3b8 12%, #f7f9fb);
+  background: color-mix(in srgb, var(--text-faint) 12%, var(--bg-editor));
 }
 
 .mid-code {
-  background: #fff;
+  background: var(--bg-editor);
 }
 
 .line {
@@ -1184,7 +1184,7 @@ async function focusEdit() {
   max-height: 160px;
   overflow: auto;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, #94a3b8 14%, #fff);
+  background: color-mix(in srgb, var(--text-faint) 14%, var(--bg-panel));
   font-size: 11.5px;
 }
 
@@ -1241,7 +1241,7 @@ async function focusEdit() {
   font-size: 12px;
   line-height: 1.55;
   color: var(--text);
-  background: #fff;
+  background: var(--bg-input);
   outline: none;
 }
 
@@ -1252,7 +1252,7 @@ async function focusEdit() {
   flex-wrap: wrap;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--accent-soft) 70%, #fff);
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--bg-panel));
   flex-shrink: 0;
 }
 

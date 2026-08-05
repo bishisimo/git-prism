@@ -55,9 +55,7 @@ function openBlueprints() {
   gap: 12px;
   text-align: center;
   padding: 48px 40px;
-  background:
-    radial-gradient(900px 420px at 50% 0%, #d9ebea 0%, transparent 60%),
-    var(--bg-window);
+  background: var(--bg-window);
 }
 
 .hero {

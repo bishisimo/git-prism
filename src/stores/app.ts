@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { createDiscreteApi } from "naive-ui";
 import { api } from "../api/tauri";
 import type {
+  AppearanceSettings,
   AppSettings,
   BranchWatch,
   ChangeBrowserMode,
@@ -19,12 +20,21 @@ import type {
   WatchEvent,
   WatchRangeSummary,
 } from "../types";
+import { applyAppearance } from "../theme/appearance";
 import { capabilitiesFor } from "../utils/changeCapabilities";
 import { watchTipKey, pruneNonLatestWatchEvents, latestWatchEventIds } from "../utils/branchWatch";
 
 const { message } = createDiscreteApi(["message"]);
 
 const MAX_WATCH_EVENTS = 50;
+
+function emptyAppearance(): AppearanceSettings {
+  return {
+    theme: "system",
+    uiFont: "source-sans",
+    fontSize: 13,
+  };
+}
 
 function emptySettings(): AppSettings {
   return {
@@ -54,6 +64,7 @@ function emptySettings(): AppSettings {
       timeoutSecs: 60,
       assistConflicts: true,
     },
+    appearance: emptyAppearance(),
     favoriteBranches: {},
     compareBranches: {},
     watchedBaselines: [],
@@ -104,12 +115,14 @@ export const useAppStore = defineStore("app", () => {
       ...loaded,
       git: { ...emptySettings().git, ...(loaded.git ?? {}) },
       ai: { ...emptySettings().ai, ...(loaded.ai ?? {}) },
+      appearance: { ...emptyAppearance(), ...(loaded.appearance ?? {}) },
       favoriteBranches: { ...(loaded.favoriteBranches ?? {}) },
       compareBranches: { ...(loaded.compareBranches ?? {}) },
       watchedBaselines: [...(loaded.watchedBaselines ?? [])],
       watchTips: { ...(loaded.watchTips ?? {}) },
       watchEvents: [...(loaded.watchEvents ?? [])],
     };
+    applyAppearance(settings.value.appearance);
   }
 
   async function persistSettings() {

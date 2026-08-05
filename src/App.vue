@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { computed, onMounted } from "vue";
 import {
   NConfigProvider,
   NDialogProvider,
   NMessageProvider,
+  darkTheme,
   zhCN,
   dateZhCN,
 } from "naive-ui";
-import { prismThemeOverrides } from "./theme/naive";
+import { buildPrismThemeOverrides } from "./theme/naive";
+import { appliedAppearance, isDarkTheme } from "./theme/appearance";
 import { useAppStore } from "./stores/app";
 import AppShell from "./components/shell/AppShell.vue";
 import SettingsPage from "./components/shell/SettingsPage.vue";
 
 const store = useAppStore();
+
+const naiveTheme = computed(() => (isDarkTheme.value ? darkTheme : null));
+const themeOverrides = computed(() =>
+  buildPrismThemeOverrides(isDarkTheme.value ? "dark" : "light", appliedAppearance.value),
+);
 
 onMounted(() => {
   void store.bootstrap();
@@ -21,7 +28,8 @@ onMounted(() => {
 
 <template>
   <NConfigProvider
-    :theme-overrides="prismThemeOverrides"
+    :theme="naiveTheme"
+    :theme-overrides="themeOverrides"
     :locale="zhCN"
     :date-locale="dateZhCN"
   >
