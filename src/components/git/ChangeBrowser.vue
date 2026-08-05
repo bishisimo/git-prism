@@ -19,6 +19,7 @@ import {
   ArrowUndoOutline,
   CopyOutline,
   DocumentOutline,
+  DocumentTextOutline,
   EyeOffOutline,
   RemoveOutline,
   TrashOutline,
@@ -555,6 +556,16 @@ const menuOptions = computed<DropdownOption[]>(() => {
   if (opts.length) {
     opts.push({ type: "divider", key: "d-path" });
   }
+  if (!isDir && t.files[0]?.status !== "D") {
+    opts.push(
+      menuItem({
+        label: "查看当前文件",
+        key: "open-files",
+        icon: DocumentTextOutline,
+        tone: "info",
+      }),
+    );
+  }
   opts.push(
     menuItem({
       label: "复制相对路径",
@@ -670,6 +681,8 @@ function onMenuSelect(key: string | number) {
     void applyStage(t.files, false);
   } else if (key === "discard") {
     discardFiles(t.files, t.path);
+  } else if (key === "open-files") {
+    openFileInFiles(t.path);
   } else if (key === "copy-rel") {
     void copyMenuPath(t.path, false);
   } else if (key === "copy-abs") {
@@ -677,6 +690,11 @@ function onMenuSelect(key: string | number) {
   } else if (key === "delete") {
     deletePathsConfirm(t);
   }
+}
+
+function openFileInFiles(rel: string) {
+  if (!rel) return;
+  store.openInFilesView(rel);
 }
 
 async function copyMenuPath(rel: string, absolute: boolean) {
@@ -1133,9 +1151,19 @@ defineExpose({ showIgnored, loading });
                       {{ f.conflicted ? "!" : f.status === "U" ? "A" : f.status.charAt(0) }}
                     </span>
                     <button
+                      v-if="!f.isDir && f.status !== 'D'"
+                      type="button"
+                      class="row-action"
+                      title="查看当前文件"
+                      @click.stop="openFileInFiles(f.path)"
+                    >
+                      <NIcon :component="DocumentTextOutline" :size="13" />
+                    </button>
+                    <button
                       v-if="caps?.canDiscard && section.key !== 'ignored' && section.key !== 'conflicts'"
                       type="button"
-                      class="discard"
+                      class="row-action discard"
+                      title="丢弃更改"
                       @click.stop="discardFiles([f], f.path)"
                     >
                       ↩
@@ -1155,6 +1183,7 @@ defineExpose({ showIgnored, loading });
                   @toggle-file="(file, checked) => applyStage([file], checked)"
                   @toggle-files="(files, checked) => applyStage(files, checked)"
                   @discard="(file) => discardFiles([file], file.path)"
+                  @open-in-files="(file) => openFileInFiles(file.path)"
                   @toggle-dir="toggleDir"
                   @contextmenu="(payload) => openContext(section.key, payload)"
                 />
@@ -1546,7 +1575,10 @@ defineExpose({ showIgnored, loading });
   color: var(--danger);
 }
 
-.discard {
+.row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
   color: var(--text-faint);
@@ -1555,10 +1587,16 @@ defineExpose({ showIgnored, loading });
   border-radius: 3px;
   width: 20px;
   height: 20px;
+  flex-shrink: 0;
+  padding: 0;
 }
 
-.row:hover .discard {
+.row:hover .row-action {
   opacity: 1;
+}
+
+.row-action:hover {
+  color: var(--text);
 }
 
 .empty,

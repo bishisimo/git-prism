@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NCheckbox, NIcon } from "naive-ui";
-import { DocumentOutline, FolderOutline } from "@vicons/ionicons5";
+import { DocumentOutline, DocumentTextOutline, FolderOutline } from "@vicons/ionicons5";
 import type { ChangeFile } from "../../types";
 import type { ChangeTreeNode } from "../../utils/changeGroups";
 import { collectFiles, countFiles } from "../../utils/changeGroups";
@@ -32,6 +32,7 @@ const emit = defineEmits<{
   toggleFile: [file: ChangeFile, checked: boolean];
   toggleFiles: [files: ChangeFile[], checked: boolean];
   discard: [file: ChangeFile];
+  openInFiles: [file: ChangeFile];
   toggleDir: [key: string];
   contextmenu: [payload: ChangeContextTarget];
 }>();
@@ -41,6 +42,10 @@ const showCheckbox = props.showCheckbox !== false;
 
 function isSelected(f: ChangeFile) {
   return props.selectedPath === f.path && props.selectedStaged === f.staged;
+}
+
+function canOpenInFiles(f: ChangeFile) {
+  return !f.isDir && f.status !== "D";
 }
 
 function onDirCheck(node: ChangeTreeNode, checked: boolean) {
@@ -113,6 +118,7 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
         @toggle-file="(f, c) => emit('toggleFile', f, c)"
         @toggle-files="(fs, c) => emit('toggleFiles', fs, c)"
         @discard="emit('discard', $event)"
+        @open-in-files="emit('openInFiles', $event)"
         @toggle-dir="emit('toggleDir', $event)"
         @contextmenu="emit('contextmenu', $event)"
       />
@@ -140,9 +146,19 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
           {{ node.file.status === "U" ? "A" : node.file.status === "I" ? "I" : node.file.status }}
         </span>
         <button
+          v-if="canOpenInFiles(node.file)"
+          type="button"
+          class="row-action"
+          title="查看当前文件"
+          @click.stop="emit('openInFiles', node.file)"
+        >
+          <NIcon :component="DocumentTextOutline" :size="13" />
+        </button>
+        <button
           v-if="sectionKey !== 'ignored'"
           type="button"
-          class="discard"
+          class="row-action discard"
+          title="丢弃更改"
           @click.stop="emit('discard', node.file)"
         >
           ↩
@@ -335,16 +351,26 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
   color: var(--text-faint);
 }
 
-.discard {
+.row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
   color: var(--text-faint);
   cursor: pointer;
   opacity: 0;
   flex-shrink: 0;
+  padding: 0;
+  width: 18px;
+  height: 18px;
 }
 
-.row:hover .discard {
+.row:hover .row-action {
   opacity: 1;
+}
+
+.row-action:hover {
+  color: var(--text);
 }
 </style>

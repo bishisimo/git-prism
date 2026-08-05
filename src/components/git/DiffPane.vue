@@ -12,7 +12,7 @@ import {
   useMessage,
 } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
-import { CopyOutline, OpenOutline, SearchOutline } from "@vicons/ionicons5";
+import { CopyOutline, DocumentTextOutline, OpenOutline, SearchOutline } from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -102,6 +102,12 @@ async function openExternal() {
   } catch (e) {
     message.error(`无法打开：${e}`);
   }
+}
+
+/** 切换到 Files 视图并预览工作区中该文件的当前内容。 */
+function openInFiles() {
+  if (!props.file) return;
+  store.openInFilesView(props.file);
 }
 
 interface DiffLine {
@@ -410,6 +416,16 @@ defineExpose({
             <NIcon :component="CopyOutline" :size="14" />
           </NButton>
         </NDropdown>
+        <NButton
+          v-if="file"
+          size="tiny"
+          quaternary
+          class="path-action"
+          title="查看当前文件"
+          @click="openInFiles"
+        >
+          <NIcon :component="DocumentTextOutline" :size="14" />
+        </NButton>
         <NButton
           v-if="file"
           size="tiny"

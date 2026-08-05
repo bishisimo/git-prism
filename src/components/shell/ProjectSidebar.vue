@@ -5,9 +5,15 @@ import { NButton, NIcon } from "naive-ui";
 import { DocumentOutline, FolderOutline } from "@vicons/ionicons5";
 import type { ProjectRef } from "../../types";
 import AddProjectModal from "./AddProjectModal.vue";
+import { useDragWidth } from "../../composables/useDragWidth";
 
 const store = useAppStore();
 const addShow = ref(false);
+
+const { width: sidebarWidth, onHandleDown: onSidebarResize } = useDragWidth(268, {
+  min: 200,
+  max: 480,
+});
 
 function statusText(p: ProjectRef) {
   const s = p.summary;
@@ -35,7 +41,11 @@ function statusClass(p: ProjectRef) {
 </script>
 
 <template>
-  <aside v-if="store.activeWorkspace" class="sidebar">
+  <aside
+    v-if="store.activeWorkspace"
+    class="sidebar"
+    :style="{ width: `${sidebarWidth}px` }"
+  >
     <div class="section">
       <div class="section-head">
         <span>Projects</span>
@@ -96,13 +106,19 @@ function statusClass(p: ProjectRef) {
       </NButton>
     </div>
 
+    <div
+      class="splitter"
+      title="拖拽调整侧栏宽度"
+      @mousedown="onSidebarResize"
+    />
+
     <AddProjectModal v-model:show="addShow" />
   </aside>
 </template>
 
 <style scoped>
 .sidebar {
-  width: var(--sidebar-w);
+  position: relative;
   height: 100%;
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
@@ -111,6 +127,22 @@ function statusClass(p: ProjectRef) {
   flex-shrink: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.splitter {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+  z-index: 3;
+  background: transparent;
+}
+
+.splitter:hover,
+.splitter:active {
+  background: var(--splitter-active);
 }
 
 .section {
@@ -205,13 +237,17 @@ function statusClass(p: ProjectRef) {
   font-size: 13.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .p-branch {
   font-family: var(--mono);
   font-size: 11px;
   color: var(--text-dim);
-  max-width: 110px;
+  max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

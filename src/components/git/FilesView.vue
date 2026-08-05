@@ -472,7 +472,36 @@ async function loadRoot() {
     message.error(String(e));
   } finally {
     loading.value = false;
+    await consumePendingFilesOpen();
   }
+}
+
+/** 展开相对路径的各级父目录，便于在树中定位。 */
+async function revealInTree(rel: string) {
+  const project = store.activeProject;
+  if (!project) return;
+  const parts = rel.split("/").filter(Boolean);
+  if (parts.length <= 1) return;
+  let prefix = "";
+  const next = { ...expanded.value };
+  for (let i = 0; i < parts.length - 1; i++) {
+    prefix = prefix ? `${prefix}/${parts[i]}` : parts[i]!;
+    if (next[prefix]) continue;
+    try {
+      next[prefix] = await api.listTree(project.path, prefix);
+    } catch {
+      break;
+    }
+  }
+  expanded.value = next;
+}
+
+async function consumePendingFilesOpen() {
+  const pending = store.pendingFilesOpen;
+  if (!pending) return;
+  store.clearPendingFilesOpen();
+  await revealInTree(pending.path);
+  await openPath(pending.path, pending.line);
 }
 
 async function toggleDir(node: TreeNode) {
@@ -941,6 +970,14 @@ watch(
   () => store.activeProject?.path,
   () => void loadRoot(),
   { immediate: true },
+);
+
+watch(
+  () => store.pendingFilesOpen,
+  (pending) => {
+    if (!pending || loading.value) return;
+    void consumePendingFilesOpen();
+  },
 );
 </script>
 

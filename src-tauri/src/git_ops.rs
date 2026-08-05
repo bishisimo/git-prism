@@ -940,11 +940,13 @@ pub fn get_diff(
     run_git(path, &args)
 }
 
+/// Stages paths into the index. Uses `-f` so intentionally selected ignored
+/// (hidden) entries can be added; tracked paths are unaffected.
 pub fn stage_files(path: &Path, files: &[String]) -> AppResult<()> {
     if files.is_empty() {
         return Ok(());
     }
-    let mut args = vec!["add", "--"];
+    let mut args = vec!["add", "-f", "--"];
     let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
     args.extend(refs);
     run_git(path, &args)?;

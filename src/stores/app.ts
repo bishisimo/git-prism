@@ -84,6 +84,9 @@ export const useAppStore = defineStore("app", () => {
   /** 进入冲突流程前的主视图，操作结束后还原。 */
   const conflictReturnView = ref<MainView | null>(null);
 
+  /** Files 视图待打开的仓库相对路径（由 Changes 等跳转写入，FilesView 消费后清空）。 */
+  const pendingFilesOpen = ref<{ path: string; line?: number } | null>(null);
+
   const activeWorkspace = computed(
     () => workspaces.value.find((w) => w.id === activeWorkspaceId.value) ?? null,
   );
@@ -316,6 +319,18 @@ export const useAppStore = defineStore("app", () => {
     if (!ws) return;
     // 兼容旧会话里可能残留的 history
     ws.mainView = (view as string) === "history" ? "branches" : view;
+  }
+
+  /** 切换到 Files 并打开仓库内相对路径对应的当前工作区文件。 */
+  function openInFilesView(relPath: string, opts?: { line?: number }) {
+    const ws = activeWorkspace.value;
+    if (!ws || !relPath) return;
+    pendingFilesOpen.value = { path: relPath, line: opts?.line };
+    setMainView("files");
+  }
+
+  function clearPendingFilesOpen() {
+    pendingFilesOpen.value = null;
   }
 
   async function openWorkspaceFile(filePath: string, title: string) {
@@ -838,6 +853,7 @@ export const useAppStore = defineStore("app", () => {
     conflictOverview,
     conflictOverviewDeferred,
     conflictReturnView,
+    pendingFilesOpen,
     loadSettings,
     persistSettings,
     openWorkspacePath,
@@ -859,6 +875,8 @@ export const useAppStore = defineStore("app", () => {
     rememberConflictReturnView,
     restoreConflictReturnView,
     setMainView,
+    openInFilesView,
+    clearPendingFilesOpen,
     openWorkspaceFile,
     showOverview,
     openBlueprintsPage,
