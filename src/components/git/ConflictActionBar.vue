@@ -4,7 +4,6 @@ import { NButton, NInput, useDialog, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import { afterOpAdvance, finishConflictFlow, overviewFromOpState } from "../../utils/conflictFlow";
-import { loadWorkingTreeSession } from "../../utils/changeSession";
 
 const emit = defineEmits<{
   refreshed: [];
@@ -44,12 +43,6 @@ const unresolved = computed(
   () => session.value?.files.filter((f) => f.conflicted).length ?? 0,
 );
 
-const canMarkCurrent = computed(() => {
-  const s = session.value;
-  if (!s?.selectedPath || !caps.value?.canMarkResolved) return false;
-  return !!s.files.find((f) => f.path === s.selectedPath)?.conflicted;
-});
-
 const continueLabel = computed(() => {
   if (stopReason.value === "edit") return "完成编辑并继续";
   if (stopReason.value === "message") return "用说明继续";
@@ -59,39 +52,11 @@ const continueLabel = computed(() => {
   return "继续";
 });
 
-async function markResolved() {
-  const project = store.activeProject;
-  const s = session.value;
-  const path = s?.selectedPath;
-  if (!project || !path || busy.value) return;
-  busy.value = true;
-  try {
-    await api.markResolved(project.path, [path]);
-    message.success(`已解决：${path}`);
-    await loadWorkingTreeSession(store);
-    await store.refreshActiveProject();
-    if (path) {
-      store.selectChangeFile(path, store.changeSession?.selectedStaged ?? null);
-    }
-    if (store.changeBrowserMode !== "focus") {
-      store.setChangeBrowserMode("focus");
-    }
-    const conflicts = store.changeSession?.files.filter((f) => f.conflicted) ?? [];
-    if (conflicts.length === 0 && opKind.value) {
-      message.info(`本提交冲突已解决 · 可继续 review，然后「${continueLabel.value}」`);
-    }
-  } catch (e) {
-    message.error(String(e));
-  } finally {
-    busy.value = false;
-  }
-}
-
 async function doContinue(msg?: string | null) {
   const project = store.activeProject;
   if (!project || busy.value) return;
   if (unresolved.value > 0) {
-    message.info(`还有 ${unresolved.value} 个冲突文件未解决`);
+    message.info(`还有 ${unresolved.value} 个冲突文件未标记解决`);
     return;
   }
   busy.value = true;
@@ -233,20 +198,15 @@ async function reopenOverview() {
         冲突概览
       </NButton>
       <NButton
-        v-if="caps?.canMarkResolved"
-        size="small"
-        :disabled="!canMarkCurrent"
-        :loading="busy"
-        @click="markResolved"
-      >
-        标记已解决
-      </NButton>
-      <NButton
         size="small"
         type="primary"
         :disabled="unresolved > 0"
         :loading="busy"
-        :title="unresolved > 0 ? `还有 ${unresolved} 个冲突文件` : undefined"
+        :title="
+          unresolved > 0
+            ? `还有 ${unresolved} 个冲突文件未在上方标记解决，无法继续`
+            : '全部冲突文件已标记后，确认继续当前操作'
+        "
         @click="continueOp"
       >
         {{ continueLabel }}

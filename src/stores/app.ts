@@ -607,6 +607,34 @@ export const useAppStore = defineStore("app", () => {
     if (changed) await persistSettings();
   }
 
+  /** 本地分支删除后，从收藏与对比列表中移除该分支名。 */
+  async function removeBranchRefs(repoKey: string, name: string) {
+    if (!name) return;
+    let changed = false;
+
+    const favPrev = settings.value.favoriteBranches[repoKey] ?? [];
+    if (favPrev.includes(name)) {
+      const favNext = favPrev.filter((n) => n !== name);
+      const favMap = { ...settings.value.favoriteBranches };
+      if (favNext.length) favMap[repoKey] = favNext;
+      else delete favMap[repoKey];
+      settings.value.favoriteBranches = favMap;
+      changed = true;
+    }
+
+    const cmpPrev = settings.value.compareBranches[repoKey] ?? [];
+    if (cmpPrev.includes(name)) {
+      const cmpNext = cmpPrev.filter((n) => n !== name);
+      const cmpMap = { ...settings.value.compareBranches };
+      if (cmpNext.length) cmpMap[repoKey] = cmpNext;
+      else delete cmpMap[repoKey];
+      settings.value.compareBranches = cmpMap;
+      changed = true;
+    }
+
+    if (changed) await persistSettings();
+  }
+
   function getCompareBranches(repoKey: string): string[] {
     return settings.value.compareBranches[repoKey] ?? [];
   }
@@ -920,6 +948,7 @@ export const useAppStore = defineStore("app", () => {
     isBranchFavorite,
     toggleBranchFavorite,
     renameBranchRefs,
+    removeBranchRefs,
     getCompareBranches,
     setCompareBranches,
     unreadWatchCount,

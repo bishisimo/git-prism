@@ -110,6 +110,9 @@ export const api = {
   renameBranch: (path: string, old: string, newName: string) =>
     invoke<void>("rename_branch", { path, old, new: newName }),
 
+  deleteBranch: (path: string, name: string, force = false) =>
+    invoke<void>("delete_branch", { path, name, force }),
+
   fetch: (path: string) => invoke<string>("git_fetch", { path }),
 
   pull: (path: string) => invoke<string>("git_pull", { path }),

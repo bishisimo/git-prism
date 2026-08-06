@@ -35,6 +35,7 @@ pub fn run() {
             commands::checkout_risk,
             commands::create_branch,
             commands::rename_branch,
+            commands::delete_branch,
             commands::git_fetch,
             commands::git_pull,
             commands::git_push,

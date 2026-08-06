@@ -176,6 +176,11 @@ pub fn rename_branch(path: String, old: String, new: String) -> Result<(), Strin
 }
 
 #[tauri::command]
+pub fn delete_branch(path: String, name: String, force: bool) -> Result<(), String> {
+    git_ops::delete_branch(&path_buf(&path), &name, force).map_err(String::from)
+}
+
+#[tauri::command]
 pub async fn git_fetch(path: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || git_ops::fetch(&path_buf(&path)))
         .await

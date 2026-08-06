@@ -1287,6 +1287,7 @@ pub fn checkout_risk(path: &Path, target: &str) -> AppResult<CheckoutRisk> {
     })
 }
 
+/// 在起点上创建本地分支；带起点时使用 `--no-track`，避免从远程跟踪分支分叉时误绑 upstream。
 pub fn create_branch(
     path: &Path,
     name: &str,
@@ -1295,14 +1296,24 @@ pub fn create_branch(
 ) -> AppResult<()> {
     let start = start_point.map(str::trim).filter(|s| !s.is_empty());
     if checkout {
-        let mut args = vec!["checkout", "-b", name];
+        // `-b` 会把紧随其后的参数当作分支名，故 `--no-track` 必须放在 `-b` 之前
+        let mut args = vec!["checkout"];
+        if start.is_some() {
+            args.push("--no-track");
+        }
+        args.push("-b");
+        args.push(name);
         if let Some(s) = start {
             args.push(s);
         }
         run_git(path, &args)?;
         invalidate_status_cache(path);
     } else {
-        let mut args = vec!["branch", name];
+        let mut args = vec!["branch"];
+        if start.is_some() {
+            args.push("--no-track");
+        }
+        args.push(name);
         if let Some(s) = start {
             args.push(s);
         }
@@ -1326,6 +1337,32 @@ pub fn rename_branch(path: &Path, old: &str, new: &str) -> AppResult<()> {
         return Err(AppError::msg(format!("分支已存在：{new}")));
     }
     run_git(path, &["branch", "-m", old, new])?;
+    invalidate_status_cache(path);
+    Ok(())
+}
+
+/// 删除本地分支。`force` 为 false 时用 `-d`（须已合并）；为 true 时用 `-D`。
+pub fn delete_branch(path: &Path, name: &str, force: bool) -> AppResult<()> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::msg("分支名不能为空"));
+    }
+    validate_refname(name)?;
+    if !local_branch_exists(path, name)? {
+        return Err(AppError::msg(format!("本地分支不存在：{name}")));
+    }
+    if current_branch(path).as_deref() == Some(name) {
+        return Err(AppError::msg("不能删除当前检出的分支，请先切换到其它分支"));
+    }
+    if let Some(other) = worktree_path_for_branch(path, name)? {
+        return Err(AppError::msg(format!(
+            "分支 {name} 正在另一 worktree 检出（{other}），无法删除"
+        )));
+    }
+    let flag = if force { "-D" } else { "-d" };
+    run_git(path, &["branch", flag, name]).map_err(|e| {
+        AppError::msg(format!("删除分支 {name} 失败：{e}"))
+    })?;
     invalidate_status_cache(path);
     Ok(())
 }
@@ -1905,9 +1942,9 @@ pub fn set_branch_remote(
     Ok(())
 }
 
-/// 快进更新本地分支，或刷新远程跟踪分支；绝不强制改写历史。
+/// 快进更新本地分支，或刷新远程跟踪分支并同步同名本地；绝不强制改写历史。
 ///
-/// - 远程分支（如 `origin/main`）：仅 `fetch` 对应 ref
+/// - 远程分支（如 `origin/main`）：`fetch` 后同步同名本地（无则创建并跟踪，有则快进）
 /// - 本地分支：先 fetch 上游/指定源，再 FF；若该分支在其它 worktree 检出，则在对应路径执行 FF
 pub fn update_branch(
     path: &Path,
@@ -1924,7 +1961,7 @@ pub fn update_branch(
     }
 
     if is_remote {
-        return fetch_remote_tracking(path, name);
+        return pull_remote_to_local(path, name);
     }
 
     let source = resolve_update_source(path, name, from_ref)?;
@@ -1935,20 +1972,47 @@ pub fn update_branch(
         AppError::msg(format!("fetch {remote}/{remote_branch} 失败：{e}"))
     })?;
 
+    fast_forward_local_to(path, name, &source)
+}
+
+/// 拉取远程跟踪分支，并确保同名本地分支存在且快进到该 tip（不切换当前检出）。
+fn pull_remote_to_local(path: &Path, remote_ref: &str) -> AppResult<String> {
+    let fetch_msg = fetch_remote_tracking(path, remote_ref)?;
+    let local_name = remote_tracking_local_name(remote_ref)?;
+    validate_refname(local_name)?;
+
+    if !local_branch_exists(path, local_name)? {
+        run_git(path, &["branch", "--track", local_name, remote_ref]).map_err(|e| {
+            AppError::msg(format!(
+                "已更新 {remote_ref}，但创建本地分支 {local_name} 失败：{e}"
+            ))
+        })?;
+        invalidate_status_cache(path);
+        return Ok(format!(
+            "{fetch_msg}；已创建本地分支 {local_name}（跟踪 {remote_ref}）"
+        ));
+    }
+
+    let ff_msg = fast_forward_local_to(path, local_name, remote_ref)?;
+    Ok(format!("{fetch_msg}；{ff_msg}"))
+}
+
+/// 将已存在的本地分支快进到 `source`（假定 source 对应远程 tip 已 fetch）。
+fn fast_forward_local_to(path: &Path, name: &str, source: &str) -> AppResult<String> {
     let current = current_branch(path);
     if current.as_deref() == Some(name) {
-        let out = run_git(path, &["merge", "--ff-only", &source]).map_err(|e| {
+        let out = run_git(path, &["merge", "--ff-only", source]).map_err(|e| {
             AppError::msg(format!(
                 "无法快进当前分支 {name} 到 {source}（可能已分叉，需手动变基/合并）：{e}"
             ))
         })?;
         invalidate_status_cache(path);
-        return Ok(format_ff_message(name, &source, &out));
+        return Ok(format_ff_message(name, source, &out));
     }
 
     if let Some(other) = worktree_path_for_branch(path, name)? {
         let other_path = PathBuf::from(&other);
-        let out = run_git(&other_path, &["merge", "--ff-only", &source]).map_err(|e| {
+        let out = run_git(&other_path, &["merge", "--ff-only", source]).map_err(|e| {
             AppError::msg(format!(
                 "分支 {name} 正在另一 worktree 检出（{other}），无法快进到 {source}：{e}"
             ))

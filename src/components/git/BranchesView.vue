@@ -32,6 +32,7 @@ import {
   Star,
   StarOutline,
   SwapVerticalOutline,
+  TrashOutline,
 } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -136,6 +137,7 @@ const creating = ref(false);
 const renameShow = ref(false);
 const renameName = ref("");
 const renaming = ref(false);
+const deleting = ref(false);
 
 const drawerShow = ref(false);
 const drawerCommit = ref<CommitItem | null>(null);
@@ -794,10 +796,10 @@ const menuOptions = computed<DropdownOption[]>(() => {
   }
   opts.push({ type: "divider", key: "d0" });
   if (branch.isRemote) {
-    // 远程：同步 / 基于此创建 优先，变基与设上游次之
+    // 远程：同步同名本地 / 基于此创建 优先，变基与设上游次之
     opts.push(
       menuItem({
-        label: "拉取最新",
+        label: "拉取到本地",
         key: "update",
         icon: CloudDownloadOutline,
         tone: "info",
@@ -912,6 +914,16 @@ const menuOptions = computed<DropdownOption[]>(() => {
         icon: SwapVerticalOutline,
         tone: "warn",
         disabled: rebasing.value || picking.value || resetting.value,
+      }),
+    );
+    opts.push(
+      menuItem({
+        label: "删除…",
+        key: "delete",
+        icon: TrashOutline,
+        tone: "danger",
+        colorLabel: true,
+        disabled: deleting.value,
       }),
     );
   }
@@ -1263,6 +1275,7 @@ function onMenuSelect(key: string | number) {
   if (key === "rebase") confirmRebaseOnto(branch);
   if (key === "new-from") openCreate(branch.name);
   if (key === "rename") openRename(branch);
+  if (key === "delete") confirmDeleteBranch(branch);
   if (key === "update") void runUpdateBranch(branch);
   if (key === "update-pick") {
     updateFromTarget.value =
@@ -1562,6 +1575,65 @@ function openCreate(base?: string) {
 function openRename(branch: BranchInfo) {
   renameName.value = branch.name;
   renameShow.value = true;
+}
+
+function confirmDeleteBranch(branch: BranchInfo) {
+  if (branch.isRemote || branch.isCurrent || deleting.value) return;
+  dialog.warning({
+    title: "删除分支",
+    content: `确定删除本地分支「${branch.name}」？\n\n仅删除本地引用，不影响远程。若尚未合并到其它分支，安全删除会失败。`,
+    positiveText: "删除",
+    negativeText: "取消",
+    onPositiveClick: () => {
+      void runDeleteBranch(branch, false);
+    },
+  });
+}
+
+function isNotFullyMergedError(err: unknown): boolean {
+  const s = String(err).toLowerCase();
+  return (
+    s.includes("not fully merged") ||
+    s.includes("isn't fully merged") ||
+    s.includes("没有完全合并") ||
+    s.includes("未完全合并")
+  );
+}
+
+async function runDeleteBranch(branch: BranchInfo, force: boolean) {
+  const project = store.activeProject;
+  if (!project || deleting.value) return;
+  deleting.value = true;
+  try {
+    await api.deleteBranch(project.path, branch.name, force);
+    await store.removeBranchRefs(project.repoKey, branch.name);
+    if (selected.value?.name === branch.name) {
+      selected.value = null;
+    }
+    if (pushBranch.value === branch.name) {
+      pushBranch.value = null;
+      pushBranchUpstream.value = null;
+    }
+    message.success(force ? `已强制删除 ${branch.name}` : `已删除 ${branch.name}`);
+    await softRefreshBranches();
+    await store.refreshActiveProject();
+  } catch (e) {
+    if (!force && isNotFullyMergedError(e)) {
+      dialog.error({
+        title: "分支尚未合并",
+        content: `「${branch.name}」尚未完全合并。强制删除将丢弃仅存在于该分支上的提交，且无法通过本应用恢复。`,
+        positiveText: "强制删除",
+        negativeText: "取消",
+        onPositiveClick: () => {
+          void runDeleteBranch(branch, true);
+        },
+      });
+      return;
+    }
+    message.error(String(e));
+  } finally {
+    deleting.value = false;
+  }
 }
 
 /** NModal positive-click：返回 false 可阻止关闭 */
