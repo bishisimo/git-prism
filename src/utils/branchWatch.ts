@@ -75,7 +75,7 @@ export function groupWatchEventsByRemote(events: WatchEvent[]): {
   return order.map((k) => map.get(k)!).filter((g) => g.events.length > 0);
 }
 
-/** 是否为该远程+分支下最新一条（可提供更新/变基；与是否已读无关）。 */
+/** 是否为该远程+分支下最新一条（可提供更新基线；与是否已读无关）。 */
 export function isLatestWatchEvent(events: WatchEvent[], ev: WatchEvent): boolean {
   let best: WatchEvent | null = null;
   for (const e of events) {

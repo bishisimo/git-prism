@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { useAppStore } from "../../stores/app";
 import WorkspaceTabBar from "./WorkspaceTabBar.vue";
 import ProjectSidebar from "./ProjectSidebar.vue";
@@ -16,6 +16,22 @@ const store = useAppStore();
 
 const appFocus = computed(
   () => !!store.changeSession && store.changeBrowserMode === "focus",
+);
+
+/** 冲突会话不得留在 Changes 嵌入态。 */
+watch(
+  () =>
+    [
+      store.changeSession?.source.kind,
+      store.changeBrowserMode,
+      !!store.conflictOverview,
+    ] as const,
+  ([kind, mode, overviewOpen]) => {
+    if (overviewOpen) return;
+    if (kind === "conflict" && mode === "embedded") {
+      store.setChangeBrowserMode("focus");
+    }
+  },
 );
 
 const focusWorkingChrome = computed(() => {

@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { NButton, NModal, useDialog, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import { deferConflictResolve, finishConflictFlow, startResolvingConflicts } from "../../utils/conflictFlow";
+import {
+  deferConflictResolve,
+  finishConflictFlow,
+  isEnteringConflictResolve,
+  startResolvingConflicts,
+} from "../../utils/conflictFlow";
 
 const store = useAppStore();
 const message = useMessage();
@@ -11,12 +16,25 @@ const dialog = useDialog();
 const busy = ref(false);
 
 const overview = computed(() => store.conflictOverview);
-const show = computed({
-  get: () => !!overview.value,
-  set: (v: boolean) => {
-    if (!v) store.closeConflictOverview({ defer: true });
+const show = computed(() => !!overview.value);
+/** 刚打开时忽略 NModal 偶发的 update:show(false)，避免概览被立刻 defer 关掉。 */
+let openedAt = 0;
+watch(
+  overview,
+  (v) => {
+    if (v) openedAt = Date.now();
   },
-});
+  { flush: "sync" },
+);
+
+function onUpdateShow(v: boolean) {
+  if (v) return;
+  if (isEnteringConflictResolve()) return;
+  if (!overview.value) return;
+  if (Date.now() - openedAt < 120) return;
+  // 遮罩/Esc 关闭与「稍后处理」一致，不留下嵌入的冲突会话
+  deferConflictResolve(store);
+}
 
 const title = computed(() => {
   const op = overview.value?.op;
@@ -90,13 +108,14 @@ function abortOp() {
 
 <template>
   <NModal
-    v-model:show="show"
+    :show="show"
     preset="card"
     :title="title"
     :bordered="false"
     :mask-closable="true"
     style="width: min(520px, 92vw)"
     class="conflict-overview-modal"
+    @update:show="onUpdateShow"
   >
     <div v-if="overview" class="body">
       <div v-if="direction || progress" class="meta">

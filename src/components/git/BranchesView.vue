@@ -59,6 +59,7 @@ import {
   type GraphToneId,
 } from "../../utils/graphTones";
 import { useDragWidth } from "../../composables/useDragWidth";
+import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 import { openCommitSession, openRangeSession, loadWorkingTreeSession } from "../../utils/changeSession";
 import { presentConflictPause } from "../../utils/conflictFlow";
 import { splitRemoteBranch } from "../../utils/branchWatch";
@@ -1627,6 +1628,32 @@ watch(
   },
   { immediate: true },
 );
+
+const onBranchesTab = computed(
+  () =>
+    store.activeWorkspace?.mainView === "branches" && !!store.activeProject,
+);
+
+/** 切回「分支」tab 时重读列表（组件 lazy 常驻，否则仍是旧快照）。 */
+watch(
+  () => store.activeWorkspace?.mainView,
+  (v) => {
+    if (v === "branches" && store.activeProject) void softRefreshBranches();
+  },
+);
+
+/** fetch / pull / 更新远程跟踪后，重读本地 refs。 */
+watch(
+  () => store.refsRevision,
+  (rev, prev) => {
+    if (prev === undefined) return;
+    if (!store.activeProject) return;
+    void softRefreshBranches();
+  },
+);
+
+/** 窗口获焦时重读分支列表（外部 git / 其它路径已更新 refs 时）。 */
+useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
 </script>
 
 <template>

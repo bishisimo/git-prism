@@ -12,30 +12,53 @@ const store = useAppStore();
 const message = useMessage();
 const browserRef = ref<InstanceType<typeof ChangeBrowser> | null>(null);
 
+/**
+ * Changes 页刷新：有冲突时只弹概览，绝不在嵌入 ChangeBrowser 里打开冲突会话。
+ * 已在全屏解冲突时，仅就地刷新 session。
+ */
 async function reload(opts?: { offerOverview?: boolean }) {
+  const project = store.activeProject;
+  if (!project) return;
+
   try {
+    const inFocusConflict =
+      store.changeBrowserMode === "focus" &&
+      store.changeSession?.source.kind === "conflict";
+
+    if (inFocusConflict) {
+      await loadWorkingTreeSession(store, {
+        includeIgnored: browserRef.value?.showIgnored ?? false,
+        preferFocusOnConflict: true,
+      });
+      await store.refreshActiveProject();
+      return;
+    }
+
+    const state = await api.repoOpState(project.path);
+    const overview = overviewFromOpState(project.path, state);
+
+    if (overview) {
+      await store.refreshActiveProject();
+      // 清掉误挂的嵌入冲突会话
+      if (
+        store.changeSession?.source.kind === "conflict" &&
+        store.changeBrowserMode !== "focus"
+      ) {
+        store.closeChangeSession();
+      }
+      if (opts?.offerOverview !== false && !store.conflictOverview) {
+        store.clearConflictOverviewDeferred();
+        store.openConflictOverview(overview);
+      }
+      return;
+    }
+
     await loadWorkingTreeSession(store, {
       includeIgnored: browserRef.value?.showIgnored ?? false,
     });
     await store.refreshActiveProject();
-    if (opts?.offerOverview) await maybeOfferOverview();
   } catch (e) {
     message.error(String(e));
-  }
-}
-
-/** 切入项目/Changes 时若有未解决冲突，弹出概览（稍后处理不会在刷新时反复弹出）。 */
-async function maybeOfferOverview() {
-  const project = store.activeProject;
-  if (!project || store.conflictOverview) return;
-  if (store.changeBrowserMode === "focus") return;
-  if (store.conflictOverviewDeferred) return;
-  try {
-    const state = await api.repoOpState(project.path);
-    const overview = overviewFromOpState(project.path, state);
-    if (overview) store.openConflictOverview(overview);
-  } catch {
-    // ignore
   }
 }
 
@@ -46,16 +69,10 @@ const onChangesTab = computed(
     store.changeBrowserMode !== "focus",
 );
 
-/** 切回窗口时重载当前工作区变更（侧栏摘要由 AppShell 统一 refreshAllProjects）。 */
-useAutoRefreshOnFocus(async () => {
-  try {
-    await loadWorkingTreeSession(store, {
-      includeIgnored: browserRef.value?.showIgnored ?? false,
-    });
-  } catch (e) {
-    message.error(String(e));
-  }
-}, { enabled: onChangesTab });
+/** 切回窗口时重载；冲突进行中则走概览，不嵌入 MergePane。 */
+useAutoRefreshOnFocus(() => reload({ offerOverview: true }), {
+  enabled: onChangesTab,
+});
 
 watch(
   () => store.activeProject?.path,

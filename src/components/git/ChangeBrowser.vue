@@ -119,6 +119,9 @@ const diffPaneRef = ref<{
   goHunk: (d: number) => void;
   openDiffSearch: () => void;
 } | null>(null);
+const mergePaneRef = ref<{
+  goConflict: (d: number) => void;
+} | null>(null);
 
 const canStageHunk = computed(
   () =>
@@ -904,12 +907,14 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (e.key === "n" && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
-    diffPaneRef.value?.goHunk(1);
+    if (mergePaneRef.value) mergePaneRef.value.goConflict(1);
+    else diffPaneRef.value?.goHunk(1);
     return;
   }
   if (e.key === "p" && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
-    diffPaneRef.value?.goHunk(-1);
+    if (mergePaneRef.value) mergePaneRef.value.goConflict(-1);
+    else diffPaneRef.value?.goHunk(-1);
     return;
   }
   if (e.key === "," && !e.metaKey && !e.ctrlKey && queueInfo.value?.canPrev) {
@@ -1213,28 +1218,32 @@ defineExpose({ showIgnored, loading });
         </button>
       </aside>
 
-      <MergePane
-        v-if="session.selectedPath && sourceKind === 'conflict'"
-        :file="session.selectedPath"
-        @resolved="emit('refreshed')"
-      />
-      <MergePane
-        v-else-if="selectedEntry?.conflicted && isConflictView"
-        :file="session.selectedPath"
-        @resolved="emit('refreshed')"
-      />
-      <DiffPane
-        v-else
-        ref="diffPaneRef"
-        :file="session.selectedPath"
-        :text="diffText"
-        :loading="diffLoading"
-        :side-by-side="store.settings.diffMode === 'side-by-side'"
-        :can-stage-hunk="canStageHunk"
-        :can-unstage-hunk="canUnstageHunk"
-        @staged="emit('refreshed')"
-        @update:ignore-whitespace="emit('refreshed')"
-      />
+      <div class="detail-pane">
+        <MergePane
+          v-if="session.selectedPath && sourceKind === 'conflict'"
+          ref="mergePaneRef"
+          :file="session.selectedPath"
+          @resolved="emit('refreshed')"
+        />
+        <MergePane
+          v-else-if="selectedEntry?.conflicted && isConflictView"
+          ref="mergePaneRef"
+          :file="session.selectedPath"
+          @resolved="emit('refreshed')"
+        />
+        <DiffPane
+          v-else
+          ref="diffPaneRef"
+          :file="session.selectedPath"
+          :text="diffText"
+          :loading="diffLoading"
+          :side-by-side="store.settings.diffMode === 'side-by-side'"
+          :can-stage-hunk="canStageHunk"
+          :can-unstage-hunk="canUnstageHunk"
+          @staged="emit('refreshed')"
+          @update:ignore-whitespace="emit('refreshed')"
+        />
+      </div>
     </div>
 
     <ConflictActionBar
@@ -1412,6 +1421,16 @@ defineExpose({ showIgnored, loading });
   padding: 10px 8px;
   background: var(--bg-panel);
   min-width: 0;
+  min-height: 0;
+}
+
+/* 网格项默认 min-height:auto，会按内容撑开并把底栏「冲突概览」挤出视口 */
+.detail-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .search-bar {

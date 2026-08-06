@@ -127,7 +127,12 @@ export function useBranchWatchPoller(opts?: {
         try {
           const tips = await api.probeBranchTips(path, remoteName, branches);
           const enrich = await enrichChangedTips(path, remoteName, remoteKey, tips);
-          totalNew += await store.applyProbedTips(remoteKey, label, tips, enrich);
+          const n = await store.applyProbedTips(remoteKey, label, tips, enrich);
+          totalNew += n;
+          // enrich 内会 scoped fetch；tip 变化后通知分支列表重读本地 refs
+          if (n > 0 || Object.keys(enrich).length > 0) {
+            store.bumpRefsRevision();
+          }
         } catch (e) {
           lastError.value = String(e);
         }

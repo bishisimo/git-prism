@@ -124,6 +124,7 @@ async function addAndFetch() {
     await api.fetch(project.path);
     message.success("获取完成");
     await store.refreshActiveProject();
+    store.bumpRefsRevision();
   } catch (e) {
     message.error(String(e));
   }

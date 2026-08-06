@@ -6,14 +6,12 @@ import {
   NIcon,
   NPopover,
   NSelect,
-  useDialog,
   useMessage,
 } from "naive-ui";
 import {
   CheckmarkDoneOutline,
   NotificationsOutline,
   RefreshOutline,
-  SwapVerticalOutline,
 } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -22,7 +20,6 @@ import {
   isLatestWatchEvent,
   shortOid,
 } from "../../utils/branchWatch";
-import { presentConflictPause } from "../../utils/conflictFlow";
 import type { ProjectRef, WatchEvent } from "../../types";
 
 const props = defineProps<{
@@ -35,7 +32,6 @@ const emit = defineEmits<{
 
 const store = useAppStore();
 const message = useMessage();
-const dialog = useDialog();
 const open = ref(false);
 const busyId = ref<string | null>(null);
 const selectedRemoteKey = ref<string | null>(null);
@@ -152,61 +148,9 @@ async function updateBaseline(ev: WatchEvent) {
     message.success(`已更新 ${ev.label} · ${ev.branch}`);
     await store.markWatchEventRead(ev.id);
     await store.refreshAllProjects();
+    store.bumpRefsRevision();
   } catch (e) {
     toast.destroy();
-    message.error(String(e));
-  } finally {
-    busyId.value = null;
-  }
-}
-
-function confirmRebase(ev: WatchEvent) {
-  const path = selectedPath(ev.remoteKey);
-  if (!path) {
-    message.warning("请先打开该远程对应的本地项目");
-    return;
-  }
-  const project = projectsFor(ev.remoteKey).find((p) => p.path === path);
-  const current = project?.branch ?? "当前分支";
-  const upstream = remoteRef(ev);
-  dialog.warning({
-    title: "变基到基线",
-    content: `在「${project?.name ?? path}」上将「${current}」变基到「${upstream}」。\n\n建议先更新基线。工作区须干净；已推送分支之后可能需要 force-with-lease。`,
-    positiveText: "变基",
-    negativeText: "取消",
-    onPositiveClick: () => runRebase(ev, path, upstream),
-  });
-}
-
-async function runRebase(ev: WatchEvent, path: string, upstream: string) {
-  busyId.value = ev.id;
-  try {
-    try {
-      await api.updateBranch(path, upstream, true);
-    } catch {
-      // continue
-    }
-    const result = await api.startRebase(path, upstream);
-    if (result.conflict) {
-      message.info("变基暂停，需要处理冲突");
-      await store.markWatchEventRead(ev.id);
-      const proj = store.allOpenProjects().find((p) => p.path === path);
-      if (proj) {
-        for (const ws of store.workspaces) {
-          if (ws.projects.some((p) => p.id === proj.id)) {
-            store.selectWorkspace(ws.id);
-            store.selectProject(proj.id);
-            break;
-          }
-        }
-      }
-      await presentConflictPause(store);
-      return;
-    }
-    message.success(result.message);
-    await store.markWatchEventRead(ev.id);
-    await store.refreshAllProjects();
-  } catch (e) {
     message.error(String(e));
   } finally {
     busyId.value = null;
@@ -354,17 +298,6 @@ function formatTime(ts: number): string {
                     @click="updateBaseline(ev)"
                   >
                     更新基线
-                  </NButton>
-                  <NButton
-                    size="tiny"
-                    type="warning"
-                    secondary
-                    :disabled="!selectedPath(ev.remoteKey)"
-                    :loading="busyId === ev.id"
-                    @click="confirmRebase(ev)"
-                  >
-                    <template #icon><NIcon :component="SwapVerticalOutline" /></template>
-                    变基到此
                   </NButton>
                   <NButton
                     v-if="!ev.read"

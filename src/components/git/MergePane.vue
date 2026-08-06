@@ -37,21 +37,25 @@ const loading = ref(false);
 const busy = ref(false);
 const leftText = ref("");
 const rightText = ref("");
-/** 共同祖先（index stage :1）；无则空串。 */
-const baseText = ref("");
 const resultDraft = ref("");
 const editMode = ref(false);
 const dirty = ref(false);
-/** 显示整列 Base（默认关，避免挤占解决流）。 */
-const showBase = ref(false);
-/** 冲突块内展开的共同祖先预览。 */
+/** 冲突块内展开的局部共同祖先预览。 */
 const expandedBaseHunks = ref<Record<number, boolean>>({});
+/** 当前聚焦的冲突块（0-based），用于导航。 */
+const activeConflictIndex = ref(0);
 
 const leftScroll = ref<HTMLElement | null>(null);
 const midScroll = ref<HTMLElement | null>(null);
 const rightScroll = ref<HTMLElement | null>(null);
-const baseScroll = ref<HTMLElement | null>(null);
-let syncingScroll = false;
+
+/**
+ * 三栏联动：只认当前手势的主导栏，从动栏的程序化 scroll 事件一律忽略，
+ * 避免比例同步在高度不等时互相顶、滚完又往回跳。
+ */
+let scrollLeader: "left" | "mid" | "right" | null = null;
+let scrollLeaderTimer: ReturnType<typeof setTimeout> | null = null;
+
 /** 当前已加载左右侧的文件；换文件时清空，解决后保留便于 review。 */
 let sidesForFile: string | null = null;
 
@@ -268,8 +272,9 @@ function adoptPendingDraft() {
   const d = pendingDraft.value;
   if (!d) return;
   const next = resolveConflictAt(resultDraft.value, d.index, d.text);
+  const from = d.index;
   pendingDraft.value = null;
-  void applyDraft(next, "已采用草案");
+  void applyDraft(next, "已采用草案", { fromConflictIndex: from });
 }
 
 function dismissPendingDraft() {
@@ -325,7 +330,11 @@ async function persist(content: string, stage: boolean) {
   dirty.value = false;
 }
 
-async function applyDraft(next: string, note: string) {
+async function applyDraft(
+  next: string,
+  note: string,
+  opts?: { fromConflictIndex?: number },
+) {
   if (!props.file || busy.value) return;
   busy.value = true;
   try {
@@ -346,9 +355,17 @@ async function applyDraft(next: string, note: string) {
       if (left === 0) {
         message.info("本提交冲突已解决 · 可继续 review，然后在底栏继续操作");
       }
+      activeConflictIndex.value = 0;
     } else {
       message.success(note);
       emit("resolved");
+      const left = countConflictHunks(resultDraft.value);
+      if (left > 0 && opts?.fromConflictIndex != null) {
+        const nextIdx = Math.min(opts.fromConflictIndex, left - 1);
+        activeConflictIndex.value = nextIdx;
+        await nextTick();
+        scrollToConflict(nextIdx);
+      }
     }
   } catch (e) {
     message.error(String(e));
@@ -384,7 +401,7 @@ function acceptHunk(index: number, which: "left" | "right" | "both") {
       : which === "right"
         ? `已采用${layout.value.right.shortLabel}`
         : "已保留两侧";
-  void applyDraft(next, label);
+  void applyDraft(next, label, { fromConflictIndex: index });
 }
 
 function acceptAll(which: "left" | "right") {
@@ -438,10 +455,10 @@ async function load() {
   if (!project || !props.file) {
     leftText.value = "";
     rightText.value = "";
-    baseText.value = "";
     resultDraft.value = "";
     loading.value = false;
     dirty.value = false;
+    activeConflictIndex.value = 0;
     return;
   }
   loading.value = true;
@@ -467,8 +484,8 @@ async function load() {
       sidesForFile = file;
       leftText.value = "";
       rightText.value = "";
-      baseText.value = "";
       expandedBaseHunks.value = {};
+      activeConflictIndex.value = 0;
     }
     // 标记解决后 index stage 会清空；同一文件保留左右侧，便于继续 review
     if (ours || theirs || base || fileChanged) {
@@ -476,12 +493,18 @@ async function load() {
         sideText(lay.left.gitSide, ours, theirs) || `（无 ${lay.left.label}）`;
       rightText.value =
         sideText(lay.right.gitSide, ours, theirs) || `（无 ${lay.right.label}）`;
-      if (base || fileChanged) {
-        baseText.value = base;
-      }
     }
     if (!dirty.value) {
       resultDraft.value = worktree || "";
+    }
+    await nextTick();
+    if (countConflictHunks(resultDraft.value) > 0) {
+      const i = Math.min(
+        activeConflictIndex.value,
+        countConflictHunks(resultDraft.value) - 1,
+      );
+      activeConflictIndex.value = Math.max(0, i);
+      scrollToConflict(activeConflictIndex.value);
     }
   } catch (e) {
     const err = String(e);
@@ -495,8 +518,17 @@ async function load() {
   }
 }
 
+/**
+ * 仅在换文件 / 换项目 / 变基前进到下一提交时重载。
+ * 不跟 session.subtitle（含冲突计数）——解决块时刷新列表不应把滚动条拽回顶部。
+ */
 watch(
-  () => [props.file, store.activeProject?.path, store.changeSession?.meta.subtitle],
+  () => [
+    props.file,
+    store.activeProject?.path,
+    conflictSource.value?.currentHash ?? "",
+    conflictSource.value?.stepLabel ?? "",
+  ],
   () => {
     dirty.value = false;
     editMode.value = false;
@@ -505,13 +537,21 @@ watch(
     explainError.value = "";
     hunkAi.value = {};
     pendingDraft.value = null;
+    activeConflictIndex.value = 0;
     void load();
   },
   { immediate: true },
 );
 
-function onScroll(source: "left" | "mid" | "right" | "base", ev: Event) {
-  if (syncingScroll) return;
+function onScroll(source: "left" | "mid" | "right", ev: Event) {
+  if (scrollLeader && scrollLeader !== source) return;
+  scrollLeader = source;
+  if (scrollLeaderTimer) clearTimeout(scrollLeaderTimer);
+  scrollLeaderTimer = setTimeout(() => {
+    scrollLeader = null;
+    scrollLeaderTimer = null;
+  }, 120);
+
   const el = ev.target as HTMLElement;
   const ratio =
     el.scrollHeight <= el.clientHeight
@@ -521,28 +561,24 @@ function onScroll(source: "left" | "mid" | "right" | "base", ev: Event) {
     source !== "left" ? leftScroll.value : null,
     source !== "mid" ? midScroll.value : null,
     source !== "right" ? rightScroll.value : null,
-    source !== "base" ? baseScroll.value : null,
   ];
-  syncingScroll = true;
   for (const t of targets) {
     if (!t) continue;
     const max = t.scrollHeight - t.clientHeight;
-    t.scrollTop = ratio * Math.max(max, 0);
+    const next = ratio * Math.max(max, 0);
+    if (Math.abs(t.scrollTop - next) > 1) {
+      t.scrollTop = next;
+    }
   }
-  requestAnimationFrame(() => {
-    syncingScroll = false;
-  });
 }
 
 function linesOf(text: string) {
   return text.length ? text.split("\n") : [""];
 }
 
-function hunkBaseText(seg: {
-  base?: string;
-}): string {
-  if (seg.base != null && seg.base.length > 0) return seg.base;
-  return baseText.value;
+/** 仅使用冲突标记内的局部 base（||||||| …），不回退整文件 stage :1。 */
+function hunkBaseText(seg: { base?: string }): string {
+  return seg.base != null && seg.base.length > 0 ? seg.base : "";
 }
 
 function toggleHunkBase(index: number) {
@@ -552,10 +588,31 @@ function toggleHunkBase(index: number) {
   };
 }
 
+function scrollToConflict(index: number) {
+  const n = remaining.value;
+  if (n <= 0) return;
+  const i = Math.max(0, Math.min(index, n - 1));
+  activeConflictIndex.value = i;
+  const el = midScroll.value?.querySelector(
+    `[data-conflict="${i}"]`,
+  ) as HTMLElement | null;
+  el?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+/** 上一 / 下一冲突块；供工具栏与 ChangeBrowser 快捷键 n/p。 */
+function goConflict(delta: number) {
+  const n = remaining.value;
+  if (n <= 0) return;
+  const next = (activeConflictIndex.value + delta + n) % n;
+  scrollToConflict(next);
+}
+
 async function focusEdit() {
   editMode.value = true;
   await nextTick();
 }
+
+defineExpose({ goConflict });
 </script>
 
 <template>
@@ -623,16 +680,6 @@ async function focusEdit() {
           编辑结果
         </NButton>
         <NButton
-          size="tiny"
-          quaternary
-          :type="showBase ? 'primary' : 'default'"
-          :disabled="!file"
-          title="显示共同祖先（index stage :1）"
-          @click="showBase = !showBase"
-        >
-          {{ showBase ? "隐藏 Base" : "显示 Base" }}
-        </NButton>
-        <NButton
           v-if="aiAssistEnabled"
           size="tiny"
           quaternary
@@ -644,17 +691,33 @@ async function focusEdit() {
         </NButton>
       </div>
       <div class="actions-right">
+        <template v-if="remaining > 0">
+          <NButton
+            size="tiny"
+            quaternary
+            title="上一冲突块 p"
+            @click="goConflict(-1)"
+          >
+            ⟨
+          </NButton>
+          <span class="remain" title="冲突块导航">
+            冲突 {{ activeConflictIndex + 1 }}/{{ remaining }}
+          </span>
+          <NButton
+            size="tiny"
+            quaternary
+            title="下一冲突块 n"
+            @click="goConflict(1)"
+          >
+            ⟩
+          </NButton>
+        </template>
         <span
+          v-else
           class="remain"
-          :class="{ done: remaining === 0 || fileResolved }"
+          :class="{ done: fileResolved }"
         >
-          {{
-            remaining > 0
-              ? `冲突块 ${remaining}`
-              : fileResolved
-                ? "已解决 · 可调整结果"
-                : "冲突块 0"
-          }}
+          {{ fileResolved ? "已解决 · 可调整结果" : "冲突块 0" }}
         </span>
         <NButton
           v-if="editMode || dirty"
@@ -683,7 +746,7 @@ async function focusEdit() {
     </div>
 
     <NSpin :show="loading" class="body">
-      <div class="tri" :class="{ withBase: showBase }">
+      <div class="tri">
         <section class="col left-col">
           <header class="col-head left-head">
             <span>{{ layout.left.label }}</span>
@@ -695,23 +758,6 @@ async function focusEdit() {
             @scroll="onScroll('left', $event)"
           >
             <div v-for="(line, i) in linesOf(leftText)" :key="`l-${i}`" class="line">
-              {{ line || "\u00a0" }}
-            </div>
-          </div>
-        </section>
-
-        <section v-if="showBase" class="col base-col">
-          <header class="col-head base-head">
-            <span>共同祖先</span>
-            <span class="stage-tag">base</span>
-          </header>
-          <div
-            ref="baseScroll"
-            class="code"
-            @scroll="onScroll('base', $event)"
-          >
-            <div v-if="!baseText" class="base-empty">无 base（可能已解决或非三方冲突）</div>
-            <div v-for="(line, i) in linesOf(baseText)" :key="`b-${i}`" class="line">
               {{ line || "\u00a0" }}
             </div>
           </div>
@@ -760,13 +806,22 @@ async function focusEdit() {
                   {{ line || "\u00a0" }}
                 </div>
               </template>
-              <div v-else class="hunk">
+              <div
+                v-else
+                class="hunk"
+                :class="{ active: seg.conflictIndex === activeConflictIndex }"
+                :data-conflict="seg.conflictIndex"
+                @click="activeConflictIndex = seg.conflictIndex"
+              >
                 <div class="hunk-bar">
                   <span class="hunk-title">冲突 #{{ seg.conflictIndex + 1 }}</span>
                   <NButton
                     size="tiny"
                     quaternary
                     :disabled="!hunkBaseText(seg)"
+                    :title="
+                      hunkBaseText(seg) ? '展开本块共同祖先' : '无共同祖先'
+                    "
                     @click="toggleHunkBase(seg.conflictIndex)"
                   >
                     {{ expandedBaseHunks[seg.conflictIndex] ? "收起祖先" : "共同祖先" }}
@@ -820,7 +875,7 @@ async function focusEdit() {
                   v-if="expandedBaseHunks[seg.conflictIndex] && hunkBaseText(seg)"
                   class="hunk-base"
                 >
-                  <div class="hunk-side-label">共同祖先 · base</div>
+                  <div class="hunk-side-label">本块祖先</div>
                   <div
                     v-for="(line, i) in linesOf(hunkBaseText(seg))"
                     :key="`hb-${si}-${i}`"
@@ -1042,15 +1097,20 @@ async function focusEdit() {
   overflow: hidden;
 }
 
-.tri {
+.body :deep(.n-spin-container),
+.body :deep(.n-spin-content) {
   height: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
   min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-.tri.withBase {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1.15fr) minmax(0, 1fr);
+.tri {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
 }
 
 .col {
@@ -1096,10 +1156,6 @@ async function focusEdit() {
   background: var(--diff-del-bg);
 }
 
-.base-head {
-  background: color-mix(in srgb, var(--text-faint) 22%, transparent);
-}
-
 .mid-head {
   background: var(--accent-soft);
 }
@@ -1124,23 +1180,12 @@ async function focusEdit() {
   background: var(--bg-editor);
 }
 
-.base-empty {
-  padding: 12px 4px;
-  color: var(--text-faint);
-  font-size: 12px;
-  font-family: var(--sans);
-}
-
 .left-col .code {
   background: color-mix(in srgb, var(--diff-add-bg) 40%, var(--bg-editor));
 }
 
 .right-col .code {
   background: color-mix(in srgb, var(--diff-del-bg) 40%, var(--bg-editor));
-}
-
-.base-col .code {
-  background: color-mix(in srgb, var(--text-faint) 12%, var(--bg-editor));
 }
 
 .mid-code {
@@ -1160,6 +1205,11 @@ async function focusEdit() {
   border-radius: 4px;
   overflow: hidden;
   background: var(--bg-panel);
+}
+
+.hunk.active {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 35%, transparent);
 }
 
 .hunk-bar {

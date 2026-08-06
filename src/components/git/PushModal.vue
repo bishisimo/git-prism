@@ -134,6 +134,7 @@ async function doPush(opts: PushOptions) {
     await api.push(p.path, opts);
     message.success("推送完成");
     await store.refreshActiveProject();
+    store.bumpRefsRevision();
     emit("done");
     close();
   } catch (e) {

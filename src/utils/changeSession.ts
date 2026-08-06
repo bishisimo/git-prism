@@ -136,16 +136,9 @@ export async function loadWorkingTreeSession(
       subtitle: opSessionSubtitle(source, conflictCount),
       conflictCount,
     };
-    const mode =
-      opts?.preferFocusOnConflict &&
-      (conflictCount > 0 ||
-        source.stopReason === "edit" ||
-        source.stopReason === "message" ||
-        source.stopReason === "paused")
-        ? "focus"
-        : undefined;
+    // 冲突 / 变基停顿一律全屏，禁止落在 Changes 嵌入里解
     store.openChangeSession(source, meta, files, {
-      mode: mode ?? store.changeBrowserMode,
+      mode: "focus",
       selectedPath: store.changeSession?.selectedPath,
       selectedStaged: store.changeSession?.selectedStaged,
       ignoreWhitespace: prevIgnore,

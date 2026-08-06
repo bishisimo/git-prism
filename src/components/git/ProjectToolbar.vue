@@ -82,6 +82,7 @@ async function run(action: "fetch" | "pull") {
     if (action === "fetch") await api.fetch(p.path);
     if (action === "pull") await api.pull(p.path);
     await store.refreshActiveProject();
+    store.bumpRefsRevision();
     message.success(action === "fetch" ? "获取完成" : "拉取完成");
   } catch (e) {
     message.error(String(e));
@@ -130,6 +131,7 @@ async function quickPush() {
     await api.push(p.path, opts);
     message.success("推送完成");
     await store.refreshActiveProject();
+    store.bumpRefsRevision();
   } catch (e) {
     const err = String(e);
     message.error(err);

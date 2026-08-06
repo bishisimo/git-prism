@@ -15,7 +15,7 @@ export interface ConflictPaneSide {
 /**
  * 三栏合并布局标签。
  * 约定（对齐 JetBrains 变基合并）：左=当前，中=结果，右=另一侧。
- * 共同祖先 base 由 MergePane 按需展示，不占用默认三栏。
+ * 共同祖先仅在合并结果冲突块内按需展示局部（|||||||），不占用整列。
  */
 export interface ConflictMergeLayout {
   left: ConflictPaneSide;

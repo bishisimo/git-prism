@@ -98,6 +98,16 @@ export const useAppStore = defineStore("app", () => {
   /** Files 视图待打开的仓库相对路径（由 Changes 等跳转写入，FilesView 消费后清空）。 */
   const pendingFilesOpen = ref<{ path: string; line?: number } | null>(null);
 
+  /**
+   * 本地 refs 可能已变（fetch / pull / 更新远程跟踪等）时递增。
+   * BranchesView 等订阅方据此重读分支列表，避免仍展示旧快照。
+   */
+  const refsRevision = ref(0);
+
+  function bumpRefsRevision() {
+    refsRevision.value += 1;
+  }
+
   const activeWorkspace = computed(
     () => workspaces.value.find((w) => w.id === activeWorkspaceId.value) ?? null,
   );
@@ -896,6 +906,8 @@ export const useAppStore = defineStore("app", () => {
     closeBlueprintsPage,
     refreshActiveProject,
     refreshAllProjects,
+    refsRevision,
+    bumpRefsRevision,
     rescanActiveWorkspace,
     upsertProject,
     addWorktreeToWorkspace,
