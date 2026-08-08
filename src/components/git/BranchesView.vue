@@ -47,6 +47,7 @@ import {
   flatBranchNodes,
   type BranchNode,
 } from "../../utils/branchTree";
+import { fuzzyFilter } from "../../utils/fuzzyPath";
 import {
   layoutCommitGraph,
   type GraphRow,
@@ -193,21 +194,31 @@ const activeCommitHash = computed(
   () => drawerCommit.value?.hash ?? lastOpenedHash.value,
 );
 
+const filtering = computed(() => !!branchFilter.value.trim());
+
 const filteredBranches = computed(() => {
-  const q = branchFilter.value.trim().toLowerCase();
+  const q = branchFilter.value.trim();
   if (!q) return branches.value;
-  return branches.value.filter((b) => b.name.toLowerCase().includes(q));
+  const byName = new Map(branches.value.map((b) => [b.name, b]));
+  return fuzzyFilter(
+    q,
+    branches.value.map((b) => b.name),
+    branches.value.length,
+  )
+    .map((name) => byName.get(name))
+    .filter((b): b is BranchInfo => !!b);
 });
 
-const localTree = computed(() =>
-  buildBranchTree(
-    filteredBranches.value.filter((b) => !b.isRemote),
-    { pinCurrent: true },
-  ),
-);
-const remoteTree = computed(() =>
-  buildBranchTree(filteredBranches.value.filter((b) => b.isRemote)),
-);
+const localTree = computed(() => {
+  const list = filteredBranches.value.filter((b) => !b.isRemote);
+  if (filtering.value) return flatBranchNodes(list);
+  return buildBranchTree(list, { pinCurrent: true });
+});
+const remoteTree = computed(() => {
+  const list = filteredBranches.value.filter((b) => b.isRemote);
+  if (filtering.value) return flatBranchNodes(list);
+  return buildBranchTree(list);
+});
 
 const favoriteNameSet = computed(() => {
   const key = store.activeProject?.repoKey;
@@ -219,6 +230,10 @@ const favoriteTree = computed(() => {
   const names = favoriteNameSet.value;
   if (!names.size) return [] as BranchNode[];
   const byName = new Map(filteredBranches.value.map((b) => [b.name, b]));
+  if (filtering.value) {
+    const list = filteredBranches.value.filter((b) => names.has(b.name));
+    return flatBranchNodes(list);
+  }
   const list: BranchInfo[] = [];
   for (const name of store.settings.favoriteBranches[store.activeProject?.repoKey ?? ""] ?? []) {
     const b = byName.get(name);

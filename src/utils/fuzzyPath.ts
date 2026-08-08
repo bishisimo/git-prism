@@ -13,6 +13,10 @@ export function fuzzyScore(query: string, path: string): number | null {
   let score = pathScore;
   if (baseScore != null) score += 40 + baseScore;
   if (hay.startsWith(q) || base.startsWith(q)) score += 20;
+  // 连续子串命中（完整 query 作为连续片段出现）
+  if (hay.includes(q) || base.includes(q)) score += 30;
+  // 任一路径段前缀命中
+  if (hasSegmentPrefix(hay, q)) score += 25;
   // 更短路径略优
   score -= Math.min(hay.length, 80) * 0.05;
   return score;
@@ -33,6 +37,14 @@ export function fuzzyFilter(query: string, paths: string[], limit = 80): string[
 function basename(path: string): string {
   const i = path.lastIndexOf("/");
   return i >= 0 ? path.slice(i + 1) : path;
+}
+
+/** 任一 `/` 分段以 query 为前缀。 */
+function hasSegmentPrefix(hay: string, q: string): boolean {
+  for (const seg of hay.split("/")) {
+    if (seg.startsWith(q)) return true;
+  }
+  return false;
 }
 
 function scoreSubsequence(query: string, hay: string): number | null {

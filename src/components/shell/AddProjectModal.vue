@@ -18,6 +18,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { BranchInfo, ProjectRef } from "../../types";
+import { fuzzyFilter } from "../../utils/fuzzyPath";
 
 const props = defineProps<{ show: boolean }>();
 const emit = defineEmits<{ "update:show": [boolean] }>();
@@ -49,10 +50,17 @@ const selectedMeta = computed(() =>
 );
 
 const filteredBranches = computed(() => {
-  const q = branchFilter.value.trim().toLowerCase();
+  const q = branchFilter.value.trim();
   const list = branches.value;
   if (!q) return list;
-  return list.filter((b) => b.name.toLowerCase().includes(q));
+  const byName = new Map(list.map((b) => [b.name, b]));
+  return fuzzyFilter(
+    q,
+    list.map((b) => b.name),
+    list.length,
+  )
+    .map((name) => byName.get(name))
+    .filter((b): b is BranchInfo => !!b);
 });
 
 const localBranches = computed(() => filteredBranches.value.filter((b) => !b.isRemote));

@@ -22,7 +22,7 @@ pub fn run_git_network(cwd: &Path, args: &[&str]) -> AppResult<String> {
 /// 执行 git；退出码落在 `ok_codes` 内视为成功（如 `git grep` 无匹配时为 1）。
 pub fn run_git_ok_codes(cwd: &Path, args: &[&str], ok_codes: &[i32]) -> AppResult<String> {
     let output = Command::new("git")
-        .args(["--no-pager"])
+        .args(["-c", "core.quotepath=false", "--no-pager"])
         .args(args)
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -42,7 +42,7 @@ pub fn run_git_timeout(
 ) -> AppResult<String> {
     let timeout_secs = timeout_secs.clamp(5, 600);
     let mut child = Command::new("git")
-        .args(["--no-pager"])
+        .args(["-c", "core.quotepath=false", "--no-pager"])
         .args(args)
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -129,7 +129,7 @@ fn finish_git_output(
 pub fn run_git_with_stdin(cwd: &Path, args: &[&str], stdin: &str) -> AppResult<String> {
     use std::io::Write;
     let mut child = Command::new("git")
-        .args(["--no-pager"])
+        .args(["-c", "core.quotepath=false", "--no-pager"])
         .args(args)
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")

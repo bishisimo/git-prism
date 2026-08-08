@@ -235,14 +235,92 @@ fn normalize_status_path_dir(raw: &str) -> (String, bool) {
     } else {
         raw.trim()
     };
-    let quoted = strip_quotes(path_raw);
-    let is_dir = quoted.ends_with('/');
-    let path = quoted.trim_end_matches('/').to_string();
+    let unquoted = unquote_git_path(path_raw);
+    let is_dir = unquoted.ends_with('/');
+    let path = unquoted.trim_end_matches('/').to_string();
     (path, is_dir)
 }
 
-fn strip_quotes(s: &str) -> &str {
-    s.trim_matches('"')
+/// Decode a path from git porcelain / name-only output.
+/// Quoted paths use Git's C-style escapes (`\"`, `\\`, `\n`, `\t`, `\NNN` octal).
+fn unquote_git_path(s: &str) -> String {
+    let s = s.trim();
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        unquote_c_style(&s[1..s.len() - 1])
+    } else {
+        s.to_string()
+    }
+}
+
+fn unquote_c_style(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            out.push(bytes[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if i >= bytes.len() {
+            out.push(b'\\');
+            break;
+        }
+        match bytes[i] {
+            b'n' => {
+                out.push(b'\n');
+                i += 1;
+            }
+            b't' => {
+                out.push(b'\t');
+                i += 1;
+            }
+            b'r' => {
+                out.push(b'\r');
+                i += 1;
+            }
+            b'"' => {
+                out.push(b'"');
+                i += 1;
+            }
+            b'\\' => {
+                out.push(b'\\');
+                i += 1;
+            }
+            b'a' => {
+                out.push(0x07);
+                i += 1;
+            }
+            b'b' => {
+                out.push(0x08);
+                i += 1;
+            }
+            b'v' => {
+                out.push(0x0b);
+                i += 1;
+            }
+            b'f' => {
+                out.push(0x0c);
+                i += 1;
+            }
+            c if (b'0'..=b'7').contains(&c) => {
+                let mut val: u8 = 0;
+                let mut count = 0;
+                while count < 3 && i < bytes.len() && (b'0'..=b'7').contains(&bytes[i]) {
+                    val = val.wrapping_mul(8).wrapping_add(bytes[i] - b'0');
+                    i += 1;
+                    count += 1;
+                }
+                out.push(val);
+            }
+            other => {
+                out.push(other);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn status_letter(c: char) -> String {
@@ -277,11 +355,63 @@ fn unmerged_status(x: char, y: char) -> String {
 
 fn rename_old_path(raw: &str) -> Option<String> {
     let (old, _) = raw.split_once(" -> ")?;
-    let old = strip_quotes(old.trim()).trim_end_matches('/').to_string();
+    let old = unquote_git_path(old.trim())
+        .trim_end_matches('/')
+        .to_string();
     if old.is_empty() {
         None
     } else {
         Some(old)
+    }
+}
+
+#[cfg(test)]
+mod path_unquote_tests {
+    use super::{normalize_status_path, normalize_status_path_dir, rename_old_path, unquote_git_path};
+
+    #[test]
+    fn leaves_plain_paths_alone() {
+        assert_eq!(unquote_git_path("src/main.rs"), "src/main.rs");
+        assert_eq!(normalize_status_path("src/main.rs"), "src/main.rs");
+    }
+
+    #[test]
+    fn strips_simple_quotes() {
+        assert_eq!(unquote_git_path("\"file with spaces.txt\""), "file with spaces.txt");
+    }
+
+    #[test]
+    fn decodes_octal_utf8_chinese() {
+        // "租户使用" as Git C-style octal escapes
+        let quoted = "\"data/2026\\347\\247\\237\\346\\210\\267\\344\\275\\277\\347\\224\\250.xlsx\"";
+        assert_eq!(
+            unquote_git_path(quoted),
+            "data/2026租户使用.xlsx"
+        );
+        assert_eq!(
+            normalize_status_path(quoted),
+            "data/2026租户使用.xlsx"
+        );
+    }
+
+    #[test]
+    fn decodes_common_escapes() {
+        assert_eq!(unquote_git_path("\"a\\\\b\\\"c\""), "a\\b\"c");
+        assert_eq!(unquote_git_path("\"a\\nb\""), "a\nb");
+    }
+
+    #[test]
+    fn detects_quoted_directory() {
+        let (path, is_dir) = normalize_status_path_dir("\"dir\\347\\247\\237/\"");
+        assert_eq!(path, "dir租");
+        assert!(is_dir);
+    }
+
+    #[test]
+    fn rename_old_path_unquotes() {
+        let raw = "\"old\\347\\247\\237.txt\" -> \"new\\346\\210\\267.txt\"";
+        assert_eq!(rename_old_path(raw).as_deref(), Some("old租.txt"));
+        assert_eq!(normalize_status_path(raw), "new户.txt");
     }
 }
 
@@ -1232,7 +1362,7 @@ pub fn checkout_risk(path: &Path, target: &str) -> AppResult<CheckoutRisk> {
         if let Some((_, to)) = rest.split_once(" -> ") {
             rest = to.trim();
         }
-        let path_str = rest.trim_matches('"').to_string();
+        let path_str = unquote_git_path(rest);
         if path_str.is_empty() {
             continue;
         }
@@ -1248,7 +1378,7 @@ pub fn checkout_risk(path: &Path, target: &str) -> AppResult<CheckoutRisk> {
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .map(String::from)
+        .map(unquote_git_path)
         .collect();
 
     let mut overwrite: Vec<String> = dirty_tracked
