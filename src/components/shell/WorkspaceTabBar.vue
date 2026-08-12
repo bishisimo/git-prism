@@ -6,12 +6,14 @@ import { computed, ref } from "vue";
 import { AddOutline, SettingsOutline, GridOutline, ChevronDownOutline } from "@vicons/ionicons5";
 import { NIcon } from "naive-ui";
 import BlueprintWizardModal from "./BlueprintWizardModal.vue";
+import NewWorkspaceModal from "./NewWorkspaceModal.vue";
 import WatchBell from "./WatchBell.vue";
 import { useBranchWatchPoller } from "../../composables/useBranchWatchPoller";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 
 const store = useAppStore();
 const wizardShow = ref(false);
+const newWsShow = ref(false);
 
 const watchEnabled = computed(() => store.settings.watchedBaselines.length > 0);
 const { probing, probeNow } = useBranchWatchPoller({
@@ -23,14 +25,19 @@ useAutoRefreshOnFocus(() => {
 }, { debounceMs: 400 });
 
 const recentOptions = computed<DropdownOption[]>(() =>
-  store.settings.recentWorkspaces.slice(0, 8).map((p) => ({
+  store.settings.recentWorkspaces.map((p) => ({
     label: p.split(/[/\\]/).pop() || p,
     key: p,
   })),
 );
 
+function recentMenuProps() {
+  return { style: "max-height: 360px; overflow-y: auto;" };
+}
+
 const addOptions = computed<DropdownOption[]>(() => [
   { label: "打开 Workspace…", key: "open" },
+  { label: "新建 Workspace…", key: "new" },
   { label: "从蓝图创建…", key: "blueprint" },
   { label: "管理蓝图…", key: "manage" },
 ]);
@@ -41,6 +48,7 @@ function onRecentSelect(key: string) {
 
 function onAddSelect(key: string) {
   if (key === "open") void store.pickAndOpenWorkspace();
+  if (key === "new") newWsShow.value = true;
   if (key === "blueprint") wizardShow.value = true;
   if (key === "manage") {
     const ws = store.activeWorkspace;
@@ -81,7 +89,7 @@ function workspaceDirty(id: string) {
     </button>
 
     <NDropdown trigger="click" :options="addOptions" @select="onAddSelect">
-      <button type="button" class="ws-add" title="打开 / 从蓝图创建">
+      <button type="button" class="ws-add" title="打开 / 新建 / 从蓝图创建">
         <NIcon :component="AddOutline" :size="15" />
       </button>
     </NDropdown>
@@ -89,6 +97,7 @@ function workspaceDirty(id: string) {
       v-if="recentOptions.length"
       trigger="click"
       :options="recentOptions"
+      :menu-props="recentMenuProps"
       @select="onRecentSelect"
     >
       <button type="button" class="ws-add" title="最近打开">
@@ -113,6 +122,7 @@ function workspaceDirty(id: string) {
     </div>
 
     <BlueprintWizardModal v-model:show="wizardShow" />
+    <NewWorkspaceModal v-model:show="newWsShow" />
   </div>
 </template>
 

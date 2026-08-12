@@ -5,13 +5,13 @@ use crate::models::{
     AddGitignoreResult, AppSettings, BlamePayload, Blueprint, BlueprintInstantiateMember,
     BlueprintInstantiateResult, BlueprintMemberPreview, BlueprintProjectInput, BranchComparePayload,
     BranchInfo, ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictExplainResult,
-    ConflictHunkSuggestion, ConflictStages, GrepPayload, ProjectGitSummary,
+    ConflictHunkSuggestion, ConflictStages, FileEntry, GrepPayload, ProjectGitSummary,
     ProjectRef, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteIdentity,
     RemoteInfo, RepoOpState, TreeNode, WatchRangeSummary, WorkspaceScan,
 };
 use crate::settings;
 use crate::workspace;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 fn path_buf(path: &str) -> PathBuf {
@@ -30,9 +30,45 @@ pub fn scan_workspace(root_path: String, scan_depth: Option<u32>) -> Result<Work
     Ok(scan)
 }
 
+/// 在父目录下创建空 Workspace 根目录，并记住父目录供下次新建使用。
+#[tauri::command]
+pub fn create_workspace(parent_dir: String, name: String) -> Result<String, String> {
+    let root = workspace::create_workspace(&path_buf(&parent_dir), &name).map_err(String::from)?;
+    let parent = root
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| {
+            workspace::expand_user_path(&parent_dir)
+                .to_string_lossy()
+                .to_string()
+        });
+    let _ = settings::remember_workspace_parent(&parent);
+    Ok(root.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 pub fn refresh_project(path: String) -> Result<ProjectRef, String> {
     workspace::refresh_project(&path_buf(&path)).map_err(String::from)
+}
+
+/// 列出 workspace 根下某相对路径的直接子项（无 git）；`exclude_paths` 用于隐藏已挂载项目目录。
+#[tauri::command]
+pub fn list_workspace_entries(
+    root_path: String,
+    rel: Option<String>,
+    exclude_paths: Option<Vec<String>>,
+) -> Result<Vec<FileEntry>, String> {
+    let exclude: HashSet<PathBuf> = exclude_paths
+        .unwrap_or_default()
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    workspace::list_workspace_entries(
+        &path_buf(&root_path),
+        rel.as_deref().unwrap_or(""),
+        &exclude,
+    )
+    .map_err(String::from)
 }
 
 #[tauri::command]

@@ -16,7 +16,9 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::scan_workspace,
+            commands::create_workspace,
             commands::refresh_project,
+            commands::list_workspace_entries,
             commands::inspect_repo,
             commands::add_worktree_project,
             commands::link_project,

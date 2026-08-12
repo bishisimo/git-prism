@@ -44,6 +44,8 @@ function emptySettings(): AppSettings {
     externalEditor: "",
     recentWorkspaces: [],
     openWorkspaces: [],
+    defaultWorkspaceParent: "~/workspaces",
+    lastWorkspaceParent: "",
     git: {
       pushDefault: "simple",
       pushTagsByDefault: false,
@@ -156,7 +158,7 @@ export const useAppStore = defineStore("app", () => {
       const openWs: OpenWorkspace = {
         ...scan,
         selectedProjectId: scan.projects[0]?.id ?? null,
-        mainView: scan.projects.length ? "changes" : "overview",
+        mainView: scan.projects.length ? "project-overview" : "overview",
         previewPath: null,
         previewTitle: null,
         previewContent: null,
@@ -182,6 +184,14 @@ export const useAppStore = defineStore("app", () => {
     await openWorkspacePath(selected);
   }
 
+  /** 在父目录下创建空 Workspace 并打开；成功后刷新 settings（含 lastWorkspaceParent）。 */
+  async function createAndOpenWorkspace(parentDir: string, name: string) {
+    const root = await api.createWorkspace(parentDir, name);
+    await loadSettings();
+    await openWorkspacePath(root);
+    return root;
+  }
+
   async function closeWorkspace(id: string) {
     const idx = workspaces.value.findIndex((w) => w.id === id);
     if (idx < 0) return;
@@ -204,11 +214,21 @@ export const useAppStore = defineStore("app", () => {
     const ws = activeWorkspace.value;
     if (!ws) return;
     blueprintsPageOpen.value = false;
+    const switched = ws.selectedProjectId !== projectId;
     ws.selectedProjectId = projectId;
-    ws.mainView = "changes";
     ws.previewPath = null;
     ws.previewContent = null;
-    closeChangeSession();
+    // 切到新项目默认进概览；同项目重复点击保留当前 Tab（避免打断变更浏览）。
+    if (switched) {
+      ws.mainView = "project-overview";
+      closeChangeSession();
+    } else if (
+      ws.mainView === "overview" ||
+      ws.mainView === "blueprints" ||
+      ws.mainView === "file-preview"
+    ) {
+      ws.mainView = "project-overview";
+    }
   }
 
   function openChangeSession(
@@ -397,7 +417,7 @@ export const useAppStore = defineStore("app", () => {
     blueprintsPageOpen.value = false;
     const ws = activeWorkspace.value;
     if (ws && ws.mainView === "blueprints") {
-      ws.mainView = ws.projects.length ? "changes" : "overview";
+      ws.mainView = ws.projects.length ? "project-overview" : "overview";
       if (ws.projects.length && !ws.selectedProjectId) {
         ws.selectedProjectId = ws.projects[0]?.id ?? null;
       }
@@ -470,7 +490,7 @@ export const useAppStore = defineStore("app", () => {
       ws.projects.push(project);
       ws.selectedProjectId = project.id;
     }
-    ws.mainView = "changes";
+    ws.mainView = "project-overview";
     ws.previewPath = null;
     ws.previewContent = null;
     // 从 workspace files 中去掉已成为项目的目录
@@ -909,6 +929,7 @@ export const useAppStore = defineStore("app", () => {
     persistSettings,
     openWorkspacePath,
     pickAndOpenWorkspace,
+    createAndOpenWorkspace,
     closeWorkspace,
     selectWorkspace,
     selectProject,

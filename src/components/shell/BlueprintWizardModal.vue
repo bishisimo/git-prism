@@ -9,6 +9,8 @@ import type {
   BlueprintInstantiateMember,
   BlueprintMemberPreview,
 } from "../../types";
+import NewWorkspaceModal from "./NewWorkspaceModal.vue";
+import { expandUserPath, preferredWorkspaceParent } from "../../utils/userPath";
 
 const props = defineProps<{ show: boolean }>();
 const emit = defineEmits<{ "update:show": [boolean] }>();
@@ -26,6 +28,7 @@ const selectedId = ref<string | null>(null);
 const workspaceRoot = ref("");
 const newBranchName = ref("");
 const previews = ref<BlueprintMemberPreview[]>([]);
+const newWsShow = ref(false);
 
 const selected = computed(() => blueprints.value.find((b) => b.id === selectedId.value) ?? null);
 
@@ -87,15 +90,25 @@ function close() {
 }
 
 async function pickWorkspaceRoot() {
+  const preferred = preferredWorkspaceParent(store.settings);
   const selectedPath = await open({
     directory: true,
     multiple: false,
     title: "选择 Workspace 目标目录",
+    defaultPath: (await expandUserPath(preferred).catch(() => undefined)) || undefined,
   });
   if (!selectedPath || Array.isArray(selectedPath)) return;
-  workspaceRoot.value = selectedPath;
+  await applyWorkspaceRoot(selectedPath);
+}
+
+async function applyWorkspaceRoot(path: string) {
+  workspaceRoot.value = path;
   newBranchName.value = `feat/${workspaceFolderName.value || "feature"}`;
   if (selectedId.value) await runPreview();
+}
+
+async function onNewWorkspaceCreated(rootPath: string) {
+  await applyWorkspaceRoot(rootPath);
 }
 
 async function goConfigure() {
@@ -223,7 +236,8 @@ async function submit() {
           <label>目标 Workspace</label>
           <div class="path-row">
             <code class="path">{{ workspaceRoot || "—" }}</code>
-            <NButton size="tiny" :disabled="submitting" @click="pickWorkspaceRoot">更改</NButton>
+            <NButton size="tiny" :disabled="submitting" @click="pickWorkspaceRoot">选择…</NButton>
+            <NButton size="tiny" :disabled="submitting" @click="newWsShow = true">新建…</NButton>
           </div>
         </div>
 
@@ -314,6 +328,12 @@ async function submit() {
       </div>
     </template>
   </NModal>
+
+  <NewWorkspaceModal
+    v-model:show="newWsShow"
+    mode="pathOnly"
+    @created="onNewWorkspaceCreated"
+  />
 </template>
 
 <style scoped>

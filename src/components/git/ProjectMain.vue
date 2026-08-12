@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useAppStore } from "../../stores/app";
 import ProjectToolbar from "./ProjectToolbar.vue";
+import ProjectOverviewView from "./ProjectOverviewView.vue";
 import ChangesView from "./ChangesView.vue";
 import BranchesView from "./BranchesView.vue";
 import FilesView from "./FilesView.vue";
@@ -14,16 +15,24 @@ import type { MainView } from "../../types";
 
 const store = useAppStore();
 
-const projectViews = new Set<MainView>(["changes", "branches", "files", "reflog"]);
+const projectViews = new Set<MainView>([
+  "project-overview",
+  "changes",
+  "branches",
+  "files",
+  "reflog",
+]);
 
 const view = computed({
   get: () => {
     const v = store.activeWorkspace?.mainView;
     if (v && projectViews.has(v)) return v;
-    return "changes";
+    return "project-overview";
   },
   set: (v: string) =>
-    store.setMainView(v as "changes" | "branches" | "files" | "reflog"),
+    store.setMainView(
+      v as "project-overview" | "changes" | "branches" | "files" | "reflog",
+    ),
 });
 </script>
 
@@ -35,6 +44,9 @@ const view = computed({
     <template v-else-if="store.activeProject">
       <ProjectToolbar />
       <NTabs v-model:value="view" type="line" size="small" class="view-tabs">
+        <NTabPane name="project-overview" tab="概览" display-directive="show:lazy">
+          <ProjectOverviewView />
+        </NTabPane>
         <NTabPane name="changes" tab="变更" display-directive="show:lazy">
           <ChangesView />
         </NTabPane>

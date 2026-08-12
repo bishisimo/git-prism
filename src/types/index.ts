@@ -391,6 +391,10 @@ export interface AppSettings {
   externalEditor: string;
   recentWorkspaces: string[];
   openWorkspaces: string[];
+  /** 新建 Workspace 的默认父目录（支持 ~） */
+  defaultWorkspaceParent: string;
+  /** 最近一次新建时使用的父目录，优先于默认值预填 */
+  lastWorkspaceParent: string;
   git: GitSettings;
   ai: AiSettings;
   appearance: AppearanceSettings;
@@ -455,6 +459,7 @@ export interface RemoteIdentity {
 }
 
 export type MainView =
+  | "project-overview"
   | "changes"
   | "branches"
   | "files"

@@ -381,6 +381,12 @@ pub struct AppSettings {
     pub external_editor: String,
     pub recent_workspaces: Vec<String>,
     pub open_workspaces: Vec<String>,
+    /// 新建 Workspace 的默认父目录（支持 `~`），可在设置中修改。
+    #[serde(default = "default_workspace_parent")]
+    pub default_workspace_parent: String,
+    /// 最近一次新建时使用的父目录，优先于默认父目录预填。
+    #[serde(default)]
+    pub last_workspace_parent: String,
     #[serde(default)]
     pub git: GitSettings,
     pub ai: AiSettings,
@@ -516,6 +522,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_workspace_parent() -> String {
+    "~/workspaces".into()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -525,6 +535,8 @@ impl Default for AppSettings {
             external_editor: String::new(),
             recent_workspaces: vec![],
             open_workspaces: vec![],
+            default_workspace_parent: default_workspace_parent(),
+            last_workspace_parent: String::new(),
             git: GitSettings::default(),
             ai: AiSettings::default(),
             appearance: AppearanceSettings::default(),

@@ -25,14 +25,14 @@ export function useBranchWatchPoller(opts?: {
     return typeof opts.enabled === "function" ? opts.enabled() : opts.enabled.value;
   }
 
-  /** 为每个 remoteKey 选一个本地路径作探测点。 */
-  function probePathFor(remoteKey: string, remoteName: string): string | null {
+  /**
+   * 为每个 remoteKey 选一个本地路径作探测点。
+   * 只认 remoteKey 匹配的项目；禁止按 remote 名（如 origin）回退到其它仓库，
+   * 否则会把无关项目的 tip / 提交摘要写进当前订阅。
+   */
+  function probePathFor(remoteKey: string): string | null {
     const projects = store.findProjectsByRemoteKey(remoteKey);
-    if (projects.length) return projects[0].path;
-    for (const p of store.allOpenProjects()) {
-      if (p.summary.remoteShort === remoteName && p.path) return p.path;
-    }
-    return null;
+    return projects.find((p) => p.path)?.path ?? null;
   }
 
   function remoteNameFor(remoteKey: string): string {
@@ -40,6 +40,25 @@ export function useBranchWatchPoller(opts?: {
       store.settings.watchedBaselines.find((w) => w.remoteKey === remoteKey)?.remoteName ||
       "origin"
     );
+  }
+
+  /**
+   * 确认本地路径的主远程就是本次订阅的 remoteKey，避免 stale remoteKey 或路径串库。
+   */
+  async function resolveProbePath(remoteKey: string): Promise<string | null> {
+    const path = probePathFor(remoteKey);
+    if (!path) return null;
+    try {
+      const identity = await api.resolveRemoteIdentity(path);
+      if (!identity?.remoteKey || identity.remoteKey !== remoteKey) {
+        lastError.value = `探测路径与订阅远程不一致：${path} ≠ ${remoteKey}`;
+        return null;
+      }
+    } catch (e) {
+      lastError.value = String(e);
+      return null;
+    }
+    return path;
   }
 
   async function enrichChangedTips(
@@ -81,7 +100,7 @@ export function useBranchWatchPoller(opts?: {
 
     for (const [remoteKey, events] of byKey) {
       const remoteName = remoteNameFor(remoteKey);
-      const path = probePathFor(remoteKey, remoteName);
+      const path = await resolveProbePath(remoteKey);
       if (!path) continue;
       for (const ev of events) {
         try {
@@ -121,8 +140,11 @@ export function useBranchWatchPoller(opts?: {
       for (const [remoteKey, list] of byRemote) {
         const remoteName = list[0]?.remoteName || "origin";
         const label = list[0]?.label || remoteKey;
-        const path = probePathFor(remoteKey, remoteName);
-        if (!path) continue;
+        const path = await resolveProbePath(remoteKey);
+        if (!path) {
+          // 未打开对应本地项目时跳过，避免误用其它仓库的 origin
+          continue;
+        }
         const branches = [...new Set(list.map((w) => w.branch))];
         try {
           const tips = await api.probeBranchTips(path, remoteName, branches);

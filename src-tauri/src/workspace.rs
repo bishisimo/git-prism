@@ -208,8 +208,38 @@ fn extract_number(s: &str, key: &str) -> Option<u32> {
 }
 
 fn list_workspace_files(root: &Path, project_paths: &HashSet<PathBuf>) -> AppResult<Vec<FileEntry>> {
+    list_workspace_entries(root, "", project_paths)
+}
+
+/// 列出 workspace 根下某相对路径的直接子项（无 git）。
+/// `exclude_paths` 中的目录（canonicalize 后比对）会被跳过，用于隐藏已挂载项目。
+pub fn list_workspace_entries(
+    root: &Path,
+    rel: &str,
+    exclude_paths: &HashSet<PathBuf>,
+) -> AppResult<Vec<FileEntry>> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let dir = if rel.is_empty() {
+        root.clone()
+    } else {
+        let full = root.join(rel);
+        let full = full.canonicalize().unwrap_or(full);
+        if !full.starts_with(&root) {
+            return Err(crate::error::AppError::msg("路径越界"));
+        }
+        if !full.is_dir() {
+            return Err(crate::error::AppError::msg("不是目录"));
+        }
+        full
+    };
+
+    let exclude: HashSet<PathBuf> = exclude_paths
+        .iter()
+        .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()))
+        .collect();
+
     let mut files = Vec::new();
-    let entries = match fs::read_dir(root) {
+    let entries = match fs::read_dir(&dir) {
         Ok(e) => e,
         Err(_) => return Ok(files),
     };
@@ -220,7 +250,8 @@ fn list_workspace_files(root: &Path, project_paths: &HashSet<PathBuf>) -> AppRes
         if name.starts_with('.') || name == "node_modules" || name == "target" || name == "dist" {
             continue;
         }
-        if project_paths.contains(&path) {
+        let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if exclude.contains(&canon) {
             continue;
         }
         files.push(FileEntry {
@@ -311,4 +342,68 @@ fn validate_workspace_folder_name(name: &str) -> AppResult<()> {
         return Err(crate::error::AppError::msg("文件夹名不能以 . 开头"));
     }
     Ok(())
+}
+
+/// 展开路径中的 `~` / `~/…` 为用户主目录。
+pub fn expand_user_path(path: &str) -> PathBuf {
+    let path = path.trim();
+    if path.is_empty() {
+        return PathBuf::new();
+    }
+    if path == "~" {
+        return dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    }
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    #[cfg(windows)]
+    if let Some(rest) = path.strip_prefix("~\\") {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(path)
+}
+
+/// 在父目录下创建空 Workspace 根目录，返回规范化后的绝对路径。
+/// 父目录不存在时会创建；同名路径已存在时失败，避免误开已有目录。
+pub fn create_workspace(parent_dir: &Path, name: &str) -> AppResult<PathBuf> {
+    let folder = name.trim();
+    validate_workspace_folder_name(folder)?;
+
+    let parent_raw = if parent_dir.as_os_str().is_empty() {
+        return Err(crate::error::AppError::msg("请选择父目录"));
+    } else {
+        // 调用方可能传入含 `~` 的路径字符串对应的 Path
+        expand_user_path(&parent_dir.to_string_lossy())
+    };
+
+    if parent_raw.as_os_str().is_empty() {
+        return Err(crate::error::AppError::msg("请选择父目录"));
+    }
+
+    if !parent_raw.exists() {
+        fs::create_dir_all(&parent_raw)?;
+    }
+    if !parent_raw.is_dir() {
+        return Err(crate::error::AppError::msg("父路径不是目录"));
+    }
+
+    let parent = parent_raw
+        .canonicalize()
+        .unwrap_or_else(|_| parent_raw.clone());
+    let target = parent.join(folder);
+    if !target.starts_with(&parent) {
+        return Err(crate::error::AppError::msg("目标路径必须位于所选父目录内"));
+    }
+    if target.exists() {
+        return Err(crate::error::AppError::msg(
+            "该路径已存在，请换名或改为打开已有 Workspace",
+        ));
+    }
+
+    fs::create_dir(&target)?;
+    Ok(target.canonicalize().unwrap_or(target))
 }

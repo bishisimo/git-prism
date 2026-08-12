@@ -38,6 +38,10 @@ export const api = {
   scanWorkspace: (rootPath: string, scanDepth?: number) =>
     invoke<WorkspaceScan>("scan_workspace", { rootPath, scanDepth }),
 
+  /** 在父目录下创建空 Workspace 根目录，返回绝对路径。 */
+  createWorkspace: (parentDir: string, name: string) =>
+    invoke<string>("create_workspace", { parentDir, name }),
+
   refreshProject: (path: string) => invoke<ProjectRef>("refresh_project", { path }),
 
   inspectRepo: (path: string) => invoke<ProjectRef>("inspect_repo", { path }),

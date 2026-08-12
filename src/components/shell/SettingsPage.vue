@@ -16,11 +16,13 @@ import {
   useMessage,
 } from "naive-ui";
 import { InformationCircleOutline } from "@vicons/ionicons5";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { AppSettings, BranchWatch } from "../../types";
 import { applyAppearance } from "../../theme/appearance";
 import { splitRemoteBranch } from "../../utils/branchWatch";
+import { expandUserPath } from "../../utils/userPath";
 
 const store = useAppStore();
 const message = useMessage();
@@ -36,6 +38,8 @@ function cloneSettings(s: AppSettings): AppSettings {
     externalEditor: "",
     recentWorkspaces: [],
     openWorkspaces: [],
+    defaultWorkspaceParent: "~/workspaces",
+    lastWorkspaceParent: "",
     git: {
       pushDefault: "simple",
       pushTagsByDefault: false,
@@ -223,6 +227,23 @@ function pathParent(p: string): string {
 
 function removeRecent(path: string) {
   draft.recentWorkspaces = draft.recentWorkspaces.filter((p) => p !== path);
+}
+
+async function pickDefaultWorkspaceParent() {
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: "选择默认 Workspace 父目录",
+    defaultPath:
+      (await expandUserPath(draft.defaultWorkspaceParent || "~/workspaces").catch(() => undefined)) ||
+      undefined,
+  });
+  if (!selected || Array.isArray(selected)) return;
+  draft.defaultWorkspaceParent = selected;
+}
+
+function resetDefaultWorkspaceParent() {
+  draft.defaultWorkspaceParent = "~/workspaces";
 }
 
 /** 按远程分组的已订阅项。 */
@@ -570,8 +591,25 @@ function close() {
         <NTabPane name="workspace" tab="Workspace">
           <div class="pane pane-wide">
             <div class="section-head">
+              <h2>新建默认目录</h2>
+              <p>新建 Workspace 时预填的父目录；支持 <code>~</code>。若目录不存在，创建时会自动建立。</p>
+            </div>
+            <NForm label-placement="left" label-width="140" class="ws-default-form">
+              <NFormItem label="默认父目录">
+                <div class="path-edit">
+                  <NInput
+                    v-model:value="draft.defaultWorkspaceParent"
+                    placeholder="~/workspaces"
+                  />
+                  <NButton @click="pickDefaultWorkspaceParent">选择…</NButton>
+                  <NButton quaternary @click="resetDefaultWorkspaceParent">恢复默认</NButton>
+                </div>
+              </NFormItem>
+            </NForm>
+
+            <div class="section-head">
               <h2>最近打开</h2>
-              <p>点击卡片打开 Workspace；移除仅从列表删除，不影响磁盘文件。</p>
+              <p>最多保留 100 条。点击卡片打开 Workspace；移除仅从列表删除，不影响磁盘文件。</p>
             </div>
             <div v-if="draft.recentWorkspaces.length" class="recent-grid">
               <div v-for="p in draft.recentWorkspaces" :key="p" class="recent-card">
@@ -956,6 +994,27 @@ function close() {
   font-size: 12.5px;
   color: var(--text-dim);
   line-height: 1.45;
+}
+
+.section-head p code {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.ws-default-form {
+  margin-bottom: 28px;
+}
+
+.path-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.path-edit .n-input {
+  flex: 1;
+  min-width: 0;
 }
 
 .hint {

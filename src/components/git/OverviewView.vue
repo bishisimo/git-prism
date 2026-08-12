@@ -89,6 +89,11 @@ function openBlueprints() {
           </td>
           <td class="mono dim">{{ p.path }}</td>
         </tr>
+        <tr v-if="!store.activeWorkspace.projects.length">
+          <td colspan="4" class="empty-hint">
+            还没有项目。可在左侧「添加」挂载 worktree，或用「从蓝图创建」批量填充。
+          </td>
+        </tr>
       </tbody>
     </table>
 
@@ -172,6 +177,14 @@ tbody tr:last-child td {
 
 tr:hover td {
   background: var(--bg-hover);
+}
+
+.empty-hint {
+  cursor: default;
+  color: var(--text-dim);
+  text-align: center;
+  padding: 28px 16px;
+  line-height: 1.5;
 }
 
 .mono {
