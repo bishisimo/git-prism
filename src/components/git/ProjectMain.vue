@@ -89,8 +89,7 @@ const viewComp = computed(() => VIEW_COMPONENTS[view.value] ?? ProjectOverviewVi
   flex: 1;
   min-height: 0;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
+  height: 100%;
 }
 
 .view-pane-enter-active,
@@ -128,8 +127,8 @@ const viewComp = computed(() => VIEW_COMPONENTS[view.value] ?? ProjectOverviewVi
 .pick-mark {
   width: 28px;
   height: 28px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 60%, #c47a12 140%);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 60%, var(--warn) 140%);
   opacity: 0.85;
   box-shadow: var(--shadow-soft);
 }

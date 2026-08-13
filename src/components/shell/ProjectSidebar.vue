@@ -196,7 +196,7 @@ watch(
 }
 
 .section {
-  padding: 12px 8px 8px;
+  padding: 14px 10px 10px;
 }
 
 .section.files {
@@ -261,7 +261,7 @@ watch(
   display: grid;
   grid-template-columns: 1fr auto;
   grid-template-rows: auto auto;
-  gap: 2px 8px;
+  gap: 3px 8px;
 }
 
 .project-item:hover {
@@ -312,8 +312,8 @@ watch(
   display: inline-block;
   font-size: 10px;
   font-weight: 600;
-  padding: 0 5px;
-  border-radius: 3px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
   background: var(--bg-muted);
   color: var(--text-dim);
   margin-right: 4px;
@@ -366,6 +366,5 @@ watch(
   margin-top: auto;
   padding: 10px;
   border-top: 1px solid var(--border);
-  background: var(--bg-muted);
 }
 </style>

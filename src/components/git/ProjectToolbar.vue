@@ -268,7 +268,7 @@ function onPushMenu(key: string | number) {
   color: var(--accent-deep);
   background: var(--accent-soft);
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: var(--radius);
 }
 
 .tracking {

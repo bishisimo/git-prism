@@ -2245,6 +2245,7 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
   flex-direction: column;
   overflow: hidden;
   padding: 12px 8px 12px 12px;
+  background: var(--bg-sidebar);
 }
 
 .create {

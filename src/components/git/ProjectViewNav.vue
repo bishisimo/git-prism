@@ -173,7 +173,7 @@ watch([view, changeBadge], async () => {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg-muted);
 }
 
@@ -182,7 +182,7 @@ watch([view, changeBadge], async () => {
   top: 3px;
   bottom: 3px;
   left: 0;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-soft);
   pointer-events: none;
@@ -206,7 +206,7 @@ watch([view, changeBadge], async () => {
   height: 30px;
   padding: 0 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-dim);
   font: inherit;

@@ -66,7 +66,7 @@ function buildOverrides(kind: ThemeKind, appearance: AppearanceSettings): Global
       successColor: p.success,
       warningColor: p.warning,
       errorColor: p.error,
-      borderRadius: "4px",
+      borderRadius: "6px",
       fontFamily,
       fontFamilyMono: MONO,
       fontSize,
@@ -108,8 +108,8 @@ function buildOverrides(kind: ThemeKind, appearance: AppearanceSettings): Global
       textColorPrimary: p.onPrimary,
       textColorHoverPrimary: p.onPrimary,
       textColorPressedPrimary: p.onPrimary,
-      borderRadiusMedium: "4px",
-      borderRadiusSmall: "4px",
+      borderRadiusMedium: "6px",
+      borderRadiusSmall: "6px",
     },
     Input: {
       heightMedium: "32px",
@@ -123,7 +123,7 @@ function buildOverrides(kind: ThemeKind, appearance: AppearanceSettings): Global
       textColor: p.text,
       placeholderColor: p.text3,
       caretColor: p.primary,
-      borderRadius: "4px",
+      borderRadius: "6px",
     },
     Checkbox: {
       colorChecked: p.primary,

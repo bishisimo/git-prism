@@ -115,6 +115,18 @@ const goChangesPrimary = computed(
     opInProgress.value,
 );
 
+/** 概览卡片上的计数：已暂存 / 未暂存 / 领先 / 落后。 */
+const metrics = computed(() => {
+  const s = summary.value;
+  if (!s) return [];
+  return [
+    { key: "staged", label: "已暂存", value: s.stagedCount },
+    { key: "unstaged", label: "未暂存", value: s.unstagedCount },
+    { key: "ahead", label: "领先", value: s.ahead },
+    { key: "behind", label: "落后", value: s.behind },
+  ];
+});
+
 async function loadLastCommit() {
   const p = project.value;
   if (!p) {
@@ -190,51 +202,58 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 
 <template>
   <div v-if="project" class="overview">
-    <!-- 身份已在顶部 Toolbar；此处只回答「现在怎样、下一步做什么」 -->
-    <section class="hero" :class="statusTone">
-      <p class="eyebrow">当前状态</p>
-      <h2 class="headline">{{ headline }}</h2>
-      <p v-if="factLine" class="facts">{{ factLine }}</p>
-      <div class="actions">
-        <NButton
-          v-if="opInProgress"
-          type="primary"
-          size="medium"
-          @click="resumeConflictOp"
-        >
-          {{ opResumeLabel }}
-        </NButton>
-        <NButton
-          :type="opInProgress ? 'default' : goChangesPrimary ? 'primary' : 'default'"
-          size="medium"
-          @click="goChanges"
-        >
-          查看变更
-        </NButton>
-      </div>
-    </section>
+    <div class="stack">
+      <section class="card hero" :class="statusTone">
+        <p class="eyebrow">当前状态</p>
+        <h2 class="headline">{{ headline }}</h2>
+        <p v-if="factLine" class="facts">{{ factLine }}</p>
+        <div v-if="metrics.length" class="metrics">
+          <div v-for="m in metrics" :key="m.key" class="metric">
+            <span class="metric-value">{{ m.value }}</span>
+            <span class="metric-label">{{ m.label }}</span>
+          </div>
+        </div>
+        <div class="actions">
+          <NButton
+            v-if="opInProgress"
+            type="primary"
+            size="medium"
+            @click="resumeConflictOp"
+          >
+            {{ opResumeLabel }}
+          </NButton>
+          <NButton
+            :type="opInProgress ? 'default' : goChangesPrimary ? 'primary' : 'default'"
+            size="medium"
+            @click="goChanges"
+          >
+            查看变更
+          </NButton>
+        </div>
+      </section>
 
-    <section class="recent">
-      <p class="eyebrow">最近提交</p>
-      <button
-        v-if="lastCommit"
-        type="button"
-        class="commit"
-        @click="openLastCommit"
-      >
-        <span class="commit-subject">{{ lastCommit.subject }}</span>
-        <span class="commit-meta">
-          <span class="hash mono">{{ lastCommit.shortHash }}</span>
-          <span class="sep" aria-hidden="true">·</span>
-          <span>{{ lastCommit.author }}</span>
-          <span class="sep" aria-hidden="true">·</span>
-          <span>{{ lastCommit.relativeTime }}</span>
-        </span>
-      </button>
-      <p v-else-if="lastCommitLoading" class="muted">加载中…</p>
-      <p v-else-if="lastCommitError" class="muted warn">{{ lastCommitError }}</p>
-      <p v-else class="muted">尚无提交</p>
-    </section>
+      <section class="card recent">
+        <p class="eyebrow">最近提交</p>
+        <button
+          v-if="lastCommit"
+          type="button"
+          class="commit"
+          @click="openLastCommit"
+        >
+          <span class="commit-subject">{{ lastCommit.subject }}</span>
+          <span class="commit-meta">
+            <span class="hash mono">{{ lastCommit.shortHash }}</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span>{{ lastCommit.author }}</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span>{{ lastCommit.relativeTime }}</span>
+          </span>
+        </button>
+        <p v-else-if="lastCommitLoading" class="muted">加载中…</p>
+        <p v-else-if="lastCommitError" class="muted warn">{{ lastCommitError }}</p>
+        <p v-else class="muted">尚无提交</p>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -243,12 +262,67 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 36px 40px 48px;
-  background: var(--bg-panel);
+  padding: 28px 32px 48px;
+  background: var(--bg-window);
+}
+
+.stack {
+  max-width: 720px;
   display: flex;
   flex-direction: column;
-  gap: 36px;
-  max-width: 640px;
+  gap: 14px;
+}
+
+.card {
+  position: relative;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-soft);
+  padding: 22px 24px;
+}
+
+.hero {
+  padding-left: 26px;
+}
+
+.hero::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--border);
+}
+
+.hero.ok {
+  background: color-mix(in srgb, var(--ok-soft) 45%, var(--bg-panel));
+}
+
+.hero.ok::before {
+  background: var(--ok);
+}
+
+.hero.warn {
+  background: color-mix(in srgb, var(--warn-soft) 40%, var(--bg-panel));
+}
+
+.hero.warn::before {
+  background: var(--warn);
+}
+
+.hero.danger {
+  background: color-mix(in srgb, var(--danger-soft) 42%, var(--bg-panel));
+}
+
+.hero.danger::before {
+  background: var(--danger);
+}
+
+.hero.sync::before {
+  background: var(--info);
 }
 
 .eyebrow {
@@ -292,16 +366,43 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   color: var(--text-dim);
 }
 
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-panel) 72%, transparent);
+  border: 1px solid var(--border-subtle);
+}
+
+.metric-value {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.metric-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 20px;
-}
-
-.recent {
-  padding-top: 28px;
-  border-top: 1px solid var(--border);
+  margin-top: 18px;
 }
 
 .commit {
@@ -309,15 +410,20 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  width: 100%;
-  margin: 0;
-  padding: 0;
+  width: calc(100% + 24px);
+  margin: 0 -12px;
+  padding: 10px 12px;
   border: none;
+  border-radius: var(--radius);
   background: transparent;
   text-align: left;
   cursor: pointer;
   color: inherit;
   font: inherit;
+}
+
+.commit:hover {
+  background: var(--bg-hover);
 }
 
 .commit:hover .commit-subject {
@@ -361,5 +467,11 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 
 .muted.warn {
   color: var(--warn);
+}
+
+@media (max-width: 640px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

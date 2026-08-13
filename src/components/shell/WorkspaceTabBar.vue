@@ -128,13 +128,13 @@ function workspaceDirty(id: string) {
 
 <style scoped>
 .ws-tabs {
-  height: 36px;
+  height: 38px;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
   display: flex;
-  align-items: stretch;
+  align-items: center;
   padding: 0 8px;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -142,17 +142,16 @@ function workspaceDirty(id: string) {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 0 12px;
-  margin-top: 5px;
+  height: 28px;
+  padding: 0 10px;
   max-width: 180px;
-  border: 1px solid transparent;
-  border-bottom: none;
+  border: none;
   background: transparent;
   color: var(--text-dim);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  border-radius: var(--radius) var(--radius) 0 0;
+  border-radius: var(--radius);
   position: relative;
 }
 
@@ -162,22 +161,19 @@ function workspaceDirty(id: string) {
 }
 
 .ws-tab.active {
-  background: var(--bg-panel);
+  background: var(--accent-soft);
   color: var(--text);
-  border-color: var(--border);
-  box-shadow: 0 1px 0 var(--bg-panel);
-  z-index: 1;
 }
 
 .ws-tab.active::after {
   content: "";
   position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 0;
-  height: 2px;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
   background: var(--accent);
-  border-radius: 2px 2px 0 0;
+  border-radius: 0 2px 2px 0;
 }
 
 .dot {
@@ -224,8 +220,8 @@ function workspaceDirty(id: string) {
 
 .ws-add {
   width: 28px;
-  height: 26px;
-  margin: 5px 0 0 2px;
+  height: 28px;
+  margin: 0 0 0 2px;
   border: none;
   background: transparent;
   color: var(--text-dim);

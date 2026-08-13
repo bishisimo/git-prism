@@ -1301,7 +1301,7 @@ defineExpose({ showIgnored, loading });
   flex-direction: column;
   overflow: hidden;
   padding: 10px 8px 0;
-  background: var(--bg-panel);
+  background: var(--bg-sidebar);
   min-width: 0;
   min-height: 0;
 }

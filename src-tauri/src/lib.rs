@@ -8,12 +8,65 @@ mod models;
 mod settings;
 mod workspace;
 
+use tauri::menu::{MenuBuilder, SubmenuBuilder};
+
+/// macOS 上 ⌘C/⌘V/⌘X 由原生 Edit 菜单派发到 webview；没有这些项则编辑器无法复制粘贴。
+fn install_app_menu(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let app_menu = SubmenuBuilder::new(app, "Git Prism")
+            .about(None)
+            .separator()
+            .hide()
+            .hide_others()
+            .show_all()
+            .separator()
+            .quit()
+            .build()?;
+        let window = SubmenuBuilder::new(app, "Window")
+            .minimize()
+            .maximize()
+            .separator()
+            .close_window()
+            .build()?;
+        let menu = MenuBuilder::new(app)
+            .item(&app_menu)
+            .item(&edit)
+            .item(&window)
+            .build()?;
+        app.set_menu(menu)?;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let menu = MenuBuilder::new(app).item(&edit).build()?;
+        app.set_menu(menu)?;
+    }
+
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            install_app_menu(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::scan_workspace,
             commands::create_workspace,

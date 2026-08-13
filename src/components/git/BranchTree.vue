@@ -63,6 +63,13 @@ function updateTitle(branch: BranchInfo) {
 function isUpdating(branch: BranchInfo) {
   return props.updatingName === branch.name;
 }
+
+function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
+  if (e.target !== e.currentTarget) return;
+  if (e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault();
+  emit("select", branch);
+}
 </script>
 
 <template>
@@ -95,10 +102,11 @@ function isUpdating(branch: BranchInfo) {
           @update="emit('update', $event)"
         />
       </template>
-      <button
+      <div
         v-else-if="node.branch"
-        type="button"
         class="row"
+        role="button"
+        tabindex="0"
         :class="{
           current: node.branch.isCurrent,
           selected: selectedName === node.branch.name,
@@ -106,6 +114,7 @@ function isUpdating(branch: BranchInfo) {
         }"
         :style="padStyle()"
         @click="emit('select', node.branch)"
+        @keydown="onRowKeydown($event, node.branch)"
         @contextmenu.prevent="emit('contextmenu', { event: $event, branch: node.branch })"
       >
         <span class="twist spacer" aria-hidden="true" />
@@ -150,7 +159,7 @@ function isUpdating(branch: BranchInfo) {
             :size="14"
           />
         </button>
-      </button>
+      </div>
     </template>
   </div>
 </template>

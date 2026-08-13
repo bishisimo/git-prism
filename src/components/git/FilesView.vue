@@ -21,9 +21,7 @@ import { openPath as openExternalPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type {
-  BlameCommitInfo,
   BlamePayload,
-  BlameRange,
   CommitItem,
   GrepHit,
   TreeNode,
@@ -32,7 +30,6 @@ import type {
 } from "../../types";
 import { useDragWidth } from "../../composables/useDragWidth";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
-import { highlightLines } from "../../utils/syntaxHighlight";
 import { fuzzyFilter } from "../../utils/fuzzyPath";
 import {
   fileStaleMessage,
@@ -86,8 +83,6 @@ function menuItem(opts: {
   };
 }
 
-const LINE_H = 12.5 * 1.55; // must match .code line-height
-const OVERSCAN = 40;
 const FILE_RESULT_LIMIT = 80;
 const GREP_DEBOUNCE_MS = 220;
 
@@ -119,22 +114,15 @@ const { width: treeWidth, onHandleDown: onTreeResize } = useDragWidth(280, {
   min: 200,
   max: 560,
 });
-const { width: blameWidth, onHandleDown: onBlameResize } = useDragWidth(128, {
-  min: 72,
-  max: 320,
-});
+
+const codeEditor = ref<{
+  focus: () => void;
+  scrollToLine: (line: number) => void;
+  openSearch: () => void;
+} | null>(null);
 
 /** 行号拖选（1-based）；无选区时为 null。 */
-const selAnchor = ref<number | null>(null);
-const selFocus = ref<number | null>(null);
-let selectingLines = false;
-
-const lineSelRange = computed(() => {
-  const a = selAnchor.value;
-  const b = selFocus.value;
-  if (a == null || b == null) return null;
-  return a <= b ? { start: a, end: b } : { start: b, end: a };
-});
+const lineSelRange = ref<{ start: number; end: number } | null>(null);
 
 const historyOpen = ref(false);
 const historyLoading = ref(false);
@@ -216,161 +204,8 @@ const searchActive = computed(() => searchQuery.value.trim().length > 0);
 const showFileResults = computed(() => searchMode.value === "file" && searchActive.value);
 const showGrepResults = computed(() => searchMode.value === "content" && searchActive.value);
 
-const previewRows = computed(() => highlightLines(previewPath.value, preview.value));
-
-const codeEl = ref<HTMLElement | null>(null);
-const scrollTop = ref(0);
-const viewportH = ref(600);
 /** 打开文件后滚到的 1-based 行号。 */
 const pendingJumpLine = ref<number | null>(null);
-
-const localSearchOpen = ref(false);
-const localSearchQuery = ref("");
-const localSearchInput = ref<{ focus: () => void } | null>(null);
-const localSearchHit = ref(0);
-
-const localMatchLines = computed(() => {
-  const q = localSearchQuery.value.trim().toLowerCase();
-  if (!q) return [] as number[];
-  const out: number[] = [];
-  const raw = preview.value.split("\n");
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i]!.toLowerCase().includes(q)) out.push(i + 1);
-  }
-  return out;
-});
-
-const virtualWindow = computed(() => {
-  const total = previewRows.value.length;
-  if (total === 0) {
-    return { start: 0, end: 0, total, padTop: 0, padBottom: 0 };
-  }
-  const start = Math.max(0, Math.floor(scrollTop.value / LINE_H) - OVERSCAN);
-  const visible = Math.ceil(viewportH.value / LINE_H) + OVERSCAN * 2;
-  const end = Math.min(total, start + visible);
-  return {
-    start,
-    end,
-    total,
-    padTop: start * LINE_H,
-    padBottom: Math.max(0, (total - end) * LINE_H),
-  };
-});
-
-/** Binary search inclusive blame range for a 1-based line number. */
-function findBlameRange(ranges: BlameRange[], lineNo: number): BlameRange | undefined {
-  let lo = 0;
-  let hi = ranges.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const r = ranges[mid]!;
-    if (lineNo < r.start) hi = mid - 1;
-    else if (lineNo > r.end) lo = mid + 1;
-    else return r;
-  }
-  return undefined;
-}
-
-/** Stable muted palette (avoid purple-dominant defaults). */
-const BLAME_HUES = [200, 165, 25, 145, 350, 190, 55, 175, 15, 210, 130, 40];
-
-function colorForCommit(commit: string): string {
-  if (!commit || /^0+$/.test(commit)) return "var(--text-faint)";
-  let h = 2166136261;
-  for (let i = 0; i < commit.length; i++) {
-    h ^= commit.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const u = h >>> 0;
-  const hue = BLAME_HUES[u % BLAME_HUES.length]!;
-  const sat = 40 + (u % 16);
-  const light = 46 + ((u >>> 8) % 10);
-  return `hsl(${hue} ${sat}% ${light}%)`;
-}
-
-const commitColors = computed(() => {
-  const map = new Map<string, string>();
-  const payload = blamePayload.value;
-  if (!payload) return map;
-  for (const commit of Object.keys(payload.commits)) {
-    map.set(commit, colorForCommit(commit));
-  }
-  for (const r of payload.ranges) {
-    if (!map.has(r.commit)) map.set(r.commit, colorForCommit(r.commit));
-  }
-  return map;
-});
-
-function shortAuthor(author: string): string {
-  const raw = author.trim();
-  if (!raw) return "";
-  const base = raw.includes("@") ? raw.split("@")[0]! : raw;
-  const first = base.split(/[\s._-]+/).filter(Boolean)[0] ?? base;
-  return first.length > 10 ? `${first.slice(0, 9)}…` : first;
-}
-
-type VisibleRow = {
-  html: string;
-  lineNo: number;
-  stripe: string;
-  label: string;
-  match: boolean;
-  matchActive: boolean;
-  lineSelected: boolean;
-};
-
-const visibleRows = computed((): VisibleRow[] => {
-  const { start, end } = virtualWindow.value;
-  const rows = previewRows.value;
-  const payload = blameOn.value ? blamePayload.value : null;
-  const colors = commitColors.value;
-  const hits = localSearchOpen.value ? localMatchLines.value : [];
-  const hitSet = new Set(hits);
-  const activeLine =
-    hits.length > 0 && localSearchQuery.value.trim()
-      ? hits[localSearchHit.value] ?? null
-      : pendingJumpLine.value;
-  const sel = lineSelRange.value;
-  const out: VisibleRow[] = [];
-  for (let i = start; i < end; i++) {
-    const lineNo = i + 1;
-    let stripe = "";
-    let label = "";
-    if (payload) {
-      const range = findBlameRange(payload.ranges, lineNo);
-      if (range) {
-        stripe = colors.get(range.commit) ?? colorForCommit(range.commit);
-        if (range.start === lineNo) {
-          const info = payload.commits[range.commit];
-          if (info) {
-            label = [info.time, shortAuthor(info.author)].filter(Boolean).join(" ");
-          }
-        }
-      }
-    }
-    out.push({
-      html: rows[i] ?? "",
-      lineNo,
-      stripe,
-      label,
-      match: hitSet.has(lineNo) || pendingJumpLine.value === lineNo,
-      matchActive: activeLine === lineNo,
-      lineSelected: !!sel && lineNo >= sel.start && lineNo <= sel.end,
-    });
-  }
-  return out;
-});
-
-type BlameHover = {
-  line: number;
-  info: BlameCommitInfo;
-  shortCommit: string;
-  color: string;
-  top: number;
-  left: number;
-};
-
-const blameHover = ref<BlameHover | null>(null);
 
 function bumpGen(): number {
   loadGen += 1;
@@ -481,14 +316,10 @@ async function loadRoot() {
     preview.value = "";
     previewPath.value = null;
     blamePayload.value = null;
-    blameHover.value = null;
     blameCache.clear();
     pendingJumpLine.value = null;
-    localSearchOpen.value = false;
-    localSearchQuery.value = "";
-    clearLineSelection();
+    lineSelRange.value = null;
     closeHistory();
-    scrollTop.value = 0;
     void ensureProjectFiles();
   } catch (e) {
     message.error(String(e));
@@ -572,10 +403,7 @@ async function fetchBlame(projectPath: string, rel: string, gen: number) {
 }
 
 function scrollToLine(line: number) {
-  if (!codeEl.value || line < 1) return;
-  const top = Math.max(0, (line - 1) * LINE_H - viewportH.value / 3);
-  codeEl.value.scrollTop = top;
-  scrollTop.value = top;
+  codeEditor.value?.scrollToLine(line);
 }
 
 function applyFileRead(read: WorktreeFileRead) {
@@ -721,15 +549,9 @@ async function openPath(rel: string, line?: number) {
 
   const gen = bumpGen();
   previewPath.value = rel;
-  blameHover.value = null;
-  clearLineSelection();
+  lineSelRange.value = null;
   closeHistory();
   pendingJumpLine.value = line ?? null;
-  if (line != null) {
-    localSearchOpen.value = false;
-  }
-  scrollTop.value = 0;
-  if (codeEl.value) codeEl.value.scrollTop = 0;
 
   if (blameOn.value) {
     blameLoading.value = true;
@@ -835,8 +657,7 @@ async function openNodeExternal(node: TreeNode) {
 
 async function openNodeHistory(node: TreeNode) {
   if (node.isDir) return;
-  selAnchor.value = null;
-  selFocus.value = null;
+  lineSelRange.value = null;
   if (previewPath.value !== node.path) {
     await openPath(node.path);
   }
@@ -855,7 +676,6 @@ function onMenuSelect(key: string | number) {
 
 async function onBlameToggle(v: boolean) {
   blameOn.value = v;
-  blameHover.value = null;
   if (!v) {
     bumpGen();
     blamePayload.value = null;
@@ -869,95 +689,12 @@ async function onBlameToggle(v: boolean) {
   await fetchBlame(project.path, previewPath.value, gen);
 }
 
-function onGutterEnter(ev: MouseEvent, lineNo: number) {
-  const payload = blamePayload.value;
-  if (!payload) {
-    blameHover.value = null;
-    return;
-  }
-  const range = findBlameRange(payload.ranges, lineNo);
-  if (!range) {
-    blameHover.value = null;
-    return;
-  }
-  const info = payload.commits[range.commit];
-  if (!info) {
-    blameHover.value = null;
-    return;
-  }
-  const el = ev.currentTarget as HTMLElement;
-  const er = el.getBoundingClientRect();
-  blameHover.value = {
-    line: lineNo,
-    info,
-    shortCommit: info.shortCommit,
-    color: commitColors.value.get(range.commit) ?? colorForCommit(range.commit),
-    top: er.top,
-    left: er.right + 8,
-  };
-}
-
-function onGutterLeave() {
-  blameHover.value = null;
-}
-
-function onCodeScroll(ev: Event) {
-  blameHover.value = null;
-  const el = ev.target as HTMLElement;
-  scrollTop.value = el.scrollTop;
-  viewportH.value = el.clientHeight;
-}
-
-function measureViewport() {
-  if (!codeEl.value) return;
-  viewportH.value = codeEl.value.clientHeight || 600;
-}
-
-function goLocalSearchHit(delta: number) {
-  const hits = localMatchLines.value;
-  if (!hits.length) return;
-  const next = ((localSearchHit.value + delta) % hits.length + hits.length) % hits.length;
-  localSearchHit.value = next;
-  scrollToLine(hits[next]!);
-}
-
-async function openLocalSearch() {
+function openLocalSearch() {
   if (!previewPath.value) {
-    await focusGlobalSearch("file");
+    void focusGlobalSearch("file");
     return;
   }
-  localSearchOpen.value = true;
-  await nextTick();
-  localSearchInput.value?.focus?.();
-  if (localMatchLines.value.length) {
-    localSearchHit.value = 0;
-    scrollToLine(localMatchLines.value[0]!);
-  }
-}
-
-function clearLineSelection() {
-  selAnchor.value = null;
-  selFocus.value = null;
-  selectingLines = false;
-}
-
-function onLineNumDown(e: MouseEvent, lineNo: number) {
-  if (e.button !== 0) return;
-  e.preventDefault();
-  selectingLines = true;
-  selAnchor.value = lineNo;
-  selFocus.value = lineNo;
-  window.addEventListener("mouseup", onLineSelUp);
-}
-
-function onLineNumEnter(lineNo: number) {
-  if (!selectingLines) return;
-  selFocus.value = lineNo;
-}
-
-function onLineSelUp() {
-  selectingLines = false;
-  window.removeEventListener("mouseup", onLineSelUp);
+  codeEditor.value?.openSearch();
 }
 
 function closeHistory() {
@@ -1056,17 +793,21 @@ function onGlobalKeydown(e: KeyboardEvent) {
     void focusGlobalSearch("file");
     return;
   }
-  // ⌘F：预览内搜索；无预览时走文件名
+  // ⌘F：当前文件搜索（CodeMirror）；无预览时走文件名
   if (meta && !e.shiftKey && (e.key === "f" || e.key === "F")) {
-    if (editMode.value) return;
+    if (previewPath.value && !historyOpen.value) {
+      e.preventDefault();
+      codeEditor.value?.openSearch();
+      return;
+    }
     e.preventDefault();
-    void openLocalSearch();
+    void focusGlobalSearch("file");
     return;
   }
 
   if (e.key === "Escape") {
+    if (document.querySelector(".cm-panel.cm-search")) return;
     if (editMode.value) {
-      if (document.querySelector(".cm-panel.cm-search")) return;
       e.preventDefault();
       cancelEdit();
       return;
@@ -1077,7 +818,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
       return;
     }
     if (lineSelRange.value) {
-      clearLineSelection();
+      lineSelRange.value = null;
       e.preventDefault();
       return;
     }
@@ -1090,16 +831,6 @@ function onGlobalKeydown(e: KeyboardEvent) {
     void focusGlobalSearch(searchMode.value);
   }
 }
-
-let ro: ResizeObserver | null = null;
-watch(codeEl, (el) => {
-  ro?.disconnect();
-  ro = null;
-  if (!el) return;
-  measureViewport();
-  ro = new ResizeObserver(() => measureViewport());
-  ro.observe(el);
-});
 
 watch(searchQuery, () => {
   if (searchMode.value === "file") {
@@ -1123,15 +854,8 @@ watch([caseSensitive, useRegex], () => {
   if (searchMode.value === "content" && searchActive.value) scheduleGrep();
 });
 
-watch(localSearchQuery, () => {
-  localSearchHit.value = 0;
-  const hits = localMatchLines.value;
-  if (hits.length) scrollToLine(hits[0]!);
-});
-
 watch(previewPath, (rel) => {
-  localSearchQuery.value = "";
-  localSearchHit.value = 0;
+  lineSelRange.value = null;
   if (rel) startFreshnessPoll();
   else stopFreshnessPoll();
 });
@@ -1142,10 +866,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  ro?.disconnect();
   stopFreshnessPoll();
   window.removeEventListener("keydown", onGlobalKeydown);
-  window.removeEventListener("mouseup", onLineSelUp);
   if (grepTimer) clearTimeout(grepTimer);
 });
 
@@ -1332,7 +1054,7 @@ watch(
           <NButton
             size="tiny"
             quaternary
-            :disabled="!previewPath || editMode"
+            :disabled="!previewPath || historyOpen"
             title="搜索 ⌘F"
             @click="openLocalSearch"
           >
@@ -1380,42 +1102,6 @@ watch(
         文件过大，已截断预览，不可在此编辑。
       </div>
 
-      <div v-if="localSearchOpen && !editMode" class="local-search">
-        <NInput
-          ref="localSearchInput"
-          size="small"
-          clearable
-          placeholder="在当前文件中搜索…"
-          v-model:value="localSearchQuery"
-          @keydown.enter.prevent="goLocalSearchHit(1)"
-          @keydown.esc.prevent="localSearchOpen = false"
-        />
-        <span class="local-meta">
-          {{
-            localSearchQuery.trim()
-              ? `${localMatchLines.length ? localSearchHit + 1 : 0}/${localMatchLines.length}`
-              : ""
-          }}
-        </span>
-        <NButton
-          size="tiny"
-          quaternary
-          :disabled="!localMatchLines.length"
-          @click="goLocalSearchHit(-1)"
-        >
-          ⟨
-        </NButton>
-        <NButton
-          size="tiny"
-          quaternary
-          :disabled="!localMatchLines.length"
-          @click="goLocalSearchHit(1)"
-        >
-          ⟩
-        </NButton>
-        <NButton size="tiny" quaternary @click="localSearchOpen = false">关闭</NButton>
-      </div>
-
       <div class="preview-body">
         <FileHistoryPanel
           v-if="historyOpen && previewPath"
@@ -1431,81 +1117,16 @@ watch(
         <div v-else class="code-spin">
           <div v-if="!previewPath" class="empty">选择文件查看内容</div>
           <WorktreeCodeEditor
-            v-else-if="editMode"
-            :model-value="editDraft"
-            :path="previewPath"
-            @update:model-value="onEditorInput"
-          />
-          <div
             v-else
-            class="code-wrap"
-            :class="{ withBlame: blameOn }"
-            :style="{ '--blame-w': `${blameWidth}px` }"
-          >
-            <div
-              ref="codeEl"
-              class="code"
-              :class="{ withBlame: blameOn }"
-              @scroll="onCodeScroll"
-            >
-              <div class="virt-space" :style="{ height: `${virtualWindow.padTop}px` }" />
-              <div
-                v-for="row in visibleRows"
-                :key="row.lineNo"
-                class="code-row"
-                :class="{
-                  match: row.match,
-                  'match-active': row.matchActive,
-                  'line-selected': row.lineSelected,
-                }"
-              >
-                <div
-                  v-if="blameOn"
-                  class="gutter"
-                  :class="{ hasStripe: !!row.stripe }"
-                  :style="row.stripe ? { '--blame-stripe': row.stripe } : undefined"
-                  @mouseenter="onGutterEnter($event, row.lineNo)"
-                  @mouseleave="onGutterLeave"
-                >
-                  <span class="gutter-label">{{ row.label }}</span>
-                </div>
-                <div
-                  class="ln"
-                  title="拖选行号查看选区历史"
-                  @mousedown="onLineNumDown($event, row.lineNo)"
-                  @mouseenter="onLineNumEnter(row.lineNo)"
-                >
-                  {{ row.lineNo }}
-                </div>
-                <pre class="text hljs-code" v-html="row.html"></pre>
-              </div>
-              <div class="virt-space" :style="{ height: `${virtualWindow.padBottom}px` }" />
-            </div>
-            <Teleport to="body">
-              <div
-                v-if="blameHover"
-                class="blame-pop"
-                :style="{ top: `${blameHover.top}px`, left: `${blameHover.left}px` }"
-              >
-                <div class="blame-pop-meta">
-                  <span
-                    class="blame-swatch"
-                    :style="{ background: blameHover.color }"
-                  />
-                  <strong>{{ blameHover.info.author }}</strong>
-                  <span>{{ blameHover.info.time }}</span>
-                  <span class="hash">{{ blameHover.shortCommit }}</span>
-                </div>
-                <div class="blame-pop-summary">{{ blameHover.info.summary }}</div>
-              </div>
-            </Teleport>
-            <div
-              v-if="blameOn"
-              class="blame-splitter"
-              title="拖拽调整 Blame 宽度"
-              @mousedown="onBlameResize"
-            />
-          </div>
+            ref="codeEditor"
+            :model-value="editMode ? editDraft : preview"
+            :path="previewPath"
+            :readonly="!editMode"
+            :blame="blameOn && !editMode ? blamePayload : null"
+            :jump-line="pendingJumpLine"
+            @update:model-value="onEditorInput"
+            @line-range="lineSelRange = $event"
+          />
         </div>
       </div>
     </div>
@@ -1540,22 +1161,27 @@ watch(
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--bg-panel);
+  background: var(--bg-sidebar);
   overflow: hidden;
 }
 
 .search-head {
   flex-shrink: 0;
-  padding: 8px 8px 6px;
+  padding: 10px 10px 8px;
   border-bottom: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  background: var(--bg-sidebar);
 }
 
 .mode-tabs {
   display: flex;
   gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--bg-muted);
+  width: fit-content;
 }
 
 .mode-tab {
@@ -1563,20 +1189,20 @@ watch(
   background: transparent;
   color: var(--text-dim);
   font-size: 12px;
-  padding: 2px 8px;
-  border-radius: var(--radius);
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .mode-tab:hover {
-  background: var(--bg-hover);
   color: var(--text);
 }
 
 .mode-tab.active {
-  background: color-mix(in srgb, var(--accent, #3d7ea6) 16%, transparent);
-  color: var(--text);
-  font-weight: 600;
+  background: var(--bg-elevated);
+  color: var(--accent-deep);
+  box-shadow: var(--shadow-soft);
 }
 
 .search-opts {
@@ -1732,23 +1358,6 @@ watch(
   background: var(--splitter-active);
 }
 
-.blame-splitter {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--blame-w, 128px);
-  width: 4px;
-  margin-left: -2px;
-  cursor: col-resize;
-  z-index: 3;
-  background: transparent;
-}
-
-.blame-splitter:hover,
-.blame-splitter:active {
-  background: var(--splitter-active);
-}
-
 .preview {
   min-width: 0;
   min-height: 0;
@@ -1828,67 +1437,6 @@ watch(
   overflow: hidden;
 }
 
-.local-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
-  flex-shrink: 0;
-}
-
-.local-search :deep(.n-input) {
-  flex: 1;
-  max-width: 360px;
-}
-
-.local-meta {
-  font-size: 11px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-  min-width: 48px;
-}
-
-.blame-pop {
-  position: fixed;
-  z-index: 4000;
-  max-width: 360px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  color: var(--text);
-  box-shadow: var(--shadow-elevated);
-  pointer-events: none;
-}
-
-.blame-pop-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 4px;
-  font-size: 12px;
-}
-
-.blame-swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  flex-shrink: 0;
-}
-
-.blame-pop-meta .hash {
-  font-family: var(--mono);
-  opacity: 0.85;
-}
-
-.blame-pop-summary {
-  font-size: 12.5px;
-  line-height: 1.4;
-  white-space: normal;
-}
-
 .code-spin {
   flex: 1;
   min-height: 0;
@@ -1896,130 +1444,6 @@ watch(
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.code-wrap {
-  position: relative;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.code {
-  height: 100%;
-  overflow: auto;
-  font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.55;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.virt-space {
-  width: 100%;
-  pointer-events: none;
-}
-
-.code-row {
-  display: grid;
-  grid-template-columns: 44px max-content;
-  width: max-content;
-  min-width: 100%;
-  height: 1.55em;
-  min-height: 1.55em;
-  box-sizing: border-box;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.code.withBlame .code-row {
-  grid-template-columns: var(--blame-w, 128px) 44px max-content;
-}
-
-.code-row.match {
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
-}
-
-.code-row.match-active {
-  background: color-mix(in srgb, var(--warn) 28%, transparent);
-}
-
-.code-row.line-selected {
-  background: color-mix(in srgb, var(--info) 14%, transparent);
-}
-
-.code-row.line-selected.match {
-  background: color-mix(in srgb, var(--info) 10%, color-mix(in srgb, var(--warn) 14%, transparent));
-}
-
-.gutter {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  width: 100%;
-  padding: 0 8px 0 10px;
-  color: var(--text-faint);
-  font-size: 11px;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border-right: 1px solid var(--border);
-  user-select: none;
-  -webkit-user-select: none;
-  background: var(--bg-muted);
-  box-sizing: border-box;
-}
-
-.gutter.hasStripe::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--blame-stripe);
-}
-
-.gutter-label {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ln {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  padding: 0 8px;
-  color: var(--text-faint);
-  text-align: right;
-  user-select: none;
-  -webkit-user-select: none;
-  border-right: 1px solid var(--border);
-  cursor: ns-resize;
-  background: var(--bg-panel);
-  box-sizing: border-box;
-}
-
-.code.withBlame .ln {
-  left: var(--blame-w, 128px);
-}
-
-.ln:hover {
-  color: var(--text-dim);
-  background: color-mix(in srgb, var(--info) 8%, var(--bg-panel));
-}
-
-.text {
-  margin: 0;
-  padding: 0 12px;
-  white-space: pre;
-  overflow: visible;
-  color: var(--text);
-  user-select: text;
-  -webkit-user-select: text;
 }
 
 .empty {

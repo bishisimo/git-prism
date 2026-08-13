@@ -86,16 +86,16 @@ function openBlueprints() {
 .mark {
   width: 36px;
   height: 36px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 55%, #c47a12 130%);
-  box-shadow: var(--shadow-soft), 0 0 0 1px rgba(15, 143, 138, 0.18);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 55%, var(--warn) 130%);
+  box-shadow: var(--shadow-soft), 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .brand {
   font-size: 34px;
   font-weight: 700;
   letter-spacing: -0.03em;
-  background: linear-gradient(120deg, #0f8f8a 0%, #1a2330 55%, #c47a12 120%);
+  background: linear-gradient(120deg, var(--accent) 0%, var(--text) 55%, var(--warn) 120%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -127,7 +127,7 @@ p {
   text-align: left;
   background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-soft);
 }
 

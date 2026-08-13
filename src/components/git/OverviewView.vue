@@ -106,8 +106,8 @@ function openBlueprints() {
 .overview {
   flex: 1;
   overflow: auto;
-  padding: 28px 32px;
-  background: var(--bg-panel);
+  padding: 28px 32px 40px;
+  background: var(--bg-window);
 }
 
 .head {
@@ -133,8 +133,9 @@ function openBlueprints() {
 
 h2 {
   margin: 0 0 6px;
-  font-size: 18px;
-  letter-spacing: -0.01em;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .sub {
@@ -149,8 +150,10 @@ table {
   border-collapse: collapse;
   font-size: 13px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-soft);
 }
 
 th {
@@ -201,7 +204,7 @@ tr:hover td {
   font-size: 12px;
   font-weight: 500;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-pill);
   background: var(--warn-soft);
   color: var(--warn);
 }

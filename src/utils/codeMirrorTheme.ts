@@ -75,14 +75,17 @@ export function prismEditorTheme(dark: boolean): Extension {
           padding: "0 8px",
         },
         ".cm-activeLine": {
-          backgroundColor: "var(--bg-hover)",
+          backgroundColor: "color-mix(in srgb, var(--text) 5%, transparent)",
         },
         ".cm-activeLineGutter": {
-          backgroundColor: "var(--bg-hover)",
+          backgroundColor: "color-mix(in srgb, var(--text) 5%, transparent)",
           color: "var(--text-dim)",
         },
         "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
-          backgroundColor: "color-mix(in srgb, var(--accent) 28%, transparent) !important",
+          backgroundColor: "var(--selection) !important",
+        },
+        ".cm-selectionMatch": {
+          backgroundColor: "color-mix(in srgb, var(--accent) 10%, transparent)",
         },
         ".cm-cursor, .cm-dropCursor": {
           borderLeftColor: "var(--text)",
@@ -95,10 +98,10 @@ export function prismEditorTheme(dark: boolean): Extension {
           borderTop: "1px solid var(--border)",
         },
         ".cm-searchMatch": {
-          backgroundColor: "var(--warn-soft)",
+          backgroundColor: "color-mix(in srgb, var(--warn) 18%, transparent)",
         },
         ".cm-searchMatch.cm-searchMatch-selected": {
-          backgroundColor: "color-mix(in srgb, var(--accent-soft) 80%, var(--bg-editor))",
+          backgroundColor: "color-mix(in srgb, var(--accent) 18%, transparent)",
         },
         ".cm-tooltip": {
           backgroundColor: "var(--bg-elevated)",

@@ -4,11 +4,11 @@
    * 原则：正文 ≥ WCAG AA；chrome 与 editor 明度差清晰；边框对白底可见
    * 参考：GitHub Primer Light + JetBrains New UI Light
    */
-  --bg-app: #e6e8ec;
-  --bg-window: #eef0f3;
-  --bg-chrome: #e8ebef;
-  --bg-sidebar: #f0f2f5;
-  --bg-toolbar: #f6f8fa;
+  --bg-app: #e4e7ec;
+  --bg-window: #e8eaef;
+  --bg-chrome: #e6e9ee;
+  --bg-sidebar: #eef1f5;
+  --bg-toolbar: #f3f5f8;
   --bg-panel: #ffffff;
   --bg-elevated: #ffffff;
   --bg-editor: #ffffff;
@@ -48,7 +48,11 @@
   --sans: "Source Sans 3", "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
   --app-font-size: 13px;
-  --radius: 4px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
   --sidebar-w: 268px;
   --bg-wash-a: transparent;
   --bg-wash-b: transparent;

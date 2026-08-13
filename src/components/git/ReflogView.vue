@@ -293,14 +293,14 @@ watch(
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg-panel);
+  background: var(--bg-window);
 }
 
 .toolbar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px 0;
+  padding: 12px 16px 0;
   flex-shrink: 0;
 }
 
@@ -315,7 +315,7 @@ watch(
   height: 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg-window);
+  background: var(--bg-panel);
   color: var(--text);
   padding: 0 10px;
   font-size: 13px;
@@ -327,7 +327,7 @@ watch(
 }
 
 .hint {
-  margin: 8px 14px 0;
+  margin: 8px 16px 0;
   font-size: 12px;
   line-height: 1.45;
   color: var(--text-faint);
@@ -353,10 +353,15 @@ watch(
 .list {
   height: 100%;
   overflow: auto;
-  padding: 0 8px 12px;
+  margin: 8px 12px 12px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-soft);
 }
 
 .row {
@@ -368,7 +373,7 @@ watch(
   border: none;
   background: transparent;
   text-align: left;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border-radius: var(--radius);
   cursor: default;
   color: var(--text);
