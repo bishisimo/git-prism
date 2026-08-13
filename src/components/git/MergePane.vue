@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { NButton, NDropdown, NIcon, NSpin, useMessage } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
 import { CopyOutline, OpenOutline } from "@vicons/ionicons5";
@@ -10,7 +10,15 @@ import type {
   ConflictAiContext,
   ConflictExplainResult,
   ConflictHunkSuggestion,
+  WorktreeFileFingerprint,
 } from "../../types";
+import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
+import {
+  fileStaleMessage,
+  fingerprintOf,
+  fingerprintsEqual,
+  isFileStaleError,
+} from "../../utils/worktreeFile";
 import {
   annotateSideLines,
   conflictLineCount,
@@ -47,6 +55,9 @@ const resultDraft = ref("");
 const midParts = ref<MidPart[]>([]);
 const editMode = ref(false);
 const dirty = ref(false);
+/** 工作区文件指纹；条件写与外部变更检测共用。 */
+const worktreeFp = ref<WorktreeFileFingerprint | null>(null);
+const externalStale = ref(false);
 /** 冲突块内展开的局部共同祖先预览。 */
 const expandedBaseHunks = ref<Record<number, boolean>>({});
 /** AI 建议 reason 展开。 */
@@ -435,9 +446,66 @@ async function openExternal() {
 async function persist(content: string, stage: boolean) {
   const project = store.activeProject;
   if (!project || !props.file) return;
-  await api.writeWorktreeFile(project.path, props.file, content, stage);
+  if (externalStale.value) {
+    throw new Error("文件已被外部修改，请重新加载后再保存");
+  }
+  const expected = worktreeFp.value;
+  if (!expected) {
+    throw new Error("无法校验文件版本，请重新加载后再保存");
+  }
+  const nextFp = await api.writeWorktreeFile(project.path, props.file, content, {
+    stage,
+    expected,
+  });
+  worktreeFp.value = nextFp;
   resultDraft.value = content;
   dirty.value = false;
+  externalStale.value = false;
+}
+
+async function checkWorktreeFreshness() {
+  const project = store.activeProject;
+  const file = props.file;
+  const known = worktreeFp.value;
+  if (!project || !file || !known || busy.value || loading.value) return;
+  try {
+    const live = await api.statWorktreeFile(project.path, file);
+    if (fingerprintsEqual(known, live)) return;
+    if (dirty.value) {
+      externalStale.value = true;
+      return;
+    }
+    const wasEdit = editMode.value;
+    await load();
+    if (wasEdit) editMode.value = true;
+  } catch {
+    // 删除等异常留给保存/加载报错
+  }
+}
+
+useAutoRefreshOnFocus(checkWorktreeFreshness, {
+  enabled: () => !!props.file && !!worktreeFp.value,
+});
+
+let mergeFreshTimer: ReturnType<typeof setInterval> | null = null;
+onMounted(() => {
+  mergeFreshTimer = setInterval(() => {
+    void checkWorktreeFreshness();
+  }, 2000);
+});
+onUnmounted(() => {
+  if (mergeFreshTimer) clearInterval(mergeFreshTimer);
+  mergeFreshTimer = null;
+});
+
+async function reloadWorktreeDiscardingLocal() {
+  if (dirty.value && !window.confirm("有未保存的修改，确定丢弃并重新加载？")) {
+    return;
+  }
+  dirty.value = false;
+  editMode.value = false;
+  externalStale.value = false;
+  await load();
 }
 
 /**
@@ -473,7 +541,12 @@ async function applyDraft(
     }
     if (opts?.refreshList) emit("resolved");
   } catch (e) {
-    message.error(String(e));
+    if (isFileStaleError(e)) {
+      externalStale.value = true;
+      message.error(fileStaleMessage(e));
+    } else {
+      message.error(String(e));
+    }
   } finally {
     busy.value = false;
   }
@@ -556,7 +629,12 @@ async function saveManual() {
     );
     editMode.value = false;
   } catch (e) {
-    message.error(String(e));
+    if (isFileStaleError(e)) {
+      externalStale.value = true;
+      message.error(fileStaleMessage(e));
+    } else {
+      message.error(String(e));
+    }
   } finally {
     busy.value = false;
   }
@@ -568,6 +646,10 @@ async function markResolved() {
   if (!project || !props.file || busy.value) return;
   if (editMode.value) {
     message.warning("请先保存或退出编辑，再标记已解决");
+    return;
+  }
+  if (externalStale.value) {
+    message.warning("文件已被外部修改，请重新加载后再标记已解决");
     return;
   }
   const markers = countConflictHunks(workingText.value);
@@ -593,7 +675,12 @@ async function markResolved() {
     message.success("已标记解决 · 可继续 review，然后在底栏继续操作");
     emit("resolved");
   } catch (e) {
-    message.error(String(e));
+    if (isFileStaleError(e)) {
+      externalStale.value = true;
+      message.error(fileStaleMessage(e));
+    } else {
+      message.error(String(e));
+    }
   } finally {
     busy.value = false;
   }
@@ -615,9 +702,9 @@ async function load() {
   const path = project.path;
   const file = props.file;
   try {
-    const [stages, worktree] = await Promise.all([
+    const [stages, worktreeRes] = await Promise.all([
       api.readConflictStages(path, file),
-      api.readFile(path, file).catch(() => ""),
+      api.readFile(path, file).catch(() => null),
     ]);
     if (store.activeProject?.path !== path || props.file !== file) return;
     const ours = stages.ours ?? "";
@@ -636,6 +723,7 @@ async function load() {
       rightText.value = "";
       expandedBaseHunks.value = {};
       activeConflictIndex.value = 0;
+      externalStale.value = false;
     }
     // 标记解决后 index stage 会清空；同一文件保留左右侧，便于继续 review
     if (ours || theirs || base || fileChanged) {
@@ -644,9 +732,17 @@ async function load() {
       rightText.value =
         sideText(lay.right.gitSide, ours, theirs) || `（无 ${lay.right.label}）`;
     }
-    if (!dirty.value) {
-      resultDraft.value = worktree || "";
-      rebuildPartsFromDraft(resultDraft.value);
+    if (worktreeRes) {
+      worktreeFp.value = fingerprintOf(worktreeRes);
+      if (!dirty.value) {
+        resultDraft.value = worktreeRes.content;
+        rebuildPartsFromDraft(resultDraft.value);
+        externalStale.value = false;
+      }
+    } else if (!dirty.value) {
+      worktreeFp.value = null;
+      resultDraft.value = "";
+      rebuildPartsFromDraft("");
     }
     await nextTick();
     if (countConflictParts(midParts.value) > 0 && fileChanged) {
@@ -667,6 +763,7 @@ async function load() {
     if (!dirty.value) {
       resultDraft.value = err;
       rebuildPartsFromDraft(err);
+      worktreeFp.value = null;
     }
   } finally {
     if (store.activeProject?.path === path && props.file === file) {
@@ -862,13 +959,20 @@ defineExpose({ goConflict });
       <div class="chrome-sub" :title="layout.legend">{{ layout.context }}</div>
     </div>
 
+    <div v-if="externalStale" class="stale-banner">
+      <span>磁盘上的文件已被外部修改。写入已禁用，避免覆盖。</span>
+      <NButton size="tiny" type="warning" secondary @click="reloadWorktreeDiscardingLocal">
+        重新加载
+      </NButton>
+    </div>
+
     <div class="actions">
       <div class="actions-left">
         <NButton
           size="tiny"
           secondary
           :loading="busy"
-          :disabled="!file || remaining === 0"
+          :disabled="!file || remaining === 0 || externalStale"
           @click="acceptAll('left')"
         >
           {{ layout.left.adoptLabel }}
@@ -877,7 +981,7 @@ defineExpose({ goConflict });
           size="tiny"
           secondary
           :loading="busy"
-          :disabled="!file || remaining === 0"
+          :disabled="!file || remaining === 0 || externalStale"
           @click="acceptAll('right')"
         >
           {{ layout.right.adoptLabel }}
@@ -885,7 +989,7 @@ defineExpose({ goConflict });
         <NButton
           size="tiny"
           quaternary
-          :disabled="!file"
+          :disabled="!file || externalStale"
           @click="focusEdit"
         >
           编辑结果
@@ -941,7 +1045,7 @@ defineExpose({ goConflict });
           size="tiny"
           secondary
           :loading="busy"
-          :disabled="!file"
+          :disabled="!file || externalStale"
           @click="saveManual"
         >
           保存结果
@@ -950,15 +1054,17 @@ defineExpose({ goConflict });
           size="tiny"
           type="primary"
           :loading="busy"
-          :disabled="!canMarkResolved || editMode"
+          :disabled="!canMarkResolved || editMode || externalStale"
           :title="
-            fileResolved
-              ? '已标记解决'
-              : conflictMarkerCount > 0
-                ? `仍有 ${conflictMarkerCount} 处冲突标记`
-                : editMode
-                  ? '请先保存或退出编辑'
-                  : '将当前结果 git add，标记为已解决'
+            externalStale
+              ? '文件已被外部修改，请重新加载'
+              : fileResolved
+                ? '已标记解决'
+                : conflictMarkerCount > 0
+                  ? `仍有 ${conflictMarkerCount} 处冲突标记`
+                  : editMode
+                    ? '请先保存或退出编辑'
+                    : '将当前结果 git add，标记为已解决'
           "
           @click="markResolved"
         >
@@ -1351,6 +1457,20 @@ defineExpose({ goConflict });
   background: var(--bg-panel);
   flex-shrink: 0;
   flex-wrap: wrap;
+}
+
+.stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 7px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-bottom: 1px solid var(--border);
 }
 
 .review-banner {

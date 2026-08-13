@@ -295,6 +295,20 @@ export interface TreeNode {
   children?: TreeNode[] | null;
 }
 
+/** 工作区文件指纹（mtime 毫秒 + size），用于条件写与外部变更检测。 */
+export interface WorktreeFileFingerprint {
+  mtimeMs: number;
+  size: number;
+}
+
+/** `read_file` 结果：正文 + 指纹；truncated 表示已达大小上限。 */
+export interface WorktreeFileRead {
+  content: string;
+  mtimeMs: number;
+  size: number;
+  truncated: boolean;
+}
+
 /** 一次正文搜索命中。 */
 export interface GrepHit {
   path: string;

@@ -40,14 +40,14 @@ export function useChangeDiff() {
       const src = s.source;
       if (src.kind === "workingTree" || src.kind === "conflict") {
         if (entry.conflicted) {
-          const content = await api.readFile(project.path, entry.path);
-          text = content
+          const read = await api.readFile(project.path, entry.path);
+          text = read.content
             .split("\n")
             .map((l) => ` ${l}`)
             .join("\n");
         } else if (entry.status === "U" && !entry.staged) {
-          const content = await api.readFile(project.path, entry.path);
-          text = content
+          const read = await api.readFile(project.path, entry.path);
+          text = read.content
             .split("\n")
             .map((l) => `+${l}`)
             .join("\n");

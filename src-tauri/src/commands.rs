@@ -7,7 +7,8 @@ use crate::models::{
     BranchInfo, ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictExplainResult,
     ConflictHunkSuggestion, ConflictStages, FileEntry, GrepPayload, ProjectGitSummary,
     ProjectRef, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteIdentity,
-    RemoteInfo, RepoOpState, TreeNode, WatchRangeSummary, WorkspaceScan,
+    RemoteInfo, RepoOpState, TreeNode, WatchRangeSummary, WorktreeFileFingerprint,
+    WorktreeFileRead, WorkspaceScan,
 };
 use crate::settings;
 use crate::workspace;
@@ -550,8 +551,13 @@ pub fn list_tree(path: String, rel: Option<String>) -> Result<Vec<TreeNode>, Str
 }
 
 #[tauri::command]
-pub fn read_file(path: String, rel: String) -> Result<String, String> {
+pub fn read_file(path: String, rel: String) -> Result<WorktreeFileRead, String> {
     git_ops::read_file(&path_buf(&path), &rel, 512_000).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn stat_worktree_file(path: String, rel: String) -> Result<WorktreeFileFingerprint, String> {
+    git_ops::stat_worktree_file(&path_buf(&path), &rel).map_err(String::from)
 }
 
 #[tauri::command]
@@ -560,9 +566,24 @@ pub fn write_worktree_file(
     rel: String,
     content: String,
     stage: Option<bool>,
-) -> Result<(), String> {
-    git_ops::write_worktree_file(&path_buf(&path), &rel, &content, stage.unwrap_or(false))
-        .map_err(String::from)
+    expected_mtime_ms: Option<u64>,
+    expected_size: Option<u64>,
+) -> Result<WorktreeFileFingerprint, String> {
+    let expected = match (expected_mtime_ms, expected_size) {
+        (Some(mtime_ms), Some(size)) => Some(WorktreeFileFingerprint { mtime_ms, size }),
+        (None, None) => None,
+        _ => {
+            return Err("条件写需同时提供 expectedMtimeMs 与 expectedSize".into());
+        }
+    };
+    git_ops::write_worktree_file(
+        &path_buf(&path),
+        &rel,
+        &content,
+        stage.unwrap_or(false),
+        expected.as_ref(),
+    )
+    .map_err(String::from)
 }
 
 /// 列出项目内可搜索文件路径（已跟踪 + 未忽略的未跟踪）。

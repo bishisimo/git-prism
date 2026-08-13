@@ -32,6 +32,8 @@ import type {
   WatchRangeSummary,
   FileEntry,
   TreeNode,
+  WorktreeFileFingerprint,
+  WorktreeFileRead,
   WorkspaceScan,
 } from "../types";
 
@@ -313,11 +315,34 @@ export const api = {
   listTree: (path: string, rel?: string) =>
     invoke<TreeNode[]>("list_tree", { path, rel: rel ?? null }),
 
-  readFile: (path: string, rel: string) => invoke<string>("read_file", { path, rel }),
+  readFile: (path: string, rel: string) =>
+    invoke<WorktreeFileRead>("read_file", { path, rel }),
 
-  /** 写入工作区文件；stage=true 时随后 git add（用于冲突解决）。 */
-  writeWorktreeFile: (path: string, rel: string, content: string, stage = false) =>
-    invoke<void>("write_worktree_file", { path, rel, content, stage }),
+  /** 仅探测工作区文件指纹，不读正文。 */
+  statWorktreeFile: (path: string, rel: string) =>
+    invoke<WorktreeFileFingerprint>("stat_worktree_file", { path, rel }),
+
+  /**
+   * 写入工作区文件；传入 expected 时按指纹条件写，冲突返回 FILE_STALE:…。
+   * stage=true 时随后 git add（用于冲突解决）。
+   */
+  writeWorktreeFile: (
+    path: string,
+    rel: string,
+    content: string,
+    opts?: {
+      stage?: boolean;
+      expected?: WorktreeFileFingerprint | null;
+    },
+  ) =>
+    invoke<WorktreeFileFingerprint>("write_worktree_file", {
+      path,
+      rel,
+      content,
+      stage: opts?.stage ?? false,
+      expectedMtimeMs: opts?.expected?.mtimeMs ?? null,
+      expectedSize: opts?.expected?.size ?? null,
+    }),
 
   /** 已跟踪 + 未忽略未跟踪文件的相对路径列表。 */
   listProjectFiles: (path: string) => invoke<string[]>("list_project_files", { path }),

@@ -2716,23 +2716,70 @@ pub fn show_commit_diff(path: &Path, hash: &str, include_patch: bool) -> AppResu
     }
 }
 
-pub fn read_file(path: &Path, rel: &str, max_bytes: usize) -> AppResult<String> {
+/// 读取路径上的 mtime（毫秒）与 size；文件不存在时返回错误。
+fn fingerprint_of(full: &Path) -> AppResult<crate::models::WorktreeFileFingerprint> {
+    let meta = fs::metadata(full)?;
+    if meta.is_dir() {
+        return Err(AppError::msg("目标是目录"));
+    }
+    let mtime_ms = meta
+        .modified()
+        .map_err(|e| AppError::msg(format!("无法读取修改时间：{e}")))?
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    Ok(crate::models::WorktreeFileFingerprint {
+        mtime_ms,
+        size: meta.len(),
+    })
+}
+
+/// 仅探测工作区文件指纹，不读正文（供打开文件后的新鲜度轮询）。
+pub fn stat_worktree_file(
+    path: &Path,
+    rel: &str,
+) -> AppResult<crate::models::WorktreeFileFingerprint> {
+    let full = resolve_under(path, rel)?;
+    fingerprint_of(&full)
+}
+
+/// 读取工作区文件正文与指纹；超限时截断正文并置 `truncated`。
+pub fn read_file(
+    path: &Path,
+    rel: &str,
+    max_bytes: usize,
+) -> AppResult<crate::models::WorktreeFileRead> {
     let full = resolve_under(path, rel)?;
     if full.is_dir() {
         return Err(AppError::msg("目标是目录"));
     }
+    let fp = fingerprint_of(&full)?;
     let data = fs::read(&full)?;
-    if data.len() > max_bytes {
-        let truncated = String::from_utf8_lossy(&data[..max_bytes]);
-        return Ok(format!("{truncated}\n\n…（已截断，文件过大）"));
-    }
-    Ok(String::from_utf8_lossy(&data).to_string())
+    let truncated = data.len() > max_bytes;
+    let slice = if truncated { &data[..max_bytes] } else { &data[..] };
+    let content = String::from_utf8_lossy(slice).into_owned();
+    Ok(crate::models::WorktreeFileRead {
+        content,
+        mtime_ms: fp.mtime_ms,
+        size: fp.size,
+        truncated,
+    })
 }
 
 const WRITE_FILE_MAX_BYTES: usize = 2_000_000;
 
-/// 将内容写入工作区相对路径；可选随后 `git add` 标记已解决。
-pub fn write_worktree_file(path: &Path, rel: &str, content: &str, stage: bool) -> AppResult<()> {
+/// 外部已改磁盘内容时的条件写冲突前缀（前端据此识别，勿改文案前缀）。
+pub const FILE_STALE_PREFIX: &str = "FILE_STALE:";
+
+/// 将内容写入工作区相对路径；若提供 `expected` 则按指纹条件写入。
+/// 成功返回写入后的新指纹；可选随后 `git add`。
+pub fn write_worktree_file(
+    path: &Path,
+    rel: &str,
+    content: &str,
+    stage: bool,
+    expected: Option<&crate::models::WorktreeFileFingerprint>,
+) -> AppResult<crate::models::WorktreeFileFingerprint> {
     let rel = rel.trim().replace('\\', "/");
     if rel.is_empty() {
         return Err(AppError::msg("文件路径为空"));
@@ -2747,6 +2794,19 @@ pub fn write_worktree_file(path: &Path, rel: &str, content: &str, stage: bool) -
     if full.is_dir() {
         return Err(AppError::msg("目标是目录"));
     }
+    if let Some(exp) = expected {
+        if !full.exists() {
+            return Err(AppError::msg(format!(
+                "{FILE_STALE_PREFIX}文件已被删除或移走"
+            )));
+        }
+        let current = fingerprint_of(&full)?;
+        if current != *exp {
+            return Err(AppError::msg(format!(
+                "{FILE_STALE_PREFIX}文件已被外部修改"
+            )));
+        }
+    }
     if let Some(parent) = full.parent() {
         fs::create_dir_all(parent).map_err(|e| AppError::msg(format!("无法创建目录：{e}")))?;
     }
@@ -2755,7 +2815,7 @@ pub fn write_worktree_file(path: &Path, rel: &str, content: &str, stage: bool) -
     if stage {
         stage_files(path, &[rel])?;
     }
-    Ok(())
+    fingerprint_of(&full)
 }
 
 fn resolve_under_for_write(root: &Path, rel: &str) -> AppResult<PathBuf> {

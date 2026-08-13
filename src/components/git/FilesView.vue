@@ -13,6 +13,7 @@ import type { DropdownOption } from "naive-ui";
 import {
   CopyOutline,
   OpenOutline,
+  PencilOutline,
   SearchOutline,
   TimeOutline,
 } from "@vicons/ionicons5";
@@ -26,12 +27,24 @@ import type {
   CommitItem,
   GrepHit,
   TreeNode,
+  WorktreeFileFingerprint,
+  WorktreeFileRead,
 } from "../../types";
 import { useDragWidth } from "../../composables/useDragWidth";
+import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 import { highlightLines } from "../../utils/syntaxHighlight";
 import { fuzzyFilter } from "../../utils/fuzzyPath";
+import {
+  fileStaleMessage,
+  fingerprintOf,
+  fingerprintsEqual,
+  isFileStaleError,
+} from "../../utils/worktreeFile";
 import ProjectFileTree from "./ProjectFileTree.vue";
 import FileHistoryPanel from "./FileHistoryPanel.vue";
+import WorktreeCodeEditor from "./WorktreeCodeEditor.vue";
+
+const FRESHNESS_POLL_MS = 2000;
 
 /** 右键菜单项语义色：图标必用，高频操作可同时着色文案。 */
 type MenuTone = "accent" | "info" | "ok" | "dim";
@@ -85,6 +98,15 @@ const nodes = ref<TreeNode[]>([]);
 const expanded = ref<Record<string, TreeNode[]>>({});
 const preview = ref("");
 const previewPath = ref<string | null>(null);
+/** 当前预览内容对应的磁盘指纹；用于条件写与外部变更检测。 */
+const previewFp = ref<WorktreeFileFingerprint | null>(null);
+const previewTruncated = ref(false);
+const editMode = ref(false);
+const editDraft = ref("");
+const editDirty = ref(false);
+const editSaving = ref(false);
+/** 本地有未保存改动且磁盘已被外部修改。 */
+const externalStale = ref(false);
 const blameOn = ref(false);
 const blameLoading = ref(false);
 const blamePayload = ref<BlamePayload | null>(null);
@@ -556,9 +578,146 @@ function scrollToLine(line: number) {
   scrollTop.value = top;
 }
 
+function applyFileRead(read: WorktreeFileRead) {
+  preview.value = read.content;
+  previewFp.value = fingerprintOf(read);
+  previewTruncated.value = read.truncated;
+  externalStale.value = false;
+}
+
+function resetEditState() {
+  editMode.value = false;
+  editDraft.value = "";
+  editDirty.value = false;
+  editSaving.value = false;
+  externalStale.value = false;
+}
+
+/** 本地有未保存改动时确认是否丢弃。 */
+function confirmDiscardEdit(): boolean {
+  if (!editDirty.value) return true;
+  return window.confirm("当前文件有未保存的修改，确定丢弃？");
+}
+
+function enterEdit() {
+  if (!previewPath.value || previewTruncated.value || !previewFp.value) return;
+  editDraft.value = preview.value;
+  editDirty.value = false;
+  externalStale.value = false;
+  editMode.value = true;
+}
+
+function onEditorInput(value: string) {
+  editDraft.value = value;
+  editDirty.value = true;
+}
+
+function cancelEdit() {
+  if (!confirmDiscardEdit()) return;
+  resetEditState();
+}
+
+async function saveEdit() {
+  const project = store.activeProject;
+  const rel = previewPath.value;
+  const expected = previewFp.value;
+  if (!project || !rel || !expected || editSaving.value) return;
+  editSaving.value = true;
+  try {
+    const nextFp = await api.writeWorktreeFile(project.path, rel, editDraft.value, {
+      expected,
+    });
+    preview.value = editDraft.value;
+    previewFp.value = nextFp;
+    previewTruncated.value = false;
+    editDirty.value = false;
+    externalStale.value = false;
+    editMode.value = false;
+    blameCache.delete(rel);
+    if (blameOn.value) {
+      const gen = bumpGen();
+      await fetchBlame(project.path, rel, gen);
+    }
+    message.success("已保存");
+    void store.refreshActiveProject();
+  } catch (e) {
+    if (isFileStaleError(e)) {
+      externalStale.value = true;
+      message.error(fileStaleMessage(e));
+    } else {
+      message.error(String(e));
+    }
+  } finally {
+    editSaving.value = false;
+  }
+}
+
+/** 从磁盘重载当前文件（丢弃本地未保存草稿）。 */
+async function reloadFromDisk() {
+  const rel = previewPath.value;
+  if (!rel) return;
+  if (!confirmDiscardEdit()) return;
+  resetEditState();
+  await openPath(rel, pendingJumpLine.value ?? undefined);
+}
+
+/**
+ * 探测磁盘指纹：未改动则静默重载；本地 dirty 则标 stale，禁止盲写。
+ */
+async function checkFileFreshness() {
+  const project = store.activeProject;
+  const rel = previewPath.value;
+  const known = previewFp.value;
+  if (!project || !rel || !known || editSaving.value) return;
+  if (store.activeWorkspace?.mainView !== "files") return;
+  try {
+    const live = await api.statWorktreeFile(project.path, rel);
+    if (!fingerprintsEqual(known, live)) {
+      if (editDirty.value || (editMode.value && editDraft.value !== preview.value)) {
+        externalStale.value = true;
+      } else {
+        const keepLine = pendingJumpLine.value ?? undefined;
+        const wasEdit = editMode.value;
+        await openPath(rel, keepLine);
+        if (wasEdit && !previewTruncated.value && previewFp.value) {
+          enterEdit();
+        }
+      }
+    }
+  } catch {
+    // 文件被删等：下次打开或保存时再报错
+  }
+}
+
+useAutoRefreshOnFocus(checkFileFreshness, {
+  enabled: () => !!previewPath.value && store.activeWorkspace?.mainView === "files",
+});
+
+let freshnessTimer: ReturnType<typeof setInterval> | null = null;
+
+function startFreshnessPoll() {
+  if (freshnessTimer) return;
+  freshnessTimer = setInterval(() => {
+    void checkFileFreshness();
+  }, FRESHNESS_POLL_MS);
+}
+
+function stopFreshnessPoll() {
+  if (!freshnessTimer) return;
+  clearInterval(freshnessTimer);
+  freshnessTimer = null;
+}
+
 async function openPath(rel: string, line?: number) {
   const project = store.activeProject;
   if (!project) return;
+
+  if (previewPath.value && previewPath.value !== rel && !confirmDiscardEdit()) {
+    return;
+  }
+  if (previewPath.value !== rel) {
+    resetEditState();
+  }
 
   const gen = bumpGen();
   previewPath.value = rel;
@@ -589,9 +748,11 @@ async function openPath(rel: string, line?: number) {
       if (gen !== loadGen) return;
 
       if (contentRes.status === "fulfilled") {
-        preview.value = contentRes.value;
+        applyFileRead(contentRes.value);
       } else {
         preview.value = String(contentRes.reason);
+        previewFp.value = null;
+        previewTruncated.value = false;
         blamePayload.value = null;
         return;
       }
@@ -613,12 +774,14 @@ async function openPath(rel: string, line?: number) {
     blamePayload.value = null;
     blameLoading.value = false;
     try {
-      const content = await api.readFile(project.path, rel);
+      const read = await api.readFile(project.path, rel);
       if (gen !== loadGen) return;
-      preview.value = content;
+      applyFileRead(read);
     } catch (e) {
       if (gen !== loadGen) return;
       preview.value = String(e);
+      previewFp.value = null;
+      previewTruncated.value = false;
     }
   }
 
@@ -872,6 +1035,15 @@ function onGlobalKeydown(e: KeyboardEvent) {
 
   const meta = e.metaKey || e.ctrlKey;
 
+  // ⌘S：保存编辑
+  if (meta && !e.shiftKey && (e.key === "s" || e.key === "S")) {
+    if (editMode.value) {
+      e.preventDefault();
+      void saveEdit();
+    }
+    return;
+  }
+
   // ⌘⇧F：正文搜索
   if (meta && e.shiftKey && (e.key === "f" || e.key === "F")) {
     e.preventDefault();
@@ -886,14 +1058,19 @@ function onGlobalKeydown(e: KeyboardEvent) {
   }
   // ⌘F：预览内搜索；无预览时走文件名
   if (meta && !e.shiftKey && (e.key === "f" || e.key === "F")) {
+    if (editMode.value) return;
     e.preventDefault();
     void openLocalSearch();
     return;
   }
 
-  if (typing) return;
-
   if (e.key === "Escape") {
+    if (editMode.value) {
+      if (document.querySelector(".cm-panel.cm-search")) return;
+      e.preventDefault();
+      cancelEdit();
+      return;
+    }
     if (historyOpen.value) {
       closeHistory();
       e.preventDefault();
@@ -905,6 +1082,8 @@ function onGlobalKeydown(e: KeyboardEvent) {
       return;
     }
   }
+
+  if (typing) return;
 
   if (e.key === "/" && !meta) {
     e.preventDefault();
@@ -950,17 +1129,21 @@ watch(localSearchQuery, () => {
   if (hits.length) scrollToLine(hits[0]!);
 });
 
-watch(previewPath, () => {
+watch(previewPath, (rel) => {
   localSearchQuery.value = "";
   localSearchHit.value = 0;
+  if (rel) startFreshnessPoll();
+  else stopFreshnessPoll();
 });
 
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
+  if (previewPath.value) startFreshnessPoll();
 });
 
 onBeforeUnmount(() => {
   ro?.disconnect();
+  stopFreshnessPoll();
   window.removeEventListener("keydown", onGlobalKeydown);
   window.removeEventListener("mouseup", onLineSelUp);
   if (grepTimer) clearTimeout(grepTimer);
@@ -968,7 +1151,16 @@ onBeforeUnmount(() => {
 
 watch(
   () => store.activeProject?.path,
-  () => void loadRoot(),
+  (path, prev) => {
+    if (prev != null && path !== prev) {
+      resetEditState();
+      previewPath.value = null;
+      preview.value = "";
+      previewFp.value = null;
+      previewTruncated.value = false;
+    }
+    void loadRoot();
+  },
   { immediate: true },
 );
 
@@ -1107,12 +1299,40 @@ watch(
 
     <div class="preview">
       <div class="preview-head">
-        <span class="path">{{ previewPath || "选择文件预览" }}</span>
+        <span class="path">
+          {{ previewPath || "选择文件预览" }}
+          <span v-if="editDirty" class="dirty-mark">· 未保存</span>
+        </span>
         <div class="head-actions">
+          <template v-if="editMode">
+            <NButton
+              size="tiny"
+              type="primary"
+              :loading="editSaving"
+              :disabled="!editDirty || externalStale"
+              title="保存 ⌘S"
+              @click="saveEdit"
+            >
+              保存
+            </NButton>
+            <NButton size="tiny" quaternary :disabled="editSaving" @click="cancelEdit">
+              取消
+            </NButton>
+          </template>
+          <NButton
+            v-else
+            size="tiny"
+            quaternary
+            :disabled="!previewPath || !previewFp || previewTruncated || historyOpen"
+            title="编辑当前文件"
+            @click="enterEdit"
+          >
+            <NIcon :component="PencilOutline" :size="14" />
+          </NButton>
           <NButton
             size="tiny"
             quaternary
-            :disabled="!previewPath"
+            :disabled="!previewPath || editMode"
             title="搜索 ⌘F"
             @click="openLocalSearch"
           >
@@ -1121,7 +1341,7 @@ watch(
           <NButton
             size="tiny"
             quaternary
-            :disabled="!previewPath"
+            :disabled="!previewPath || editMode"
             :type="historyOpen ? 'primary' : 'default'"
             :title="
               lineSelRange
@@ -1144,13 +1364,23 @@ watch(
           <NSwitch
             size="small"
             :value="blameOn"
-            :disabled="!previewPath"
+            :disabled="!previewPath || editMode"
             @update:value="onBlameToggle"
           />
         </div>
       </div>
 
-      <div v-if="localSearchOpen" class="local-search">
+      <div v-if="externalStale" class="stale-banner">
+        <span>磁盘上的文件已被外部修改。保存已禁用，避免覆盖。</span>
+        <NButton size="tiny" type="warning" secondary @click="reloadFromDisk">
+          重新加载
+        </NButton>
+      </div>
+      <div v-else-if="previewTruncated && previewPath" class="stale-banner muted">
+        文件过大，已截断预览，不可在此编辑。
+      </div>
+
+      <div v-if="localSearchOpen && !editMode" class="local-search">
         <NInput
           ref="localSearchInput"
           size="small"
@@ -1200,6 +1430,12 @@ watch(
         />
         <div v-else class="code-spin">
           <div v-if="!previewPath" class="empty">选择文件查看内容</div>
+          <WorktreeCodeEditor
+            v-else-if="editMode"
+            :model-value="editDraft"
+            :path="previewPath"
+            @update:model-value="onEditorInput"
+          />
           <div
             v-else
             class="code-wrap"
@@ -1540,6 +1776,31 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
+  min-width: 0;
+}
+
+.dirty-mark {
+  color: var(--warn);
+  font-family: var(--sans, inherit);
+  margin-left: 4px;
+}
+
+.stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.stale-banner.muted {
+  color: var(--text-dim);
+  background: var(--bg-muted);
 }
 
 .head-actions {
@@ -1631,6 +1892,9 @@ watch(
 .code-spin {
   flex: 1;
   min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 

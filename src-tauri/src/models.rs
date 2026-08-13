@@ -291,6 +291,25 @@ pub struct TreeNode {
     pub children: Option<Vec<TreeNode>>,
 }
 
+/// 工作区文件指纹（mtime 毫秒 + size），用于条件写与外部变更检测。
+/// 使用毫秒而非纳秒，以便在 JS Number 安全整数范围内传递。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeFileFingerprint {
+    pub mtime_ms: u64,
+    pub size: u64,
+}
+
+/// `read_file` 结果：正文 + 指纹；`truncated` 表示已达大小上限。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeFileRead {
+    pub content: String,
+    pub mtime_ms: u64,
+    pub size: u64,
+    pub truncated: bool,
+}
+
 /// 一次正文搜索命中（路径 + 行号 + 行文本）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

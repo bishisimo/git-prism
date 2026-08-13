@@ -382,12 +382,14 @@ export const useAppStore = defineStore("app", () => {
     // 目录由侧栏懒展开，不走文件预览
     if (isDir) return;
     try {
-      const content = await api.readFile(ws.rootPath, relativeTo(ws.rootPath, filePath));
+      const read = await api.readFile(ws.rootPath, relativeTo(ws.rootPath, filePath));
       ws.selectedProjectId = null;
       ws.mainView = "file-preview";
       ws.previewPath = filePath;
       ws.previewTitle = title;
-      ws.previewContent = content;
+      ws.previewContent = read.truncated
+        ? `${read.content}\n\n…（已截断，文件过大）`
+        : read.content;
     } catch (e) {
       // binary or unreadable
       ws.selectedProjectId = null;
