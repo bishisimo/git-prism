@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, type Component } from "vue";
 import { useAppStore } from "../../stores/app";
 import ProjectToolbar from "./ProjectToolbar.vue";
 import ProjectOverviewView from "./ProjectOverviewView.vue";
@@ -10,7 +10,6 @@ import ReflogView from "./ReflogView.vue";
 import OverviewView from "./OverviewView.vue";
 import FilePreviewView from "./FilePreviewView.vue";
 import BlueprintsView from "./BlueprintsView.vue";
-import { NTabs, NTabPane } from "naive-ui";
 import type { MainView } from "../../types";
 
 const store = useAppStore();
@@ -23,17 +22,21 @@ const projectViews = new Set<MainView>([
   "reflog",
 ]);
 
-const view = computed({
-  get: () => {
-    const v = store.activeWorkspace?.mainView;
-    if (v && projectViews.has(v)) return v;
-    return "project-overview";
-  },
-  set: (v: string) =>
-    store.setMainView(
-      v as "project-overview" | "changes" | "branches" | "files" | "reflog",
-    ),
+const VIEW_COMPONENTS: Record<string, Component> = {
+  "project-overview": ProjectOverviewView,
+  changes: ChangesView,
+  branches: BranchesView,
+  files: FilesView,
+  reflog: ReflogView,
+};
+
+const view = computed(() => {
+  const v = store.activeWorkspace?.mainView;
+  if (v && projectViews.has(v)) return v;
+  return "project-overview";
 });
+
+const viewComp = computed(() => VIEW_COMPONENTS[view.value] ?? ProjectOverviewView);
 </script>
 
 <template>
@@ -43,23 +46,13 @@ const view = computed({
     <FilePreviewView v-else-if="store.activeWorkspace?.mainView === 'file-preview'" />
     <template v-else-if="store.activeProject">
       <ProjectToolbar />
-      <NTabs v-model:value="view" type="line" size="small" class="view-tabs">
-        <NTabPane name="project-overview" tab="概览" display-directive="show:lazy">
-          <ProjectOverviewView />
-        </NTabPane>
-        <NTabPane name="changes" tab="变更" display-directive="show:lazy">
-          <ChangesView />
-        </NTabPane>
-        <NTabPane name="branches" tab="分支" display-directive="show:lazy">
-          <BranchesView />
-        </NTabPane>
-        <NTabPane name="files" tab="文件" display-directive="show:lazy">
-          <FilesView />
-        </NTabPane>
-        <NTabPane name="reflog" tab="引用日志" display-directive="show:lazy">
-          <ReflogView />
-        </NTabPane>
-      </NTabs>
+      <div class="view-stage">
+        <Transition name="view-pane" mode="out-in">
+          <KeepAlive :max="5">
+            <component :is="viewComp" :key="view" />
+          </KeepAlive>
+        </Transition>
+      </div>
     </template>
     <div v-else class="pick">
       <div class="pick-inner">
@@ -82,49 +75,39 @@ const view = computed({
   background: var(--bg-window);
 }
 
-.view-tabs {
+.view-stage {
   flex: 1;
   min-height: 0;
-  height: 100%;
-  display: flex !important;
+  position: relative;
+  display: flex;
   flex-direction: column;
   overflow: hidden;
   background: var(--bg-editor);
 }
 
-.view-tabs :deep(.n-tabs-nav) {
-  padding: 0 16px;
-  flex-shrink: 0;
-  background: var(--bg-toolbar);
-}
-
-.view-tabs :deep(.n-tabs-nav-scroll-content) {
-  border-bottom-color: var(--border) !important;
-}
-
-.view-tabs :deep(.n-tabs-pane-wrapper) {
+.view-stage > * {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
-.view-tabs :deep(.n-tab-pane) {
-  flex: 1;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
+.view-pane-enter-active,
+.view-pane-leave-active {
+  transition: opacity 140ms ease;
 }
 
-.view-tabs :deep(.n-tabs-content) {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
+.view-pane-enter-from,
+.view-pane-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-pane-enter-active,
+  .view-pane-leave-active {
+    transition: none;
+  }
 }
 
 .pick {

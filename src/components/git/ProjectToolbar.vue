@@ -6,6 +6,7 @@ import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import PushModal from "./PushModal.vue";
 import RemotesModal from "./RemotesModal.vue";
+import ProjectViewNav from "./ProjectViewNav.vue";
 import type { PushOptions } from "../../types";
 import { presentConflictPause } from "../../utils/conflictFlow";
 
@@ -176,50 +177,52 @@ function onPushMenu(key: string | number) {
 
 <template>
   <div v-if="project" class="chrome">
-    <div class="identity">
-      <span class="name">{{ project.name }}</span>
-      <span class="branch">{{ project.branch || "—" }}</span>
-      <span
-        class="tracking"
-        :class="{ missing: !hasUpstream }"
-        :title="trackingLabel"
-      >
-        {{ trackingLabel }}
-      </span>
-      <span class="path" :title="project.path">{{ project.path }}</span>
-    </div>
-    <div class="actions">
-      <NButton
-        v-if="opInProgress"
-        size="small"
-        secondary
-        class="op-resume"
-        @click="resumeConflictOp"
-      >
-        {{ opResumeLabel }}
-      </NButton>
-      <NButton size="small" :loading="loading === 'fetch'" @click="run('fetch')">获取</NButton>
-      <NButton size="small" :loading="loading === 'pull'" @click="run('pull')">拉取</NButton>
-      <div class="push-group">
-        <NButton
-          size="small"
-          type="primary"
-          :loading="loading === 'push'"
-          :disabled="pushDisabled"
-          :class="{ accent: canQuickPush }"
-          :title="hasUpstream ? '推送到上游' : '推送到默认远程并设置上游'"
-          @click="quickPush"
+    <div class="chrome-top">
+      <div class="identity">
+        <span class="name" :title="project.path">{{ project.name }}</span>
+        <span class="branch">{{ project.branch || "—" }}</span>
+        <span
+          class="tracking"
+          :class="{ missing: !hasUpstream }"
+          :title="trackingLabel"
         >
-          推送
-          <template v-if="summary?.ahead"> ↑{{ summary.ahead }}</template>
+          {{ trackingLabel }}
+        </span>
+      </div>
+      <div class="actions">
+        <NButton
+          v-if="opInProgress"
+          size="small"
+          secondary
+          class="op-resume"
+          @click="resumeConflictOp"
+        >
+          {{ opResumeLabel }}
         </NButton>
-        <NDropdown trigger="click" :options="pushMenu" @select="onPushMenu">
-          <NButton size="small" type="primary" secondary class="push-more" aria-label="推送选项">
-            ▾
+        <NButton size="small" :loading="loading === 'fetch'" @click="run('fetch')">获取</NButton>
+        <NButton size="small" :loading="loading === 'pull'" @click="run('pull')">拉取</NButton>
+        <div class="push-group">
+          <NButton
+            size="small"
+            type="primary"
+            :loading="loading === 'push'"
+            :disabled="pushDisabled"
+            :class="{ accent: canQuickPush }"
+            :title="hasUpstream ? '推送到上游' : '推送到默认远程并设置上游'"
+            @click="quickPush"
+          >
+            推送
+            <template v-if="summary?.ahead"> ↑{{ summary.ahead }}</template>
           </NButton>
-        </NDropdown>
+          <NDropdown trigger="click" :options="pushMenu" @select="onPushMenu">
+            <NButton size="small" type="primary" secondary class="push-more" aria-label="推送选项">
+              ▾
+            </NButton>
+          </NDropdown>
+        </div>
       </div>
     </div>
+    <ProjectViewNav />
 
     <PushModal v-model:show="pushShow" :mode="pushMode" />
     <RemotesModal v-model:show="remotesShow" />
@@ -228,14 +231,19 @@ function onPushMenu(key: string | number) {
 
 <style scoped>
 .chrome {
-  height: 42px;
   background: var(--bg-toolbar);
   border-bottom: 1px solid var(--border);
   display: flex;
-  align-items: center;
-  padding: 0 14px;
-  gap: 12px;
+  flex-direction: column;
   flex-shrink: 0;
+}
+
+.chrome-top {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  gap: 12px;
 }
 
 .identity {
@@ -243,11 +251,15 @@ function onPushMenu(key: string | number) {
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+  flex: 1;
 }
 
 .name {
   font-size: 14px;
   font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .branch {
@@ -272,14 +284,6 @@ function onPushMenu(key: string | number) {
 .tracking.missing {
   color: var(--warn);
   font-style: italic;
-}
-
-.path {
-  font-size: 12px;
-  color: var(--text-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .actions {
