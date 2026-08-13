@@ -81,9 +81,10 @@ fn collect_git_projects(
         }
 
         if is_git_toplevel(&path) {
-            if !project_paths.contains(&path) {
-                let project = build_project(&path, &name)?;
-                project_paths.insert(path.clone());
+            let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
+            if !project_paths.contains(&canon) {
+                let project = build_project(&canon, &name)?;
+                project_paths.insert(canon);
                 projects.push(project);
             }
             // Do not descend into nested git roots

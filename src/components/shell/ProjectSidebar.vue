@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { useAppStore } from "../../stores/app";
-import { NButton, NIcon } from "naive-ui";
-import { DocumentOutline, FolderOutline } from "@vicons/ionicons5";
-import type { ProjectRef } from "../../types";
+import { NButton, useMessage } from "naive-ui";
+import type { FileEntry, ProjectRef } from "../../types";
+import { api } from "../../api/tauri";
 import AddProjectModal from "./AddProjectModal.vue";
+import WorkspaceFileTree from "./WorkspaceFileTree.vue";
 import { useDragWidth } from "../../composables/useDragWidth";
 
 const store = useAppStore();
+const message = useMessage();
 const addShow = ref(false);
+const expanded = ref<Record<string, FileEntry[]>>({});
 
 const { width: sidebarWidth, onHandleDown: onSidebarResize } = useDragWidth(268, {
   min: 200,
@@ -38,6 +41,61 @@ function statusClass(p: ProjectRef) {
   if (p.summary.behind) return "sync";
   return "clean";
 }
+
+function relativeToRoot(full: string): string {
+  const root = store.activeWorkspace?.rootPath ?? "";
+  const normRoot = root.replace(/\\/g, "/").replace(/\/$/, "");
+  const normFull = full.replace(/\\/g, "/");
+  if (normFull.startsWith(normRoot + "/")) {
+    return normFull.slice(normRoot.length + 1);
+  }
+  return full;
+}
+
+async function onWorkspaceEntry(entry: FileEntry) {
+  if (entry.isDir) {
+    await toggleDir(entry);
+    return;
+  }
+  await store.openWorkspaceFile(entry.path, entry.name, false);
+}
+
+async function toggleDir(entry: FileEntry) {
+  if (expanded.value[entry.path]) {
+    const next = { ...expanded.value };
+    delete next[entry.path];
+    expanded.value = next;
+    return;
+  }
+  const ws = store.activeWorkspace;
+  if (!ws) return;
+  try {
+    const rel = relativeToRoot(entry.path);
+    const children = await api.listWorkspaceEntries(
+      ws.rootPath,
+      rel,
+      ws.projects.map((p) => p.path),
+    );
+    expanded.value = { ...expanded.value, [entry.path]: children };
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+watch(
+  () => store.activeWorkspace?.id,
+  () => {
+    expanded.value = {};
+  },
+);
+
+watch(
+  () => store.activeWorkspace?.workspaceFiles,
+  () => {
+    // 根层刷新后清空展开，下次点目录会重新拉取磁盘内容
+    expanded.value = {};
+  },
+);
 </script>
 
 <template>
@@ -83,21 +141,13 @@ function statusClass(p: ProjectRef) {
       <div v-if="!store.activeWorkspace.workspaceFiles.length" class="empty faint">
         （无额外工作区文件）
       </div>
-      <button
-        v-for="f in store.activeWorkspace.workspaceFiles"
-        :key="f.path"
-        type="button"
-        class="file-item"
-        :class="{ active: store.activeWorkspace.previewPath === f.path }"
-        @click="store.openWorkspaceFile(f.path, f.name)"
-      >
-        <NIcon
-          class="ico"
-          :component="f.isDir ? FolderOutline : DocumentOutline"
-          :size="14"
-        />
-        <span class="file-name">{{ f.name }}{{ f.isDir ? "/" : "" }}</span>
-      </button>
+      <WorkspaceFileTree
+        v-else
+        :nodes="store.activeWorkspace.workspaceFiles"
+        :expanded="expanded"
+        :preview-path="store.activeWorkspace.previewPath"
+        @open="onWorkspaceEntry"
+      />
     </div>
 
     <div class="footer">
@@ -300,44 +350,6 @@ function statusClass(p: ProjectRef) {
 
 .p-status.danger {
   color: var(--danger);
-}
-
-.file-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--radius);
-  font-size: 13px;
-  color: var(--text-dim);
-  border: none;
-  background: transparent;
-  width: 100%;
-  text-align: left;
-  cursor: pointer;
-}
-
-.file-item:hover,
-.file-item.active {
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-.ico {
-  flex-shrink: 0;
-  color: var(--text-faint);
-}
-
-.file-item:hover .ico,
-.file-item.active .ico {
-  color: var(--accent-deep);
-}
-
-.file-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .empty {

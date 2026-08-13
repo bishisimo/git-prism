@@ -3,7 +3,7 @@ import { NCheckbox, NIcon } from "naive-ui";
 import { DocumentOutline, DocumentTextOutline, FolderOutline } from "@vicons/ionicons5";
 import type { ChangeFile } from "../../types";
 import type { ChangeTreeNode } from "../../utils/changeGroups";
-import { collectFiles, countFiles } from "../../utils/changeGroups";
+import { collectFiles } from "../../utils/changeGroups";
 import ChangeFileTree from "./ChangeFileTree.vue";
 
 export type ChangeContextTarget = {
@@ -101,7 +101,7 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
         <button type="button" class="dir-btn" @click="emit('toggleDir', node.key)">
           <NIcon class="ico folder" :component="FolderOutline" :size="14" />
           <span class="dir-name">{{ node.name }}</span>
-          <span class="count">{{ countFiles(node) }}</span>
+          <span class="count">{{ node.fileCount }}</span>
         </button>
       </div>
       <ChangeFileTree

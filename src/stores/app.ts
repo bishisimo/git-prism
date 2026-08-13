@@ -376,9 +376,11 @@ export const useAppStore = defineStore("app", () => {
     pendingFilesOpen.value = null;
   }
 
-  async function openWorkspaceFile(filePath: string, title: string) {
+  async function openWorkspaceFile(filePath: string, title: string, isDir?: boolean) {
     const ws = activeWorkspace.value;
     if (!ws) return;
+    // 目录由侧栏懒展开，不走文件预览
+    if (isDir) return;
     try {
       const content = await api.readFile(ws.rootPath, relativeTo(ws.rootPath, filePath));
       ws.selectedProjectId = null;
@@ -387,7 +389,7 @@ export const useAppStore = defineStore("app", () => {
       ws.previewTitle = title;
       ws.previewContent = content;
     } catch (e) {
-      // directory or binary
+      // binary or unreadable
       ws.selectedProjectId = null;
       ws.mainView = "file-preview";
       ws.previewPath = filePath;
@@ -435,6 +437,19 @@ export const useAppStore = defineStore("app", () => {
     }
   }
 
+  /** 轻量重扫当前 Workspace 根层文件列表（不跑 git status）。 */
+  async function refreshWorkspaceFiles() {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    // 单项目模式下根即项目，工作区文件区保持为空
+    if (ws.kind !== "workspace") {
+      ws.workspaceFiles = [];
+      return;
+    }
+    const excludePaths = ws.projects.map((p) => p.path);
+    ws.workspaceFiles = await api.listWorkspaceEntries(ws.rootPath, null, excludePaths);
+  }
+
   async function refreshAllProjects() {
     const ws = activeWorkspace.value;
     if (!ws) return;
@@ -449,6 +464,11 @@ export const useAppStore = defineStore("app", () => {
       }),
     );
     ws.projects = next;
+    try {
+      await refreshWorkspaceFiles();
+    } catch {
+      // 文件列表失败不阻断项目摘要刷新
+    }
   }
 
   /** 重新扫描当前 Workspace，保留已选项目（按路径对齐 id）。 */
@@ -955,6 +975,7 @@ export const useAppStore = defineStore("app", () => {
     closeBlueprintsPage,
     refreshActiveProject,
     refreshAllProjects,
+    refreshWorkspaceFiles,
     refsRevision,
     bumpRefsRevision,
     rescanActiveWorkspace,

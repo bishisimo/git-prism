@@ -30,6 +30,7 @@ import type {
   RepoOpState,
   AddGitignoreResult,
   WatchRangeSummary,
+  FileEntry,
   TreeNode,
   WorkspaceScan,
 } from "../types";
@@ -43,6 +44,18 @@ export const api = {
     invoke<string>("create_workspace", { parentDir, name }),
 
   refreshProject: (path: string) => invoke<ProjectRef>("refresh_project", { path }),
+
+  /** 列出 workspace 根下某相对路径的直接子项（无 git）；excludePaths 隐藏已挂载项目。 */
+  listWorkspaceEntries: (
+    rootPath: string,
+    rel?: string | null,
+    excludePaths?: string[],
+  ) =>
+    invoke<FileEntry[]>("list_workspace_entries", {
+      rootPath,
+      rel: rel ?? null,
+      excludePaths: excludePaths ?? null,
+    }),
 
   inspectRepo: (path: string) => invoke<ProjectRef>("inspect_repo", { path }),
 

@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { NButton, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import type { CommitItem } from "../../types";
+import type { CommitItem, ProjectGitSummary } from "../../types";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 import { openCommitSession } from "../../utils/changeSession";
 import { presentConflictPause } from "../../utils/conflictFlow";
@@ -39,39 +39,72 @@ const opResumeLabel = computed(() => {
   return "继续处理冲突";
 });
 
-const statusTone = computed(() => {
-  const s = summary.value;
+type Tone = "ok" | "warn" | "danger" | "sync";
+
+function toneOf(s: ProjectGitSummary | undefined): Tone {
   if (!s) return "ok";
   if (s.conflicted) return "danger";
   if (s.op && s.op !== "none") return "warn";
   if (!s.dirty && !s.ahead && !s.behind) return "ok";
   if (s.dirty || s.ahead) return "warn";
   return "sync";
-});
+}
 
-const statusTitle = computed(() => {
+const statusTone = computed(() => toneOf(summary.value));
+
+/** 页面主结论：一眼说明「现在怎样」。 */
+const headline = computed(() => {
   const s = summary.value;
   if (!s) return "—";
-  if (s.conflicted) return s.op && s.op !== "none" ? `冲突 · ${s.op}` : "冲突";
-  if (s.op && s.op !== "none") return `进行中 · ${s.op}`;
-  if (!s.dirty && !s.ahead && !s.behind) return "工作区干净";
-  if (s.dirty) {
-    const n = s.stagedCount + s.unstagedCount;
-    return `有未提交变更 · ${n}`;
+  if (s.conflicted) {
+    if (s.op === "rebase") return "变基遇到冲突";
+    if (s.op === "merge") return "合并遇到冲突";
+    if (s.op === "cherry-pick") return "拣选遇到冲突";
+    return "工作区存在冲突";
   }
-  return "与上游不同步";
+  if (s.op === "rebase") return "变基进行中";
+  if (s.op === "merge") return "合并进行中";
+  if (s.op === "cherry-pick") return "拣选进行中";
+  if (s.dirty) return "有未提交的变更";
+  if (s.behind && s.ahead) return "与上游分叉";
+  if (s.behind) return "落后于上游";
+  if (s.ahead) return "领先于上游";
+  return "工作区干净";
 });
 
-const statusDetail = computed(() => {
+/**
+ * 支撑主结论的事实句：只写计数与跟踪关系，不重复结论本身。
+ * 例：`未暂存 12 个文件 · 跟踪 origin/main`
+ */
+const factLine = computed(() => {
   const s = summary.value;
   if (!s) return "";
+
   const parts: string[] = [];
-  if (s.stagedCount) parts.push(`已暂存 ${s.stagedCount}`);
-  if (s.unstagedCount) parts.push(`未暂存 ${s.unstagedCount}`);
-  if (s.ahead) parts.push(`领先上游 ${s.ahead}`);
-  if (s.behind) parts.push(`落后上游 ${s.behind}`);
-  if (s.upstream) parts.push(s.upstream);
-  else if (!s.conflicted && (!s.op || s.op === "none")) parts.push("未设置上游");
+
+  if (s.conflicted) {
+    parts.push("解决冲突后可继续");
+  } else if (s.op && s.op !== "none") {
+    parts.push("操作尚未完成");
+  } else {
+    if (s.stagedCount > 0) parts.push(`已暂存 ${s.stagedCount} 个文件`);
+    if (s.unstagedCount > 0) parts.push(`未暂存 ${s.unstagedCount} 个文件`);
+  }
+
+  if (s.ahead > 0 && s.behind > 0) {
+    parts.push(`领先 ${s.ahead} · 落后 ${s.behind}`);
+  } else if (s.ahead > 0) {
+    parts.push(`可推送 ${s.ahead} 个提交`);
+  } else if (s.behind > 0) {
+    parts.push(`可拉取 ${s.behind} 个提交`);
+  }
+
+  if (s.upstream) {
+    parts.push(`跟踪 ${s.upstream}`);
+  } else if (!s.conflicted && (!s.op || s.op === "none")) {
+    parts.push("未设置上游");
+  }
+
   return parts.join(" · ");
 });
 
@@ -157,68 +190,50 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 
 <template>
   <div v-if="project" class="overview">
-    <header class="identity">
-      <div class="titles">
-        <h2>{{ project.name }}</h2>
-        <p class="path mono" :title="project.path">{{ project.path }}</p>
-      </div>
-      <div class="badges">
-        <span class="badge branch">{{ project.branch || "—" }}</span>
-        <span v-if="project.isWorktree" class="badge muted">worktree</span>
-        <span
-          v-if="project.remoteLabel"
-          class="badge muted"
-          :title="project.remoteKey || undefined"
-        >
-          {{ project.remoteLabel }}
-        </span>
-      </div>
-    </header>
-
-    <section class="card status" :class="statusTone">
-      <div class="card-head">
-        <span class="label">当前状态</span>
-        <span class="pill" :class="statusTone">{{ statusTitle }}</span>
-      </div>
-      <p v-if="statusDetail" class="detail">{{ statusDetail }}</p>
+    <!-- 身份已在顶部 Toolbar；此处只回答「现在怎样、下一步做什么」 -->
+    <section class="hero" :class="statusTone">
+      <p class="eyebrow">当前状态</p>
+      <h2 class="headline">{{ headline }}</h2>
+      <p v-if="factLine" class="facts">{{ factLine }}</p>
       <div class="actions">
         <NButton
-          :type="goChangesPrimary ? 'primary' : 'default'"
-          size="small"
-          @click="goChanges"
-        >
-          查看变更
-        </NButton>
-        <NButton
           v-if="opInProgress"
-          size="small"
-          secondary
+          type="primary"
+          size="medium"
           @click="resumeConflictOp"
         >
           {{ opResumeLabel }}
         </NButton>
+        <NButton
+          :type="opInProgress ? 'default' : goChangesPrimary ? 'primary' : 'default'"
+          size="medium"
+          @click="goChanges"
+        >
+          查看变更
+        </NButton>
       </div>
     </section>
 
-    <section class="card commit">
-      <div class="card-head">
-        <span class="label">最近提交</span>
-        <span v-if="lastCommitLoading" class="hint">加载中…</span>
-      </div>
+    <section class="recent">
+      <p class="eyebrow">最近提交</p>
       <button
         v-if="lastCommit"
         type="button"
-        class="commit-row"
+        class="commit"
         @click="openLastCommit"
       >
-        <span class="hash mono">{{ lastCommit.shortHash }}</span>
-        <span class="subject">{{ lastCommit.subject }}</span>
-        <span class="meta">
-          {{ lastCommit.author }} · {{ lastCommit.relativeTime }}
+        <span class="commit-subject">{{ lastCommit.subject }}</span>
+        <span class="commit-meta">
+          <span class="hash mono">{{ lastCommit.shortHash }}</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span>{{ lastCommit.author }}</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span>{{ lastCommit.relativeTime }}</span>
         </span>
       </button>
-      <p v-else-if="lastCommitError" class="empty warn">{{ lastCommitError }}</p>
-      <p v-else-if="!lastCommitLoading" class="empty">尚无提交</p>
+      <p v-else-if="lastCommitLoading" class="muted">加载中…</p>
+      <p v-else-if="lastCommitError" class="muted warn">{{ lastCommitError }}</p>
+      <p v-else class="muted">尚无提交</p>
     </section>
   </div>
 </template>
@@ -228,126 +243,52 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 28px 32px;
+  padding: 36px 40px 48px;
   background: var(--bg-panel);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 36px;
+  max-width: 640px;
 }
 
-.identity {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px 16px;
-}
-
-.titles {
-  min-width: 0;
-  flex: 1 1 240px;
-}
-
-h2 {
-  margin: 0 0 6px;
-  font-size: 18px;
-  letter-spacing: -0.01em;
-}
-
-.path {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.badge {
-  font-family: var(--mono);
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 4px;
-}
-
-.badge.branch {
-  color: var(--accent-deep);
-  background: var(--accent-soft);
-}
-
-.badge.muted {
-  color: var(--text-dim);
-  background: var(--bg-muted);
-}
-
-.card {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 14px 16px;
-  background: var(--bg-editor);
-  max-width: 720px;
-}
-
-.card-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-
-.label {
+.eyebrow {
+  margin: 0 0 8px;
   font-size: 11px;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-faint);
   font-weight: 600;
 }
 
-.hint {
-  font-size: 12px;
-  color: var(--text-faint);
+.hero .headline {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--text);
 }
 
-.pill {
-  display: inline-flex;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
-.pill.ok {
-  background: var(--ok-soft);
+.hero.ok .headline {
   color: var(--ok);
 }
 
-.pill.warn {
-  background: var(--warn-soft);
+.hero.warn .headline {
   color: var(--warn);
 }
 
-.pill.danger {
-  background: var(--danger-soft);
+.hero.danger .headline {
   color: var(--danger);
 }
 
-.pill.sync {
-  background: var(--bg-muted);
+.hero.sync .headline {
   color: var(--text-dim);
 }
 
-.detail {
-  margin: 0 0 12px;
-  font-size: 13px;
+.facts {
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
   color: var(--text-dim);
 }
 
@@ -355,66 +296,70 @@ h2 {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 20px;
 }
 
-.commit-row {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-template-rows: auto auto;
-  column-gap: 10px;
-  row-gap: 4px;
+.recent {
+  padding-top: 28px;
+  border-top: 1px solid var(--border);
+}
+
+.commit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   width: 100%;
   margin: 0;
-  padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: var(--bg-muted);
+  padding: 0;
+  border: none;
+  background: transparent;
   text-align: left;
   cursor: pointer;
   color: inherit;
   font: inherit;
 }
 
-.commit-row:hover {
-  border-color: var(--border);
-  background: var(--bg-hover);
-}
-
-.hash {
-  grid-row: 1;
-  grid-column: 1;
-  font-size: 12px;
+.commit:hover .commit-subject {
   color: var(--accent-deep);
 }
 
-.subject {
-  grid-row: 1;
-  grid-column: 2;
-  font-size: 13.5px;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.commit-subject {
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 1.35;
+  color: var(--text);
+  transition: color 0.12s ease;
 }
 
-.meta {
-  grid-row: 2;
-  grid-column: 1 / -1;
-  font-size: 12px;
+.commit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
   color: var(--text-faint);
+}
+
+.hash {
+  color: var(--accent-deep);
+}
+
+.sep {
+  color: var(--border);
 }
 
 .mono {
   font-family: var(--mono);
 }
 
-.empty {
+.muted {
   margin: 0;
   font-size: 13px;
   color: var(--text-faint);
 }
 
-.empty.warn {
+.muted.warn {
   color: var(--warn);
 }
 </style>

@@ -2,13 +2,11 @@
 import { computed, h, nextTick, onMounted, onUnmounted, ref, watch, type Component } from "vue";
 import {
   NButton,
-  NCheckbox,
   NDropdown,
   NIcon,
   NInput,
   NRadioButton,
   NRadioGroup,
-  NSpin,
   NSwitch,
   useDialog,
   useMessage,
@@ -18,7 +16,6 @@ import {
   AddOutline,
   ArrowUndoOutline,
   CopyOutline,
-  DocumentOutline,
   DocumentTextOutline,
   EyeOffOutline,
   RemoveOutline,
@@ -32,9 +29,8 @@ import DiffPane from "./DiffPane.vue";
 import MergePane from "./MergePane.vue";
 import CommitBar from "./CommitBar.vue";
 import ConflictActionBar from "./ConflictActionBar.vue";
-import ChangeFileTree from "./ChangeFileTree.vue";
 import type { ChangeContextTarget } from "./ChangeFileTree.vue";
-import { buildChangeTree } from "../../utils/changeGroups";
+import ChangeFileVirtList from "./ChangeFileVirtList.vue";
 import { useDragWidth } from "../../composables/useDragWidth";
 import { navFiles, useChangeDiff } from "../../composables/useChangeDiff";
 import {
@@ -362,25 +358,6 @@ const stagedCount = computed(
     session.value?.files.filter((f) => f.staged && !f.conflicted).length ?? 0,
 );
 
-function toChangeFile(f: ChangeFileEntry): ChangeFile {
-  return {
-    path: f.path,
-    status: f.status,
-    staged: !!f.staged,
-    isDir: f.isDir,
-    conflicted: f.conflicted,
-    oldPath: f.oldPath,
-  };
-}
-
-function isSelected(f: ChangeFileEntry) {
-  return (
-    session.value?.selectedPath === f.path &&
-    (session.value.selectedStaged == null ||
-      session.value.selectedStaged === !!f.staged)
-  );
-}
-
 function selectFile(f: ChangeFileEntry | ChangeFile) {
   store.selectChangeFile(f.path, "staged" in f ? (f.staged ?? null) : null);
 }
@@ -421,10 +398,6 @@ function toggleDir(key: string) {
   collapsed.value = { ...collapsed.value, [key]: !collapsed.value[key] };
 }
 
-function isSectionCollapsed(key: string) {
-  return !!sectionCollapsed.value[key];
-}
-
 function toggleSection(key: string) {
   sectionCollapsed.value = {
     ...sectionCollapsed.value,
@@ -432,7 +405,7 @@ function toggleSection(key: string) {
   };
 }
 
-async function applyStage(list: ChangeFileEntry[], stage: boolean) {
+async function applyStage(list: Array<{ path: string }>, stage: boolean) {
   const project = store.activeProject;
   if (!project || !caps.value?.canStage) return;
   const paths = [...new Set(list.map((f) => f.path))];
@@ -445,7 +418,7 @@ async function applyStage(list: ChangeFileEntry[], stage: boolean) {
   }
 }
 
-function discardFiles(list: ChangeFileEntry[], label: string) {
+function discardFiles(list: Array<{ path: string; staged?: boolean }>, label: string) {
   if (!list.length || !caps.value?.canDiscard) return;
   dialog.warning({
     title: "丢弃更改",
@@ -627,17 +600,6 @@ function openContext(section: SectionKey, payload: ChangeContextTarget) {
   menuX.value = payload.event.clientX;
   menuY.value = payload.event.clientY;
   menuShow.value = true;
-}
-
-function onFlatContext(e: MouseEvent, section: SectionKey, f: ChangeFileEntry) {
-  e.preventDefault();
-  openContext(section, {
-    event: e,
-    kind: "file",
-    path: f.path,
-    files: [toChangeFile(f)],
-    isDir: !!f.isDir,
-  });
 }
 
 function deletePathsConfirm(t: MenuTarget) {
@@ -1095,110 +1057,28 @@ defineExpose({ showIgnored, loading });
           </NRadioGroup>
         </div>
 
-        <NSpin :show="loading">
-          <div v-for="section in sections" :key="section.key">
-            <div
-              v-if="section.list.length"
-              class="section"
-              :class="`section-${section.key}`"
-            >
-              <div class="section-title">
-                <button
-                  type="button"
-                  class="twist-btn"
-                  @click="toggleSection(section.key)"
-                >
-                  <span class="twist">{{
-                    isSectionCollapsed(section.key) ? "▸" : "▾"
-                  }}</span>
-                </button>
-                <NCheckbox
-                  v-if="section.showCheckbox"
-                  :checked="section.staged"
-                  @click.stop
-                  @update:checked="(v: boolean) => applyStage(section.list, v)"
-                />
-                <button
-                  type="button"
-                  class="section-btn"
-                  @click="toggleSection(section.key)"
-                >
-                  <span class="section-name">{{ section.title }}</span>
-                  <span class="section-count">{{ section.list.length }}</span>
-                </button>
-              </div>
-
-              <template v-if="!isSectionCollapsed(section.key)">
-                <template v-if="listMode === 'flat'">
-                  <div
-                    v-for="f in section.list"
-                    :key="section.key + f.path + String(f.staged)"
-                    class="row"
-                    :class="{ selected: isSelected(f), conflict: f.conflicted }"
-                    @click="selectFile(f)"
-                    @contextmenu="onFlatContext($event, section.key, f)"
-                  >
-                    <NCheckbox
-                      v-if="section.showCheckbox"
-                      :checked="section.staged"
-                      @click.stop
-                      @update:checked="(v: boolean) => applyStage([f], v)"
-                    />
-                    <span v-else class="check-spacer" />
-                    <NIcon class="ico" :component="DocumentOutline" :size="14" />
-                    <span class="path" :title="f.path"
-                      >{{ f.path }}{{ f.isDir ? "/" : "" }}</span
-                    >
-                    <span
-                      class="file-badge"
-                      :class="f.status === 'U' ? 'A' : f.status.charAt(0)"
-                    >
-                      {{ f.conflicted ? "!" : f.status === "U" ? "A" : f.status.charAt(0) }}
-                    </span>
-                    <button
-                      v-if="!f.isDir && f.status !== 'D'"
-                      type="button"
-                      class="row-action"
-                      title="查看当前文件"
-                      @click.stop="openFileInFiles(f.path)"
-                    >
-                      <NIcon :component="DocumentTextOutline" :size="13" />
-                    </button>
-                    <button
-                      v-if="caps?.canDiscard && section.key !== 'ignored' && section.key !== 'conflicts'"
-                      type="button"
-                      class="row-action discard"
-                      title="丢弃更改"
-                      @click.stop="discardFiles([f], f.path)"
-                    >
-                      ↩
-                    </button>
-                  </div>
-                </template>
-                <ChangeFileTree
-                  v-else
-                  :nodes="buildChangeTree(section.list.map(toChangeFile))"
-                  :section-key="section.key"
-                  :section-staged="section.staged"
-                  :show-checkbox="section.showCheckbox"
-                  :selected-path="session.selectedPath"
-                  :selected-staged="session.selectedStaged"
-                  :collapsed="collapsed"
-                  @select="selectFile"
-                  @toggle-file="(file, checked) => applyStage([file], checked)"
-                  @toggle-files="(files, checked) => applyStage(files, checked)"
-                  @discard="(file) => discardFiles([file], file.path)"
-                  @open-in-files="(file) => openFileInFiles(file.path)"
-                  @toggle-dir="toggleDir"
-                  @contextmenu="(payload) => openContext(section.key, payload)"
-                />
-              </template>
-            </div>
-          </div>
-          <div v-if="!sections.length" class="empty">
+        <ChangeFileVirtList
+          :sections="sections"
+          :list-mode="listMode"
+          :loading="loading"
+          :dir-collapsed="collapsed"
+          :section-collapsed="sectionCollapsed"
+          :selected-path="session.selectedPath"
+          :selected-staged="session.selectedStaged"
+          :can-discard="!!caps?.canDiscard"
+          @toggle-section="toggleSection"
+          @toggle-dir="toggleDir"
+          @select="selectFile"
+          @toggle-file="(file, checked) => applyStage([file], checked)"
+          @toggle-files="(files, checked) => applyStage(files, checked)"
+          @discard="(file) => discardFiles([file], file.path)"
+          @open-in-files="(file) => openFileInFiles(file.path)"
+          @contextmenu="(sectionKey, payload) => openContext(sectionKey as SectionKey, payload)"
+        >
+          <template #empty>
             {{ searchActive ? "无匹配文件" : "无变更文件" }}
-          </div>
-        </NSpin>
+          </template>
+        </ChangeFileVirtList>
       </div>
 
       <div class="splitter" title="拖拽调整列表宽度" @mousedown="onListResize" />
@@ -1417,8 +1297,10 @@ defineExpose({ showIgnored, loading });
 }
 
 .file-pane {
-  overflow: auto;
-  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 10px 8px 0;
   background: var(--bg-panel);
   min-width: 0;
   min-height: 0;
@@ -1438,9 +1320,7 @@ defineExpose({ showIgnored, loading });
   align-items: center;
   gap: 8px;
   padding: 0 4px 10px;
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  flex-shrink: 0;
   background: var(--bg-panel);
 }
 
@@ -1476,6 +1356,7 @@ defineExpose({ showIgnored, loading });
   align-items: center;
   gap: 12px;
   padding: 0 4px 10px;
+  flex-shrink: 0;
 }
 
 .ignored-toggle {
@@ -1488,144 +1369,10 @@ defineExpose({ showIgnored, loading });
   user-select: none;
 }
 
-.section {
-  margin-bottom: 12px;
-}
-
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-}
-
-.twist-btn,
-.section-btn {
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-}
-
-.section-btn {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  text-align: left;
-}
-
-.twist {
-  width: 12px;
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
-.section-count {
-  font-weight: 500;
-  color: var(--text-dim);
-}
-
-.row {
-  display: grid;
-  grid-template-columns: 18px 14px 1fr auto auto;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: var(--radius);
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.row:hover {
-  background: var(--bg-hover);
-}
-
-.row.selected {
-  background: var(--accent-soft);
-}
-
-.row.conflict .path {
-  color: var(--danger);
-}
-
-.check-spacer {
-  width: 18px;
-}
-
-.ico {
-  color: var(--text-faint);
-}
-
-.path {
-  font-family: var(--mono);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-}
-
-.file-badge {
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--warn);
-  width: 14px;
-  text-align: center;
-}
-
-.file-badge.A {
-  color: var(--ok);
-}
-
-.file-badge.D {
-  color: var(--danger);
-}
-
-.row-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
-  color: var(--text-faint);
-  cursor: pointer;
-  opacity: 0;
-  border-radius: 3px;
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
-  padding: 0;
-}
-
-.row:hover .row-action {
-  opacity: 1;
-}
-
-.row-action:hover {
-  color: var(--text);
-}
-
-.empty,
 .empty-session {
   padding: 36px 24px;
   text-align: center;
   color: var(--text-faint);
   font-size: 13px;
-}
-
-.section-conflicts .section-name {
-  color: var(--danger);
 }
 </style>
