@@ -239,7 +239,14 @@ const badgeLabel = computed(() => {
   }
 });
 
-type SectionKey = "conflicts" | "staged" | "unstaged" | "untracked" | "ignored" | "changed";
+type SectionKey =
+  | "conflicts"
+  | "resolved"
+  | "staged"
+  | "unstaged"
+  | "untracked"
+  | "ignored"
+  | "changed";
 
 const sections = computed(() => {
   const files = session.value?.files ?? [];
@@ -254,6 +261,25 @@ const sections = computed(() => {
         key: "changed" as SectionKey,
         title: "已变更",
         list,
+        staged: false,
+        showCheckbox: false,
+      },
+    ].filter((s) => s.list.length);
+  }
+
+  if (sourceKind.value === "conflict") {
+    return [
+      {
+        key: "conflicts" as SectionKey,
+        title: "冲突",
+        list: files.filter((f) => f.conflicted && match(f)),
+        staged: false,
+        showCheckbox: false,
+      },
+      {
+        key: "resolved" as SectionKey,
+        title: "已处理",
+        list: files.filter((f) => !f.conflicted && match(f)),
         staged: false,
         showCheckbox: false,
       },
@@ -1076,7 +1102,13 @@ defineExpose({ showIgnored, loading });
           @contextmenu="(sectionKey, payload) => openContext(sectionKey as SectionKey, payload)"
         >
           <template #empty>
-            {{ searchActive ? "无匹配文件" : "无变更文件" }}
+            {{
+              searchActive
+                ? "无匹配文件"
+                : sourceKind === "conflict"
+                  ? "无冲突文件"
+                  : "无变更文件"
+            }}
           </template>
         </ChangeFileVirtList>
       </div>

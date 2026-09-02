@@ -36,6 +36,31 @@ export function overviewFromOpState(
   };
 }
 
+export async function withConflictScan(
+  projectPath: string,
+  overview: ConflictOverviewState,
+): Promise<ConflictOverviewState> {
+  try {
+    const scan = await api.scanOpConflicts(projectPath);
+    if (scan.commits.length) {
+      return { ...overview, commits: scan.commits };
+    }
+  } catch {
+    // 扫描失败时仍展示当前停住提交的实况冲突
+  }
+  return {
+    ...overview,
+    commits: [
+      {
+        hash: overview.currentHash ?? "",
+        subject: overview.currentSubject ?? "",
+        files: overview.conflictedFiles,
+        current: true,
+      },
+    ],
+  };
+}
+
 /**
  * 进入冲突暂停态：只弹概览，不打开 Changes 嵌入会话。
  * `autoStart` 为 true 时跳过弹层直接进入全屏解决视图。
@@ -70,7 +95,7 @@ export async function presentConflictPause(
     store.closeChangeSession();
   }
 
-  store.openConflictOverview(overview);
+  store.openConflictOverview(await withConflictScan(project.path, overview));
 
   if (opts?.autoStart) {
     await startResolvingConflicts(store, overview.conflictedFiles[0]);
@@ -146,7 +171,7 @@ export async function afterOpAdvance(store: AppStore): Promise<"done" | "paused"
     // 下一轮冲突：退出全屏，只留概览；点「开始解决」再进 focus
     store.setChangeBrowserMode("embedded");
     store.closeChangeSession();
-    store.openConflictOverview(overview);
+    store.openConflictOverview(await withConflictScan(project.path, overview));
     return "conflict";
   }
 

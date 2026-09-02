@@ -93,9 +93,46 @@ export function prismEditorTheme(dark: boolean): Extension {
         ".cm-panels": {
           backgroundColor: "var(--bg-panel)",
           color: "var(--text)",
+          fontFamily: "var(--sans)",
+        },
+        ".cm-panels.cm-panels-top": {
+          borderBottom: "1px solid var(--border)",
         },
         ".cm-panels.cm-panels-bottom": {
           borderTop: "1px solid var(--border)",
+        },
+        ".cm-search": {
+          padding: "6px 10px",
+          fontSize: "12px",
+        },
+        ".cm-textfield": {
+          backgroundColor: "var(--bg-input)",
+          color: "var(--text)",
+          border: "1px solid var(--border)",
+          borderRadius: "6px",
+          padding: "3px 8px",
+          fontFamily: "var(--sans)",
+          fontSize: "12px",
+          outline: "none",
+        },
+        ".cm-textfield:focus": {
+          borderColor: "var(--accent)",
+        },
+        ".cm-button": {
+          backgroundColor: "var(--bg-muted)",
+          color: "var(--text)",
+          border: "1px solid var(--border)",
+          borderRadius: "6px",
+          padding: "3px 8px",
+          fontSize: "12px",
+          cursor: "pointer",
+        },
+        ".cm-button:hover": {
+          backgroundColor: "var(--bg-hover)",
+        },
+        ".cm-panel label": {
+          color: "var(--text-dim)",
+          fontSize: "12px",
         },
         ".cm-searchMatch": {
           backgroundColor: "color-mix(in srgb, var(--warn) 18%, transparent)",

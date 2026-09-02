@@ -21,12 +21,37 @@ pub fn run_git_network(cwd: &Path, args: &[&str]) -> AppResult<String> {
 
 /// 执行 git；退出码落在 `ok_codes` 内视为成功（如 `git grep` 无匹配时为 1）。
 pub fn run_git_ok_codes(cwd: &Path, args: &[&str], ok_codes: &[i32]) -> AppResult<String> {
-    let output = Command::new("git")
-        .args(["-c", "core.quotepath=false", "--no-pager"])
+    run_git_env(cwd, args, ok_codes, &[])
+}
+
+/// 执行 git 且不打开编辑器（`rebase`/`cherry-pick --continue`、`commit --no-edit`）。
+/// 通过 `GIT_EDITOR` / `GIT_SEQUENCE_EDITOR` 生效，避免继承到交互式编辑器。
+pub fn run_git_no_editor(cwd: &Path, args: &[&str]) -> AppResult<String> {
+    run_git_env(
+        cwd,
+        args,
+        &[0],
+        &[("GIT_EDITOR", "true"), ("GIT_SEQUENCE_EDITOR", "true")],
+    )
+}
+
+fn run_git_env(
+    cwd: &Path,
+    args: &[&str],
+    ok_codes: &[i32],
+    extra_env: &[(&str, &str)],
+) -> AppResult<String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.quotepath=false", "--no-pager"])
         .args(args)
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PAGER", "cat")
+        .stdin(Stdio::null());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let output = cmd
         .output()
         .map_err(|e| AppError::msg(format!("无法执行 git：{e}")))?;
 
@@ -118,10 +143,13 @@ fn finish_git_output(
         return Ok(String::from_utf8_lossy(stdout).trim_end().to_string());
     }
     let stderr = String::from_utf8_lossy(stderr).trim().to_string();
-    Err(AppError::msg(if stderr.is_empty() {
-        format!("git {:?} 失败 (exit {code})", args)
-    } else {
+    let stdout = String::from_utf8_lossy(stdout).trim().to_string();
+    Err(AppError::msg(if !stderr.is_empty() {
         stderr
+    } else if !stdout.is_empty() {
+        stdout
+    } else {
+        format!("git {:?} 失败 (exit {code})", args)
     }))
 }
 
@@ -150,10 +178,13 @@ pub fn run_git_with_stdin(cwd: &Path, args: &[&str], stdin: &str) -> AppResult<S
         return Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_string());
     }
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    Err(AppError::msg(if stderr.is_empty() {
-        format!("git {:?} 失败", args)
-    } else {
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Err(AppError::msg(if !stderr.is_empty() {
         stderr
+    } else if !stdout.is_empty() {
+        stdout
+    } else {
+        format!("git {:?} 失败", args)
     }))
 }
 

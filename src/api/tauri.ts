@@ -23,6 +23,7 @@ import type {
   ProjectRef,
   PushOptions,
   RangeFilesPayload,
+  RebaseConflictScan,
   RebaseResult,
   ReflogEntry,
   RemoteIdentity,
@@ -289,6 +290,9 @@ export const api = {
     }),
 
   repoOpState: (path: string) => invoke<RepoOpState>("repo_op_state", { path }),
+
+  scanOpConflicts: (path: string) =>
+    invoke<RebaseConflictScan>("scan_op_conflicts", { path }),
 
   readConflictStages: (path: string, file: string) =>
     invoke<ConflictStages>("read_conflict_stages", { path, file }),

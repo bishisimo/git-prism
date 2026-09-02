@@ -1,12 +1,14 @@
 use crate::error::{AppError, AppResult};
 use crate::git_cli::{
-    current_branch, is_git_toplevel, run_git, run_git_network, run_git_ok_codes, run_git_with_stdin,
+    current_branch, is_git_toplevel, run_git, run_git_network, run_git_no_editor, run_git_ok_codes,
+    run_git_with_stdin,
 };
 use crate::models::{
     AddGitignoreResult, BlameCommitInfo, BlamePayload, BlameRange, BranchInfo, ChangeFile,
     ChangeFileEntry, ChangesPayload, CheckoutRisk, CherryPickResult, CommitItem, ConflictStages,
-    GrepHit, GrepPayload, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteIdentity,
-    RemoteInfo, RepoOpState, TreeNode, WatchCommitSummary, WatchRangeSummary,
+    GrepHit, GrepPayload, PushOptions, RangeFilesPayload, RebaseConflictScan, RebaseResult,
+    RebaseTodoItem, ReflogEntry, RemoteIdentity, RemoteInfo, RepoOpState, TreeNode,
+    WatchCommitSummary, WatchRangeSummary,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -837,11 +839,257 @@ fn detect_rebase_stop_reason(rebase_merge: &Path, conflicted: &[String]) -> Stri
     if rebase_merge.join("amend").exists() {
         return "edit".into();
     }
-    // Message file without conflicts usually means reword / squash / fixup message stop.
-    if rebase_merge.join("message").exists() {
+    // `message` exists for every paused pick, including after conflicts are staged.
+    // Only reword / squash / `fixup -C` actually wait for a new commit message.
+    if last_rebase_done_is_message_stop(rebase_merge) {
         return "message".into();
     }
     "paused".into()
+}
+
+fn last_rebase_done_is_message_stop(rebase_merge: &Path) -> bool {
+    let Ok(done) = fs::read_to_string(rebase_merge.join("done")) else {
+        return false;
+    };
+    let line = done
+        .lines()
+        .map(str::trim)
+        .rev()
+        .find(|l| !l.is_empty() && !l.starts_with('#'));
+    line.is_some_and(rebase_done_line_is_message_stop)
+}
+
+/// `done` 最后一条命令是否会停下来改提交说明。
+fn rebase_done_line_is_message_stop(line: &str) -> bool {
+    let mut parts = line.split_whitespace();
+    let cmd = parts.next().unwrap_or("");
+    match cmd {
+        "reword" | "r" | "squash" | "s" => true,
+        "fixup" | "f" => matches!(parts.next(), Some("-c" | "-C")),
+        _ => false,
+    }
+}
+
+fn parse_todo_pick(line: &str) -> Option<(String, String)> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let mut parts = line.split_whitespace();
+    let cmd = parts.next()?;
+    match cmd {
+        "pick" | "p" | "reword" | "r" | "edit" | "e" | "squash" | "s" | "fixup" | "f" => {}
+        _ => return None,
+    }
+    let mut hash = parts.next()?;
+    if hash.starts_with('-') {
+        hash = parts.next()?;
+    }
+    if hash.len() < 7 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let subject = parts.collect::<Vec<_>>().join(" ");
+    Some((hash.to_string(), subject))
+}
+
+fn parse_todo_picks(text: &str) -> Vec<(String, String)> {
+    text.lines().filter_map(parse_todo_pick).collect()
+}
+
+fn parse_merge_tree_name_only(out: &str) -> Option<(String, Vec<String>)> {
+    let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
+    let tree = lines.next()?.to_string();
+    if tree.len() < 16 || !tree.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let files = lines.map(str::to_string).collect();
+    Some((tree, files))
+}
+
+/// 将 `commit` 的 parent..commit 三方合并到 `ours_tree`，不碰工作区。
+fn replay_commit_onto_tree(
+    path: &Path,
+    ours_tree: &str,
+    commit: &str,
+) -> AppResult<(String, Vec<String>)> {
+    let parent = run_git(path, &["rev-parse", &format!("{commit}^")])?;
+    let parent = parent.trim();
+    let merge_base = format!("--merge-base={parent}");
+    let out = run_git_ok_codes(
+        path,
+        &[
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            &merge_base,
+            ours_tree,
+            commit,
+        ],
+        &[0, 1],
+    )?;
+    parse_merge_tree_name_only(&out).ok_or_else(|| AppError::msg("无法解析 merge-tree 结果"))
+}
+
+fn short_hash(path: &Path, hash: &str) -> String {
+    run_git(path, &["rev-parse", "--short", hash])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| hash.chars().take(7).collect())
+}
+
+fn commit_subject(path: &Path, hash: &str) -> String {
+    run_git(path, &["log", "-1", "--format=%s", hash])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+const REBASE_SCAN_MAX: usize = 40;
+
+/// 扫描当前变基/拣选/合并中各提交的冲突文件。
+/// 当前停住的提交用 index 实况；后续提交用 merge-tree 按序模拟。
+pub fn scan_op_conflicts(path: &Path) -> AppResult<RebaseConflictScan> {
+    let state = repo_op_state(path)?;
+    match state.op.as_str() {
+        "rebase" => scan_rebase_conflicts(path, &state),
+        "cherry-pick" => scan_cherry_pick_conflicts(path, &state),
+        "merge" => Ok(RebaseConflictScan {
+            commits: if state.conflicted_files.is_empty() {
+                Vec::new()
+            } else {
+                vec![RebaseTodoItem {
+                    hash: state.current_hash.clone().unwrap_or_default(),
+                    subject: state.current_subject.clone().unwrap_or_else(|| "合并".into()),
+                    files: state.conflicted_files.clone(),
+                    current: true,
+                }]
+            },
+        }),
+        _ => Ok(RebaseConflictScan { commits: Vec::new() }),
+    }
+}
+
+fn scan_rebase_conflicts(path: &Path, state: &RepoOpState) -> AppResult<RebaseConflictScan> {
+    let gd = git_dir(path)?;
+    let rm = gd.join("rebase-merge");
+    let current_full = run_git(path, &["rev-parse", "REBASE_HEAD"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| state.current_hash.clone().unwrap_or_default());
+
+    let mut commits = Vec::new();
+    if !state.conflicted_files.is_empty() {
+        commits.push(RebaseTodoItem {
+            hash: state
+                .current_hash
+                .clone()
+                .unwrap_or_else(|| short_hash(path, &current_full)),
+            subject: state.current_subject.clone().unwrap_or_default(),
+            files: state.conflicted_files.clone(),
+            current: true,
+        });
+    }
+
+    let Ok(ours) = run_git(path, &["rev-parse", "HEAD^{tree}"]) else {
+        return Ok(RebaseConflictScan { commits });
+    };
+    let mut ours = ours.trim().to_string();
+    if !current_full.is_empty() {
+        if let Ok((tree, _)) = replay_commit_onto_tree(path, &ours, &current_full) {
+            ours = tree;
+        }
+    }
+
+    let todo = fs::read_to_string(rm.join("git-rebase-todo")).unwrap_or_default();
+    for (raw_hash, subject) in parse_todo_picks(&todo).into_iter().take(REBASE_SCAN_MAX) {
+        let full = run_git(path, &["rev-parse", "--verify", &raw_hash])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(raw_hash);
+        match replay_commit_onto_tree(path, &ours, &full) {
+            Ok((tree, files)) => {
+                if !files.is_empty() {
+                    commits.push(RebaseTodoItem {
+                        hash: short_hash(path, &full),
+                        subject: if subject.is_empty() {
+                            commit_subject(path, &full)
+                        } else {
+                            subject
+                        },
+                        files,
+                        current: false,
+                    });
+                }
+                ours = tree;
+            }
+            Err(_) => break,
+        }
+    }
+    Ok(RebaseConflictScan { commits })
+}
+
+fn scan_cherry_pick_conflicts(path: &Path, state: &RepoOpState) -> AppResult<RebaseConflictScan> {
+    let gd = git_dir(path)?;
+    let mut commits = Vec::new();
+    if !state.conflicted_files.is_empty() {
+        commits.push(RebaseTodoItem {
+            hash: state.current_hash.clone().unwrap_or_default(),
+            subject: state.current_subject.clone().unwrap_or_default(),
+            files: state.conflicted_files.clone(),
+            current: true,
+        });
+    }
+
+    let todo_path = gd.join("sequencer/todo");
+    let todo = fs::read_to_string(&todo_path).unwrap_or_default();
+    let picks = parse_todo_picks(&todo);
+    if picks.is_empty() {
+        return Ok(RebaseConflictScan { commits });
+    }
+
+    let Ok(ours) = run_git(path, &["rev-parse", "HEAD^{tree}"]) else {
+        return Ok(RebaseConflictScan { commits });
+    };
+    let mut ours = ours.trim().to_string();
+    if let Ok(cur) = run_git(path, &["rev-parse", "CHERRY_PICK_HEAD"]) {
+        let cur = cur.trim();
+        if !cur.is_empty() {
+            if let Ok((tree, _)) = replay_commit_onto_tree(path, &ours, cur) {
+                ours = tree;
+            }
+        }
+    }
+    for (raw_hash, subject) in picks.into_iter().take(REBASE_SCAN_MAX) {
+        let full = run_git(path, &["rev-parse", "--verify", &raw_hash])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(raw_hash);
+        match replay_commit_onto_tree(path, &ours, &full) {
+            Ok((tree, files)) => {
+                if !files.is_empty() {
+                    commits.push(RebaseTodoItem {
+                        hash: short_hash(path, &full),
+                        subject: if subject.is_empty() {
+                            commit_subject(path, &full)
+                        } else {
+                            subject
+                        },
+                        files,
+                        current: false,
+                    });
+                }
+                ours = tree;
+            }
+            Err(_) => break,
+        }
+    }
+    Ok(RebaseConflictScan { commits })
 }
 
 /// 将当前分支变基到 `upstream`；可选 `--onto`。
@@ -938,31 +1186,68 @@ pub fn continue_op_with_message(path: &Path, message: Option<&str>) -> AppResult
     let state = repo_op_state(path)?;
     if state.op == "rebase" {
         if let Some(msg) = message.map(str::trim).filter(|s| !s.is_empty()) {
-            let gd = git_dir(path)?;
-            let msg_path = gd.join("COMMIT_EDITMSG");
-            fs::write(&msg_path, format!("{msg}\n"))
-                .map_err(|e| AppError::msg(format!("无法写入提交说明：{e}")))?;
-            // Point editor at a no-op that keeps COMMIT_EDITMSG content.
-            let out = run_git(
-                path,
-                &[
-                    "-c",
-                    "core.editor=true",
-                    "-c",
-                    "sequence.editor=true",
-                    "rebase",
-                    "--continue",
-                ],
-            )?;
-            invalidate_status_cache(path);
-            return Ok(if out.trim().is_empty() {
-                "rebase continue 完成".into()
-            } else {
-                out
-            });
+            write_rebase_continue_message(path, msg)?;
         }
     }
     continue_op(path)
+}
+
+fn write_rebase_continue_message(path: &Path, msg: &str) -> AppResult<()> {
+    let gd = git_dir(path)?;
+    let body = format!("{msg}\n");
+    if gd.join("rebase-merge").is_dir() {
+        fs::write(gd.join("rebase-merge").join("message"), &body)
+            .map_err(|e| AppError::msg(format!("无法写入提交说明：{e}")))?;
+    }
+    fs::write(gd.join("COMMIT_EDITMSG"), body)
+        .map_err(|e| AppError::msg(format!("无法写入提交说明：{e}")))?;
+    Ok(())
+}
+
+/// sequencer 继续/跳过：exit 0 完成；exit 1 且操作仍在进行则视为下一提交暂停。
+fn sequencer_advance_result(
+    path: &Path,
+    expected_op: &str,
+    result: AppResult<String>,
+    done_fallback: &str,
+) -> AppResult<String> {
+    match result {
+        Ok(out) => {
+            invalidate_status_cache(path);
+            Ok(if out.trim().is_empty() {
+                done_fallback.into()
+            } else {
+                out
+            })
+        }
+        Err(e) => {
+            invalidate_status_cache(path);
+            let after = match repo_op_state(path) {
+                Ok(s) => s,
+                Err(_) => return Err(e),
+            };
+            if after.op != expected_op {
+                return Err(e);
+            }
+            if !after.conflicted_files.is_empty() {
+                return Ok(format!("{expected_op} 暂停，请处理冲突后继续"));
+            }
+            let detail = e.to_string();
+            if is_empty_replay_commit(&detail) {
+                return Err(AppError::msg(
+                    "当前提交没有剩余变更（改动可能已包含在上游中）。可以跳过此提交，或中止操作。",
+                ));
+            }
+            Err(e)
+        }
+    }
+}
+
+fn is_empty_replay_commit(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("no changes")
+        || m.contains("nothing to commit")
+        || m.contains("did you forget to use")
 }
 
 fn read_stage_blob(path: &Path, stage: u8, file: &str) -> Option<String> {
@@ -987,21 +1272,62 @@ pub fn mark_resolved(path: &Path, files: &[String]) -> AppResult<()> {
     stage_files(path, files)
 }
 
+fn worktree_has_conflict_markers(repo: &Path, rel: &str) -> bool {
+    let Ok(text) = fs::read_to_string(repo.join(rel)) else {
+        return false;
+    };
+    text.lines().any(|l| l.starts_with("<<<<<<<"))
+}
+
+/// 将已无冲突标记的未合并文件写入 index；仍含标记的文件则报错。
+fn stage_unmerged_without_markers(path: &Path) -> AppResult<()> {
+    let state = repo_op_state(path)?;
+    if state.conflicted_files.is_empty() {
+        return Ok(());
+    }
+    let mut leftover = Vec::new();
+    let mut to_stage = Vec::new();
+    for file in &state.conflicted_files {
+        if worktree_has_conflict_markers(path, file) {
+            leftover.push(file.clone());
+        } else {
+            to_stage.push(file.clone());
+        }
+    }
+    if !to_stage.is_empty() {
+        stage_files(path, &to_stage)?;
+    }
+    if leftover.is_empty() {
+        return Ok(());
+    }
+    let preview: Vec<&str> = leftover.iter().take(3).map(String::as_str).collect();
+    let more = if leftover.len() > 3 {
+        format!(" 等 {} 个", leftover.len())
+    } else {
+        String::new()
+    };
+    Err(AppError::msg(format!(
+        "还有冲突未解决：{}{more}",
+        preview.join("、")
+    )))
+}
+
 pub fn continue_op(path: &Path) -> AppResult<String> {
     let state = repo_op_state(path)?;
     match state.op.as_str() {
         "rebase" => {
-            let out = run_git(path, &["-c", "core.editor=true", "rebase", "--continue"])?;
-            invalidate_status_cache(path);
-            Ok(if out.trim().is_empty() {
-                "rebase continue 完成".into()
-            } else {
-                out
-            })
+            stage_unmerged_without_markers(path)?;
+            sequencer_advance_result(
+                path,
+                "rebase",
+                run_git_no_editor(path, &["rebase", "--continue"]),
+                "rebase continue 完成",
+            )
         }
         "merge" => {
+            stage_unmerged_without_markers(path)?;
             // Empty message keeps the default merge message.
-            let out = run_git(path, &["-c", "core.editor=true", "commit", "--no-edit"])?;
+            let out = run_git_no_editor(path, &["commit", "--no-edit"])?;
             invalidate_status_cache(path);
             Ok(if out.trim().is_empty() {
                 "merge 已完成".into()
@@ -1010,13 +1336,13 @@ pub fn continue_op(path: &Path) -> AppResult<String> {
             })
         }
         "cherry-pick" => {
-            let out = run_git(path, &["-c", "core.editor=true", "cherry-pick", "--continue"])?;
-            invalidate_status_cache(path);
-            Ok(if out.trim().is_empty() {
-                "cherry-pick continue 完成".into()
-            } else {
-                out
-            })
+            stage_unmerged_without_markers(path)?;
+            sequencer_advance_result(
+                path,
+                "cherry-pick",
+                run_git_no_editor(path, &["cherry-pick", "--continue"]),
+                "cherry-pick continue 完成",
+            )
         }
         _ => Err(AppError::msg("当前没有进行中的 rebase/merge/cherry-pick")),
     }
@@ -1043,13 +1369,12 @@ pub fn skip_rebase(path: &Path) -> AppResult<String> {
     if state.op != "rebase" {
         return Err(AppError::msg("仅 rebase 支持 skip"));
     }
-    let out = run_git(path, &["rebase", "--skip"])?;
-    invalidate_status_cache(path);
-    Ok(if out.trim().is_empty() {
-        "已 skip 当前 rebase 提交".into()
-    } else {
-        out
-    })
+    sequencer_advance_result(
+        path,
+        "rebase",
+        run_git_no_editor(path, &["rebase", "--skip"]),
+        "已 skip 当前 rebase 提交",
+    )
 }
 
 pub fn get_diff(
@@ -1612,6 +1937,8 @@ fn remote_tracking_local_name(remote_ref: &str) -> AppResult<&str> {
     Ok(branch)
 }
 
+/// 从所有 remote 获取。`--prune` 只删除远程上已不存在的跟踪引用（`refs/remotes/...`），
+/// 不会删除本地分支，也不会丢掉仍被本地分支引用的提交历史。
 pub fn fetch(path: &Path) -> AppResult<String> {
     run_git_network(path, &["fetch", "--all", "--prune"])
 }
@@ -3228,4 +3555,55 @@ fn format_blame_time(ts: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rebase_done_line_is_message_stop;
+
+    #[test]
+    fn pick_and_edit_are_not_message_stops() {
+        assert!(!rebase_done_line_is_message_stop("pick abc123 subject"));
+        assert!(!rebase_done_line_is_message_stop("p abc123 subject"));
+        assert!(!rebase_done_line_is_message_stop("edit abc123 subject"));
+        assert!(!rebase_done_line_is_message_stop("fixup abc123 subject"));
+    }
+
+    #[test]
+    fn reword_squash_and_fixup_c_are_message_stops() {
+        assert!(rebase_done_line_is_message_stop("reword abc123 subject"));
+        assert!(rebase_done_line_is_message_stop("r abc123 subject"));
+        assert!(rebase_done_line_is_message_stop("squash abc123 subject"));
+        assert!(rebase_done_line_is_message_stop("s abc123 subject"));
+        assert!(rebase_done_line_is_message_stop("fixup -C abc123 subject"));
+        assert!(rebase_done_line_is_message_stop("f -c abc123 subject"));
+    }
+
+    #[test]
+    fn parses_todo_picks_and_skips_exec() {
+        let text = "\
+pick abcdef0 first
+reword 1234567 second
+exec echo hi
+fixup -C 89abcde third
+drop deadbeef gone
+";
+        let picks = super::parse_todo_picks(text);
+        assert_eq!(
+            picks,
+            vec![
+                ("abcdef0".into(), "first".into()),
+                ("1234567".into(), "second".into()),
+                ("89abcde".into(), "third".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_merge_tree_name_only() {
+        let out = "0123456789abcdef0123456789abcdef01234567\nsrc/a.ts\nsrc/b.ts\n";
+        let (tree, files) = super::parse_merge_tree_name_only(out).unwrap();
+        assert_eq!(tree, "0123456789abcdef0123456789abcdef01234567");
+        assert_eq!(files, vec!["src/a.ts", "src/b.ts"]);
+    }
 }

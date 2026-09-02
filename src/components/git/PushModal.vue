@@ -25,6 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   "update:show": [boolean];
   done: [];
+  rejected: [{ error: unknown; options: PushOptions }];
 }>();
 
 const store = useAppStore();
@@ -138,15 +139,8 @@ async function doPush(opts: PushOptions) {
     emit("done");
     close();
   } catch (e) {
-    const err = String(e);
-    message.error(err);
-    if (/non-fast-forward|rejected/i.test(err)) {
-      dialog.warning({
-        title: "推送被拒绝",
-        content: "远程有本地没有的提交。可先拉取 / 获取，或在确认后使用安全强制推送。",
-        positiveText: "知道了",
-      });
-    }
+    emit("rejected", { error: e, options: opts });
+    close();
   } finally {
     loading.value = false;
   }

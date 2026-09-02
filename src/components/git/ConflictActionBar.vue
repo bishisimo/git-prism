@@ -3,7 +3,8 @@ import { computed, ref } from "vue";
 import { NButton, NInput, useDialog, useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import { afterOpAdvance, finishConflictFlow, overviewFromOpState } from "../../utils/conflictFlow";
+import { afterOpAdvance, finishConflictFlow, overviewFromOpState, withConflictScan } from "../../utils/conflictFlow";
+import { rebaseFinishedToast } from "../../utils/pushFailure";
 
 const emit = defineEmits<{
   refreshed: [];
@@ -56,7 +57,7 @@ async function doContinue(msg?: string | null) {
   const project = store.activeProject;
   if (!project || busy.value) return;
   if (unresolved.value > 0) {
-    message.info(`还有 ${unresolved.value} 个冲突文件未标记解决`);
+    message.info(`还有 ${unresolved.value} 个冲突文件未解决`);
     return;
   }
   busy.value = true;
@@ -68,7 +69,7 @@ async function doContinue(msg?: string | null) {
     if (phase === "done") {
       message.success(
         opKind.value === "rebase"
-          ? "变基已完成"
+          ? rebaseFinishedToast(!!store.activeProject?.summary.upstream)
           : opKind.value === "cherry-pick"
             ? "拣选已完成"
             : "操作已完成",
@@ -144,7 +145,7 @@ function skipRebase() {
         await api.skipRebase(project.path);
         const phase = await afterOpAdvance(store);
         if (phase === "done") {
-          message.success("变基已完成");
+          message.success(rebaseFinishedToast(!!store.activeProject?.summary.upstream));
         } else if (phase === "conflict") {
           message.info("已跳过；下一提交仍有冲突");
         } else {
@@ -166,7 +167,7 @@ async function reopenOverview() {
   try {
     const state = await api.repoOpState(project.path);
     const overview = overviewFromOpState(project.path, state);
-    if (overview) store.openConflictOverview(overview);
+    if (overview) store.openConflictOverview(await withConflictScan(project.path, overview));
     else message.info("当前没有待处理的冲突文件");
   } catch (e) {
     message.error(String(e));
@@ -204,8 +205,8 @@ async function reopenOverview() {
         :loading="busy"
         :title="
           unresolved > 0
-            ? `还有 ${unresolved} 个冲突文件未在上方标记解决，无法继续`
-            : '全部冲突文件已标记后，确认继续当前操作'
+            ? `还有 ${unresolved} 个冲突文件未解决，无法继续`
+            : '全部冲突已处理，确认继续当前操作'
         "
         @click="continueOp"
       >

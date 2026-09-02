@@ -146,7 +146,10 @@ const rows = computed((): VirtRow[] => {
           showCheckbox: s.showCheckbox,
           staged: s.staged,
           showDiscard:
-            props.canDiscard && s.key !== "ignored" && s.key !== "conflicts",
+            props.canDiscard &&
+            s.key !== "ignored" &&
+            s.key !== "conflicts" &&
+            s.key !== "resolved",
           height: ROW_H,
         });
       }
@@ -181,7 +184,10 @@ const rows = computed((): VirtRow[] => {
           showCheckbox: s.showCheckbox,
           staged: s.staged,
           showDiscard:
-            props.canDiscard && s.key !== "ignored" && s.key !== "conflicts",
+            props.canDiscard &&
+            s.key !== "ignored" &&
+            s.key !== "conflicts" &&
+            s.key !== "resolved",
           height: ROW_H,
         });
       }
@@ -288,13 +294,15 @@ function canOpenInFiles(f: ChangeFile) {
   return !f.isDir && f.status !== "D";
 }
 
-function statusLetter(f: ChangeFile) {
+function statusLetter(f: ChangeFile, sectionKey: string) {
+  if (sectionKey === "resolved") return "✓";
   if (f.conflicted) return "!";
   if (f.status === "U") return "A";
   return f.status.charAt(0);
 }
 
-function statusClass(f: ChangeFile) {
+function statusClass(f: ChangeFile, sectionKey: string) {
+  if (sectionKey === "resolved") return "resolved";
   if (f.conflicted) return "conflict";
   if (f.status === "U") return "A";
   return f.status.charAt(0);
@@ -443,8 +451,8 @@ function onSectionCheck(sectionKey: string, checked: boolean) {
             <span v-else class="check-spacer" />
             <NIcon class="ico file" :component="DocumentOutline" :size="14" />
             <span class="path" :title="row.file.path">{{ row.name }}</span>
-            <span class="badge" :class="statusClass(row.file)">
-              {{ statusLetter(row.file) }}
+            <span class="badge" :class="statusClass(row.file, row.sectionKey)">
+              {{ statusLetter(row.file, row.sectionKey) }}
             </span>
             <button
               v-if="canOpenInFiles(row.file)"
@@ -730,6 +738,14 @@ function onSectionCheck(sectionKey: string, checked: boolean) {
 
 .section-conflicts .section-name {
   color: var(--danger);
+}
+
+.section-resolved .section-name {
+  color: var(--ok);
+}
+
+.badge.resolved {
+  color: var(--ok);
 }
 
 .row-action {

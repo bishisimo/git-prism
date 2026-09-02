@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { EditorState, Compartment, Prec, EditorSelection, StateField, StateEffect } from "@codemirror/state";
 import {
   EditorView,
@@ -29,7 +29,6 @@ import { languageSupportForPath } from "../../utils/codeMirrorLang";
 import { prismEditorTheme } from "../../utils/codeMirrorTheme";
 import {
   handleClipboardEvent,
-  handleClipboardKey,
   worktreeClipboard,
 } from "../../utils/codeMirrorClipboard";
 import {
@@ -225,21 +224,28 @@ function createState(doc: string) {
   });
 }
 
+/** KeepAlive 停用后不再响应全局 copy/cut/paste。 */
+let pageActive = true;
+
+function isTextField(el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement {
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+}
+
+/** 事件落在本编辑器正文时才拦截；input/textarea 与搜索面板交给页面剪贴板。 */
 function editorOwnsClipboard(target: EventTarget | null): boolean {
-  if (!view) return false;
+  if (!view || !pageActive) return false;
   const active = document.activeElement;
-  if (active instanceof HTMLElement) {
-    const foreign =
-      (active.tagName === "INPUT" ||
-        active.tagName === "TEXTAREA" ||
-        active.isContentEditable) &&
-      !view.dom.contains(active);
-    if (foreign) return false;
-    if (view.dom.contains(active) && active.closest(".cm-panel")) return false;
+  const field = isTextField(target) ? target : isTextField(active) ? active : null;
+  if (field && (!view.dom.contains(field) || field.closest(".cm-panel"))) return false;
+  if (target instanceof Node && view.dom.contains(target)) {
+    if (target instanceof Element && target.closest(".cm-panel")) return false;
+    return true;
   }
-  if (target instanceof Node && view.dom.contains(target)) return true;
-  if (active instanceof Node && view.dom.contains(active)) return true;
-  return view.hasFocus || view.dom.classList.contains("cm-focused");
+  if (active instanceof Node && view.dom.contains(active)) {
+    if (active instanceof Element && active.closest(".cm-panel")) return false;
+    return true;
+  }
+  return false;
 }
 
 function onDocClipboard(e: Event) {
@@ -251,18 +257,9 @@ function onDocClipboard(e: Event) {
   }
 }
 
-function onDocClipKey(e: KeyboardEvent) {
-  if (!view || !editorOwnsClipboard(e.target)) return;
-  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-  const key = e.key.toLowerCase();
-  if (key !== "c" && key !== "x" && key !== "v") return;
-  e.preventDefault();
-  e.stopImmediatePropagation();
-  handleClipboardKey(view, key);
-}
-
 onMounted(() => {
   if (!host.value) return;
+  pageActive = true;
   view = new EditorView({
     parent: host.value,
     state: createState(props.modelValue),
@@ -270,16 +267,24 @@ onMounted(() => {
   document.addEventListener("copy", onDocClipboard, true);
   document.addEventListener("cut", onDocClipboard, true);
   document.addEventListener("paste", onDocClipboard, true);
-  document.addEventListener("keydown", onDocClipKey, true);
   if (!props.readonly) view.focus();
   if (props.jumpLine) scrollToLine(props.jumpLine);
 });
 
+onActivated(() => {
+  pageActive = true;
+  view?.requestMeasure();
+});
+
+onDeactivated(() => {
+  pageActive = false;
+});
+
 onBeforeUnmount(() => {
+  pageActive = false;
   document.removeEventListener("copy", onDocClipboard, true);
   document.removeEventListener("cut", onDocClipboard, true);
   document.removeEventListener("paste", onDocClipboard, true);
-  document.removeEventListener("keydown", onDocClipKey, true);
   onLineSelUp();
   view?.destroy();
   view = null;
@@ -421,9 +426,10 @@ defineExpose({
   z-index: 4000;
   max-width: 360px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--bg-elevated);
   color: var(--text);
+  border: 1px solid var(--border);
   box-shadow: var(--shadow-elevated);
   pointer-events: none;
 }

@@ -5,7 +5,7 @@ import { useAppStore } from "../../stores/app";
 import ChangeBrowser from "./ChangeBrowser.vue";
 import { loadWorkingTreeSession } from "../../utils/changeSession";
 import { api } from "../../api/tauri";
-import { overviewFromOpState } from "../../utils/conflictFlow";
+import { overviewFromOpState, withConflictScan } from "../../utils/conflictFlow";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 
 const store = useAppStore();
@@ -48,7 +48,7 @@ async function reload(opts?: { offerOverview?: boolean }) {
       }
       if (opts?.offerOverview !== false && !store.conflictOverview) {
         store.clearConflictOverviewDeferred();
-        store.openConflictOverview(overview);
+        store.openConflictOverview(await withConflictScan(project.path, overview));
       }
       return;
     }

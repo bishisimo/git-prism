@@ -6,7 +6,8 @@ use crate::models::{
     BlueprintInstantiateResult, BlueprintMemberPreview, BlueprintProjectInput, BranchComparePayload,
     BranchInfo, ChangeFileEntry, ChangesPayload, CherryPickResult, CommitItem, ConflictExplainResult,
     ConflictHunkSuggestion, ConflictStages, FileEntry, GrepPayload, ProjectGitSummary,
-    ProjectRef, PushOptions, RangeFilesPayload, RebaseResult, ReflogEntry, RemoteIdentity,
+    ProjectRef, PushOptions, RangeFilesPayload, RebaseConflictScan, RebaseResult, ReflogEntry,
+    RemoteIdentity,
     RemoteInfo, RepoOpState, TreeNode, WatchRangeSummary, WorktreeFileFingerprint,
     WorktreeFileRead, WorkspaceScan,
 };
@@ -503,6 +504,11 @@ pub fn get_range_file_diff(
 #[tauri::command]
 pub fn repo_op_state(path: String) -> Result<RepoOpState, String> {
     git_ops::repo_op_state(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn scan_op_conflicts(path: String) -> Result<RebaseConflictScan, String> {
+    git_ops::scan_op_conflicts(&path_buf(&path)).map_err(String::from)
 }
 
 #[tauri::command]

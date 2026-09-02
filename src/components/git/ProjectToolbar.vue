@@ -1,22 +1,33 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { NButton, NDropdown, useDialog, useMessage } from "naive-ui";
+import { NButton, NDropdown, useMessage } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import PushModal from "./PushModal.vue";
+import PushRejectedModal from "./PushRejectedModal.vue";
 import RemotesModal from "./RemotesModal.vue";
 import ProjectViewNav from "./ProjectViewNav.vue";
 import type { PushOptions } from "../../types";
 import { presentConflictPause } from "../../utils/conflictFlow";
+import {
+  buildPushPrompt,
+  rebaseFinishedToast,
+  shortErrorLine,
+  type PushPrompt,
+  type PushPromptActionId,
+} from "../../utils/pushFailure";
 
 const store = useAppStore();
 const message = useMessage();
-const dialog = useDialog();
 const loading = ref<string | null>(null);
 const pushShow = ref(false);
 const pushMode = ref<"pick" | "force-with-lease" | "force">("pick");
 const remotesShow = ref(false);
+const rejectionShow = ref(false);
+const rejectionPrompt = ref<PushPrompt | null>(null);
+const rejectionBusy = ref(false);
+const lastPushOpts = ref<PushOptions>({});
 
 const project = computed(() => store.activeProject);
 const summary = computed(() => project.value?.summary);
@@ -108,14 +119,13 @@ async function quickPush() {
   const p = project.value;
   if (!p) return;
   loading.value = "push";
+  const opts: PushOptions = {
+    tags: git.value.pushTagsByDefault,
+  };
   try {
     if (git.value.fetchBeforePush) {
       await api.fetch(p.path);
     }
-
-    const opts: PushOptions = {
-      tags: git.value.pushTagsByDefault,
-    };
 
     if (!hasUpstream.value) {
       const remote = await resolveDefaultRemote(p.path);
@@ -134,22 +144,123 @@ async function quickPush() {
     await store.refreshActiveProject();
     store.bumpRefsRevision();
   } catch (e) {
-    const err = String(e);
-    message.error(err);
-    if (/non-fast-forward|rejected/i.test(err)) {
-      dialog.warning({
-        title: "推送被拒绝",
-        content: "远程有本地没有的提交。可先拉取，或打开推送选项使用安全强制推送。",
-        positiveText: "打开推送选项",
-        negativeText: "关闭",
-        onPositiveClick: () => {
-          pushMode.value = git.value.allowForceWithLease ? "force-with-lease" : "pick";
-          pushShow.value = true;
-        },
-      });
-    }
+    await presentPushFailure(e, opts);
   } finally {
     loading.value = null;
+  }
+}
+
+/** 分类推送失败：能决策的走卡片，其余只 toast 一行。 */
+async function presentPushFailure(error: unknown, opts: PushOptions) {
+  const raw = String(error);
+  lastPushOpts.value = { ...opts };
+  try {
+    await store.refreshActiveProject();
+  } catch {
+    /* 摘要刷新失败仍按已有状态分类 */
+  }
+  const p = store.activeProject;
+  let reflogActions: string[] = [];
+  if (p) {
+    try {
+      const log = await api.listReflog(p.path, 20, "HEAD");
+      reflogActions = log.map((e) => e.action);
+    } catch {
+      reflogActions = [];
+    }
+  }
+  const summary = p?.summary;
+  const prompt = buildPushPrompt({
+    raw,
+    branch: p?.branch ?? null,
+    upstream: summary?.upstream ?? null,
+    ahead: summary?.ahead ?? 0,
+    behind: summary?.behind ?? 0,
+    reflogActions,
+    allowForceWithLease: git.value.allowForceWithLease,
+  });
+  if (!prompt) {
+    message.error(shortErrorLine(raw));
+    return;
+  }
+  pushShow.value = false;
+  rejectionPrompt.value = prompt;
+  rejectionShow.value = true;
+}
+
+async function onRejectionAction(id: PushPromptActionId) {
+  const p = project.value;
+  if (!p || rejectionBusy.value) return;
+  const prompt = rejectionPrompt.value;
+  const opts = lastPushOpts.value;
+
+  if (id === "open-options") {
+    rejectionShow.value = false;
+    pushMode.value =
+      git.value.allowForceWithLease && prompt?.kind !== "protected"
+        ? "force-with-lease"
+        : "pick";
+    pushShow.value = true;
+    return;
+  }
+
+  rejectionBusy.value = true;
+  try {
+    if (id === "fetch-retry") {
+      await api.fetch(p.path);
+      if (git.value.allowForceWithLease) {
+        await api.push(p.path, { ...opts, forceWithLease: true, force: false });
+        message.success("已安全强制推送");
+      } else {
+        message.success("获取完成");
+      }
+      rejectionShow.value = false;
+      await store.refreshActiveProject();
+      store.bumpRefsRevision();
+      return;
+    }
+
+    if (id === "force-with-lease") {
+      await api.fetch(p.path);
+      await api.push(p.path, { ...opts, forceWithLease: true, force: false });
+      message.success("已安全强制推送");
+      rejectionShow.value = false;
+      await store.refreshActiveProject();
+      store.bumpRefsRevision();
+      return;
+    }
+
+    if (id === "pull") {
+      await api.pull(p.path);
+      await api.push(p.path, opts);
+      message.success("拉取并推送完成");
+      rejectionShow.value = false;
+      await store.refreshActiveProject();
+      store.bumpRefsRevision();
+      return;
+    }
+
+    if (id === "rebase-upstream") {
+      const up = store.activeProject?.summary.upstream;
+      if (!up) {
+        message.warning("当前分支没有上游");
+        return;
+      }
+      const result = await api.startRebase(p.path, up);
+      rejectionShow.value = false;
+      if (result.conflict) {
+        message.info("变基暂停，需要处理冲突");
+        await presentConflictPause(store);
+        return;
+      }
+      message.success(result.message || rebaseFinishedToast(true));
+      await store.refreshActiveProject();
+      store.bumpRefsRevision();
+    }
+  } catch (e) {
+    await presentPushFailure(e, opts);
+  } finally {
+    rejectionBusy.value = false;
   }
 }
 
@@ -224,7 +335,17 @@ function onPushMenu(key: string | number) {
     </div>
     <ProjectViewNav />
 
-    <PushModal v-model:show="pushShow" :mode="pushMode" />
+    <PushModal
+      v-model:show="pushShow"
+      :mode="pushMode"
+      @rejected="(p) => presentPushFailure(p.error, p.options)"
+    />
+    <PushRejectedModal
+      v-model:show="rejectionShow"
+      :prompt="rejectionPrompt"
+      :busy="rejectionBusy"
+      @action="onRejectionAction"
+    />
     <RemotesModal v-model:show="remotesShow" />
   </div>
 </template>

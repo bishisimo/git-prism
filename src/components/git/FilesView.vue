@@ -1011,6 +1011,7 @@ watch(
           v-else
           :nodes="nodes"
           :expanded="expanded"
+          :selected-path="previewPath"
           @open="openFile"
           @contextmenu="onFileContext"
         />
@@ -1019,12 +1020,16 @@ watch(
 
     <div class="splitter" title="拖拽调整目录宽度" @mousedown="onTreeResize" />
 
-    <div class="preview">
+    <div class="preview" :class="{ editing: editMode }">
       <div class="preview-head">
-        <span class="path">
-          {{ previewPath || "选择文件预览" }}
-          <span v-if="editDirty" class="dirty-mark">· 未保存</span>
-        </span>
+        <div class="path-block">
+          <span v-if="previewPath" class="path" :title="previewPath">
+            <span v-if="dirOf(previewPath)" class="path-dir">{{ dirOf(previewPath) }}/</span>
+            <span class="path-name">{{ fileName(previewPath) }}</span>
+          </span>
+          <span v-else class="path muted">选择文件预览</span>
+          <span v-if="editMode" class="mode-chip">{{ editDirty ? "未保存" : "编辑中" }}</span>
+        </div>
         <div class="head-actions">
           <template v-if="editMode">
             <NButton
@@ -1060,35 +1065,36 @@ watch(
           >
             <NIcon :component="SearchOutline" :size="14" />
           </NButton>
-          <NButton
-            size="tiny"
-            quaternary
-            :disabled="!previewPath || editMode"
-            :type="historyOpen ? 'primary' : 'default'"
-            :title="
-              lineSelRange
-                ? `选区历史 L${lineSelRange.start}–L${lineSelRange.end}`
-                : '文件历史'
-            "
-            @click="toggleHistory"
-          >
-            <NIcon :component="TimeOutline" :size="14" />
-            <span class="hist-btn-label">
-              {{
+          <template v-if="!editMode">
+            <NButton
+              size="tiny"
+              quaternary
+              :disabled="!previewPath"
+              :type="historyOpen ? 'primary' : 'default'"
+              :title="
                 lineSelRange
-                  ? `History L${lineSelRange.start}–${lineSelRange.end}`
-                  : "History"
-              }}
-            </span>
-          </NButton>
-          <span class="blame-label">Blame</span>
-          <NSpin v-if="blameLoading" :size="14" stroke="var(--text-faint)" />
-          <NSwitch
-            size="small"
-            :value="blameOn"
-            :disabled="!previewPath || editMode"
-            @update:value="onBlameToggle"
-          />
+                  ? `选区历史 L${lineSelRange.start}–L${lineSelRange.end}`
+                  : '文件历史'
+              "
+              @click="toggleHistory"
+            >
+              <NIcon :component="TimeOutline" :size="14" />
+              <span class="hist-btn-label">历史</span>
+              <span v-if="lineSelRange" class="range-badge">
+                L{{ lineSelRange.start }}–{{ lineSelRange.end }}
+              </span>
+            </NButton>
+            <div class="blame-ctrl">
+              <span>Blame</span>
+              <NSpin v-if="blameLoading" :size="12" stroke="var(--text-faint)" />
+              <NSwitch
+                size="small"
+                :value="blameOn"
+                :disabled="!previewPath"
+                @update:value="onBlameToggle"
+              />
+            </div>
+          </template>
         </div>
       </div>
 
@@ -1115,7 +1121,10 @@ watch(
           @close="closeHistory"
         />
         <div v-else class="code-spin">
-          <div v-if="!previewPath" class="empty">选择文件查看内容</div>
+          <div v-if="!previewPath" class="empty">
+            <div class="empty-title">未选择文件</div>
+            <div class="empty-hint">在左侧打开文件，或 ⌘P 按名称搜索</div>
+          </div>
           <WorktreeCodeEditor
             v-else
             ref="codeEditor"
@@ -1193,6 +1202,7 @@ watch(
   padding: 3px 10px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
 
 .mode-tab:hover {
@@ -1271,6 +1281,7 @@ watch(
   border-radius: var(--radius);
   cursor: pointer;
   color: var(--text);
+  transition: background 0.12s ease;
 }
 
 .hit:hover {
@@ -1278,7 +1289,7 @@ watch(
 }
 
 .hit.active {
-  background: color-mix(in srgb, var(--accent, #3d7ea6) 14%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .hit-name {
@@ -1347,14 +1358,26 @@ watch(
 
 .splitter {
   cursor: col-resize;
-  background: var(--splitter);
+  background: transparent;
   position: relative;
   z-index: 2;
-  transition: background 0.12s ease;
 }
 
-.splitter:hover,
-.splitter:active {
+.splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--border);
+  transition: background 0.12s ease, width 0.12s ease;
+}
+
+.splitter:hover::after,
+.splitter:active::after {
+  width: 2px;
   background: var(--splitter-active);
 }
 
@@ -1368,7 +1391,7 @@ watch(
 }
 
 .preview-head {
-  padding: 8px 14px;
+  padding: 7px 12px 7px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
   display: flex;
@@ -1377,21 +1400,46 @@ watch(
   flex-shrink: 0;
 }
 
+.preview.editing .preview-head {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.path-block {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
 .path {
   font-family: var(--mono);
   font-size: 12px;
-  color: var(--text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
   min-width: 0;
 }
 
-.dirty-mark {
-  color: var(--warn);
-  font-family: var(--sans, inherit);
-  margin-left: 4px;
+.path.muted,
+.path-dir {
+  color: var(--text-faint);
+}
+
+.path-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.mode-chip {
+  flex-shrink: 0;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
 }
 
 .stale-banner {
@@ -1415,18 +1463,36 @@ watch(
 .head-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
-}
-
-.blame-label {
-  font-size: 12px;
-  color: var(--text-dim);
 }
 
 .hist-btn-label {
   margin-left: 4px;
   font-size: 12px;
+}
+
+.range-badge {
+  margin-left: 4px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+}
+
+.blame-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-dim);
+  user-select: none;
 }
 
 .preview-body {
@@ -1447,8 +1513,24 @@ watch(
 }
 
 .empty {
-  padding: 40px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 40px 24px;
   text-align: center;
+}
+
+.empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.empty-hint {
+  font-size: 12px;
   color: var(--text-faint);
 }
 </style>

@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { NIcon } from "naive-ui";
-import { DocumentOutline, FolderOutline } from "@vicons/ionicons5";
+import {
+  ChevronForwardOutline,
+  DocumentOutline,
+  FolderOutline,
+} from "@vicons/ionicons5";
 import type { TreeNode } from "../../types";
 import ProjectFileTree from "./ProjectFileTree.vue";
 
@@ -8,9 +12,10 @@ withDefaults(
   defineProps<{
     nodes: TreeNode[];
     expanded: Record<string, TreeNode[]>;
+    selectedPath?: string | null;
     depth?: number;
   }>(),
-  { depth: 0 },
+  { depth: 0, selectedPath: null },
 );
 
 const emit = defineEmits<{
@@ -25,10 +30,18 @@ const emit = defineEmits<{
       <button
         type="button"
         class="node"
+        :class="{ selected: !node.isDir && selectedPath === node.path }"
         @click="emit('open', node)"
         @contextmenu.prevent="emit('contextmenu', { event: $event, node })"
       >
-        <span class="twist">{{ node.isDir ? (expanded[node.path] ? "▾" : "▸") : "" }}</span>
+        <NIcon
+          v-if="node.isDir"
+          class="twist"
+          :class="{ open: !!expanded[node.path] }"
+          :component="ChevronForwardOutline"
+          :size="12"
+        />
+        <span v-else class="twist" />
         <NIcon
           class="ico"
           :class="node.isDir ? 'folder' : 'file'"
@@ -42,6 +55,7 @@ const emit = defineEmits<{
         <ProjectFileTree
           :nodes="expanded[node.path]!"
           :expanded="expanded"
+          :selected-path="selectedPath"
           :depth="depth + 1"
           @open="emit('open', $event)"
           @contextmenu="emit('contextmenu', $event)"
@@ -70,17 +84,39 @@ const emit = defineEmits<{
   cursor: pointer;
   font-size: 13px;
   color: var(--text);
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .node:hover {
   background: var(--bg-hover);
 }
 
+.node.selected {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-deep);
+}
+
+.node.selected:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.node.selected .ico.file {
+  color: var(--accent);
+}
+
 .twist {
   color: var(--text-faint);
-  font-size: 11px;
   width: 12px;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+
+.twist.open {
+  transform: rotate(90deg);
 }
 
 .ico {

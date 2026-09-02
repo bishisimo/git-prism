@@ -47,11 +47,9 @@ const viewComp = computed(() => VIEW_COMPONENTS[view.value] ?? ProjectOverviewVi
     <template v-else-if="store.activeProject">
       <ProjectToolbar />
       <div class="view-stage">
-        <Transition name="view-pane" mode="out-in">
-          <KeepAlive :max="5">
-            <component :is="viewComp" :key="view" />
-          </KeepAlive>
-        </Transition>
+        <KeepAlive :max="5">
+          <component :is="viewComp" :key="view" />
+        </KeepAlive>
       </div>
     </template>
     <div v-else class="pick">
@@ -90,23 +88,6 @@ const viewComp = computed(() => VIEW_COMPONENTS[view.value] ?? ProjectOverviewVi
   min-height: 0;
   min-width: 0;
   height: 100%;
-}
-
-.view-pane-enter-active,
-.view-pane-leave-active {
-  transition: opacity 140ms ease;
-}
-
-.view-pane-enter-from,
-.view-pane-leave-to {
-  opacity: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .view-pane-enter-active,
-  .view-pane-leave-active {
-    transition: none;
-  }
 }
 
 .pick {

@@ -181,6 +181,25 @@ pub struct RepoOpState {
     pub stop_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RebaseTodoItem {
+    pub hash: String,
+    pub subject: String,
+    /// 该提交的冲突路径。
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// 是否为当前停住、正在处理的提交。
+    #[serde(default)]
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RebaseConflictScan {
+    pub commits: Vec<RebaseTodoItem>,
+}
+
 /// Result of starting `git rebase`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

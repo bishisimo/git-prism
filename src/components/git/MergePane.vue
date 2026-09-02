@@ -129,16 +129,9 @@ const fileResolved = computed(() => {
   return false;
 });
 
-/**
- * 可点「标记已解决」：无冲突标记，且尚未在仓库中标记。
- * 与是否点过「用当前/基线」无关——手改清掉标记后同样可点。
- */
-const canMarkResolved = computed(
-  () =>
-    !!props.file &&
-    !fileResolved.value &&
-    conflictMarkerCount.value === 0 &&
-    !busy.value,
+/** 当前文件冲突块已全部处理完（可停留对照，底栏继续）。 */
+const fileFullyHandled = computed(
+  () => !!props.file && (fileResolved.value || conflictMarkerCount.value === 0),
 );
 
 const leftAnnotated = computed(() =>
@@ -369,7 +362,7 @@ function undoResolved(id: string) {
   });
 }
 
-/** 在已采用壳上改用另一侧（仍不 git add）。 */
+/** 在已采用壳上改用另一侧。 */
 function switchResolved(id: string, which: "left" | "right") {
   const parts = [...midParts.value];
   const pi = parts.findIndex((p) => p.kind === "resolved" && p.id === id);
@@ -463,6 +456,45 @@ async function persist(content: string, stage: boolean) {
   externalStale.value = false;
 }
 
+/** 无冲突标记则 git add 并刷新列表；撤销出标记时把该文件重新标为未解决。 */
+async function persistAndSync(content: string) {
+  const hasMarkers = countConflictHunks(content) > 0;
+  const wasResolved = fileResolved.value;
+  await persist(content, !hasMarkers);
+  if (!hasMarkers && !wasResolved) {
+    await refreshSessionKeepingFile();
+  } else if (hasMarkers && wasResolved && props.file) {
+    markSessionFileConflicted(props.file, true);
+  }
+}
+
+async function refreshSessionKeepingFile() {
+  const path = props.file;
+  if (!path) return;
+  const staged = store.changeSession?.selectedStaged ?? null;
+  await loadWorkingTreeSession(store);
+  await store.refreshActiveProject();
+  store.selectChangeFile(path, staged);
+  if (store.changeBrowserMode !== "focus") {
+    store.setChangeBrowserMode("focus");
+  }
+  emit("resolved");
+}
+
+function markSessionFileConflicted(path: string, conflicted: boolean) {
+  const s = store.changeSession;
+  if (!s) return;
+  s.files = s.files.map((f) =>
+    f.path === path
+      ? { ...f, conflicted, section: conflicted ? "conflicts" : "resolved" }
+      : f,
+  );
+  s.meta = {
+    ...s.meta,
+    conflictCount: s.files.filter((f) => f.conflicted).length,
+  };
+}
+
 async function checkWorktreeFreshness() {
   const project = store.activeProject;
   const file = props.file;
@@ -509,8 +541,8 @@ async function reloadWorktreeDiscardingLocal() {
 }
 
 /**
- * 写入合并结果内容（采用某一侧 / 草案），绝不 git add。
- * 默认停在刚改块，不滚到下一冲突、不刷新列表（避免跳顶）。
+ * 写入合并结果。无冲突标记时 git add，便于底栏继续；有标记则只落盘。
+ * 默认停在刚改块，不滚到下一冲突。
  */
 async function applyDraft(
   next: string,
@@ -524,8 +556,17 @@ async function applyDraft(
   if (!props.file || busy.value) return;
   busy.value = true;
   try {
-    await persist(next, false);
-    message.success(note);
+    const wasResolved = fileResolved.value;
+    await persistAndSync(next);
+    const handled = countConflictHunks(next) === 0;
+    const leftover =
+      store.changeSession?.files.filter((f) => f.conflicted).length ?? 0;
+    let toast = note;
+    if (handled && !wasResolved) {
+      toast =
+        leftover > 0 ? `${note} · 本文件已处理` : `${note} · 可在底栏继续`;
+    }
+    message.success(toast);
     if (opts?.conflictIndex != null) {
       activeConflictIndex.value = opts.conflictIndex;
     } else if (remaining.value > 0) {
@@ -618,62 +659,15 @@ async function saveManual() {
   if (!props.file || busy.value) return;
   busy.value = true;
   try {
-    // 手改只落盘，不 git add
-    await persist(resultDraft.value, false);
+    await persistAndSync(resultDraft.value);
     rebuildPartsFromDraft(resultDraft.value);
     const left = countConflictHunks(resultDraft.value);
     message.success(
       left === 0
-        ? "已保存结果 · 无冲突标记，可标记已解决"
-        : `已保存结果 · 仍有 ${left} 处冲突标记，无法标记已解决`,
+        ? "已保存结果 · 可在底栏继续"
+        : `已保存结果 · 仍有 ${left} 处冲突标记`,
     );
     editMode.value = false;
-  } catch (e) {
-    if (isFileStaleError(e)) {
-      externalStale.value = true;
-      message.error(fileStaleMessage(e));
-    } else {
-      message.error(String(e));
-    }
-  } finally {
-    busy.value = false;
-  }
-}
-
-/** 唯一确认出口：检查无冲突标记后 git add。 */
-async function markResolved() {
-  const project = store.activeProject;
-  if (!project || !props.file || busy.value) return;
-  if (editMode.value) {
-    message.warning("请先保存或退出编辑，再标记已解决");
-    return;
-  }
-  if (externalStale.value) {
-    message.warning("文件已被外部修改，请重新加载后再标记已解决");
-    return;
-  }
-  const markers = countConflictHunks(workingText.value);
-  if (markers > 0) {
-    message.warning(`仍有 ${markers} 处冲突标记，无法标记已解决`);
-    return;
-  }
-  if (fileResolved.value) {
-    message.info("该文件已标记解决");
-    return;
-  }
-  busy.value = true;
-  try {
-    await persist(workingText.value, true);
-    const path = props.file;
-    const staged = store.changeSession?.selectedStaged ?? null;
-    await loadWorkingTreeSession(store);
-    await store.refreshActiveProject();
-    store.selectChangeFile(path, staged);
-    if (store.changeBrowserMode !== "focus") {
-      store.setChangeBrowserMode("focus");
-    }
-    message.success("已标记解决 · 可继续 review，然后在底栏继续操作");
-    emit("resolved");
   } catch (e) {
     if (isFileStaleError(e)) {
       externalStale.value = true;
@@ -1030,15 +1024,9 @@ defineExpose({ goConflict });
         <span
           v-else
           class="remain"
-          :class="{ done: fileResolved || conflictMarkerCount === 0 }"
+          :class="{ done: fileFullyHandled }"
         >
-          {{
-            fileResolved
-              ? "已标记解决"
-              : conflictMarkerCount === 0
-                ? "无冲突标记"
-                : `冲突标记 ${conflictMarkerCount}`
-          }}
+          {{ fileFullyHandled ? "已处理" : `冲突标记 ${conflictMarkerCount}` }}
         </span>
         <NButton
           v-if="editMode || dirty"
@@ -1050,38 +1038,14 @@ defineExpose({ goConflict });
         >
           保存结果
         </NButton>
-        <NButton
-          size="tiny"
-          type="primary"
-          :loading="busy"
-          :disabled="!canMarkResolved || editMode || externalStale"
-          :title="
-            externalStale
-              ? '文件已被外部修改，请重新加载'
-              : fileResolved
-                ? '已标记解决'
-                : conflictMarkerCount > 0
-                  ? `仍有 ${conflictMarkerCount} 处冲突标记`
-                  : editMode
-                    ? '请先保存或退出编辑'
-                    : '将当前结果 git add，标记为已解决'
-          "
-          @click="markResolved"
-        >
-          {{ fileResolved ? "已标记解决" : "标记已解决" }}
-        </NButton>
       </div>
     </div>
 
     <div
-      v-if="!!file && (conflictMarkerCount === 0 || fileResolved)"
+      v-if="!!file && fileFullyHandled"
       class="review-banner"
     >
-      {{
-        fileResolved
-          ? "已标记解决。可继续对照左右侧；然后在底栏继续操作。"
-          : "无冲突标记。刚采用的段落仍保留在中栏，可撤销或改用另一侧；确认后请点「标记已解决」。"
-      }}
+      冲突已处理。可继续对照左右侧或改结果，确认后在底栏继续。
     </div>
 
     <NSpin :show="loading" class="body">

@@ -108,6 +108,7 @@ export interface ChangeCapabilities {
 
 export type ChangeFileSection =
   | "conflicts"
+  | "resolved"
   | "staged"
   | "unstaged"
   | "untracked"
@@ -175,6 +176,17 @@ export interface RepoOpState {
   stopReason?: string | null;
 }
 
+export interface RebaseTodoItem {
+  hash: string;
+  subject: string;
+  files: string[];
+  current: boolean;
+}
+
+export interface RebaseConflictScan {
+  commits: RebaseTodoItem[];
+}
+
 /** 冲突概览弹层（变基/合并暂停，非报错）。 */
 export interface ConflictOverviewState {
   projectPath: string;
@@ -185,6 +197,8 @@ export interface ConflictOverviewState {
   currentHash?: string;
   currentSubject?: string;
   conflictedFiles: string[];
+  /** 按提交分组的冲突文件；当前停住的标 current。 */
+  commits?: RebaseTodoItem[];
 }
 
 export interface RebaseResult {

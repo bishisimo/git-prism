@@ -53,14 +53,25 @@ const direction = computed(() => {
   return "";
 });
 
-const commitLine = computed(() => {
+const progress = computed(() => overview.value?.stepLabel ?? "");
+
+const commitGroups = computed(() => {
   const o = overview.value;
-  if (!o?.currentHash && !o?.currentSubject) return "";
-  if (o.currentHash && o.currentSubject) return `${o.currentHash} · ${o.currentSubject}`;
-  return o.currentHash || o.currentSubject || "";
+  if (!o) return [];
+  if (o.commits?.length) return o.commits;
+  return [
+    {
+      hash: o.currentHash ?? "",
+      subject: o.currentSubject ?? "",
+      files: o.conflictedFiles,
+      current: true,
+    },
+  ];
 });
 
-const progress = computed(() => overview.value?.stepLabel ?? "");
+const totalConflictFiles = computed(() =>
+  commitGroups.value.reduce((n, c) => n + c.files.length, 0),
+);
 
 async function startResolve(file?: string) {
   busy.value = true;
@@ -113,7 +124,7 @@ function abortOp() {
     :title="title"
     :bordered="false"
     :mask-closable="true"
-    style="width: min(520px, 92vw)"
+    style="width: min(560px, 92vw)"
     class="conflict-overview-modal"
     @update:show="onUpdateShow"
   >
@@ -123,20 +134,30 @@ function abortOp() {
         <span v-if="progress" class="prog">{{ progress }}</span>
       </div>
 
-      <div v-if="commitLine" class="commit">
-        <div class="label">正在应用的提交</div>
-        <div class="value">{{ commitLine }}</div>
-      </div>
-
       <div class="files">
-        <div class="label">冲突文件 · {{ overview.conflictedFiles.length }}</div>
-        <ul>
-          <li v-for="f in overview.conflictedFiles" :key="f">
-            <button type="button" class="file" :disabled="busy" @click="startResolve(f)">
-              {{ f }}
-            </button>
-          </li>
-        </ul>
+        <div class="label">
+          冲突 · {{ commitGroups.length }} 个提交 · {{ totalConflictFiles }} 个文件
+        </div>
+        <div v-for="c in commitGroups" :key="c.hash + c.subject" class="commit-group">
+          <div class="commit-head">
+            <span v-if="c.hash" class="hash">{{ c.hash }}</span>
+            <span class="subj">{{ c.subject || "提交" }}</span>
+            <span v-if="c.current" class="now">当前</span>
+          </div>
+          <ul>
+            <li v-for="f in c.files" :key="f">
+              <button
+                type="button"
+                class="file"
+                :disabled="busy || !c.current"
+                :title="c.current ? '开始解决此文件' : '需先处理当前提交'"
+                @click="startResolve(f)"
+              >
+                {{ f }}
+              </button>
+            </li>
+          </ul>
+        </div>
       </div>
     </div>
 
@@ -184,21 +205,51 @@ function abortOp() {
   color: var(--warn);
 }
 
-.commit .label,
 .files .label {
   font-size: 11px;
   font-weight: 650;
   color: var(--text-faint);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
-.commit .value {
+.commit-group + .commit-group {
+  margin-top: 10px;
+}
+
+.commit-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 2px 6px;
+  font-size: 12px;
+}
+
+.hash {
   font-family: var(--mono);
-  font-size: 13px;
-  font-weight: 550;
+  color: var(--accent-deep);
+  flex-shrink: 0;
+}
+
+.subj {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text);
+  font-weight: 550;
+}
+
+.now {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  padding: 1px 6px;
+  border-radius: 4px;
 }
 
 .files ul {
@@ -208,7 +259,10 @@ function abortOp() {
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
-  max-height: 220px;
+}
+
+.files {
+  max-height: 360px;
   overflow-y: auto;
 }
 
@@ -231,6 +285,12 @@ function abortOp() {
 
 .file:hover:not(:disabled) {
   background: var(--accent-soft);
+}
+
+.file:disabled {
+  color: var(--text-dim);
+  cursor: default;
+  opacity: 0.85;
 }
 
 .footer {

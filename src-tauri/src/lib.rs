@@ -8,10 +8,15 @@ mod models;
 mod settings;
 mod workspace;
 
-use tauri::menu::{MenuBuilder, SubmenuBuilder};
+use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::Emitter;
 
 /// macOS 上 ⌘C/⌘V/⌘X 由原生 Edit 菜单派发到 webview；没有这些项则编辑器无法复制粘贴。
+/// 预定义 Select All 会选中整页，改成自定义项交给前端对当前文本框做全选。
 fn install_app_menu(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let select_all = MenuItemBuilder::with_id("edit_select_all", "Select All")
+        .accelerator("CmdOrCtrl+A")
+        .build(app)?;
     let edit = SubmenuBuilder::new(app, "Edit")
         .undo()
         .redo()
@@ -19,7 +24,7 @@ fn install_app_menu(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
         .cut()
         .copy()
         .paste()
-        .select_all()
+        .item(&select_all)
         .build()?;
 
     #[cfg(target_os = "macos")]
@@ -63,6 +68,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .on_menu_event(|app, event| {
+            if event.id() == "edit_select_all" {
+                let _ = app.emit("menu-edit-select-all", ());
+            }
+        })
         .setup(|app| {
             install_app_menu(app)?;
             Ok(())
@@ -119,6 +129,7 @@ pub fn run() {
             commands::list_range_commits,
             commands::get_range_file_diff,
             commands::repo_op_state,
+            commands::scan_op_conflicts,
             commands::read_conflict_stages,
             commands::mark_resolved,
             commands::continue_op,

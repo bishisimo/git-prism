@@ -102,6 +102,39 @@ function mapWorkingFiles(
   return out;
 }
 
+/**
+ * 冲突解决会话的文件列表：只含本步未解决冲突，以及本步内已处理、仍需对照的文件。
+ * 不带入工作区里其它暂存 / 未跟踪 / 忽略项。
+ */
+export function conflictSessionFiles(
+  all: ChangeFileEntry[],
+  prev: { source: ChangeSource; files: ChangeFileEntry[] } | null,
+  step: { currentHash?: string | null; stepLabel?: string | null },
+): ChangeFileEntry[] {
+  const live = all
+    .filter((f) => f.conflicted)
+    .map((f) => ({ ...f, section: "conflicts" as const }));
+  const livePaths = new Set(live.map((f) => f.path));
+
+  const sameStep =
+    prev?.source.kind === "conflict" &&
+    (prev.source.currentHash ?? "") === (step.currentHash ?? "") &&
+    (prev.source.stepLabel ?? "") === (step.stepLabel ?? "");
+  if (!sameStep) return live;
+
+  const kept: ChangeFileEntry[] = [];
+  for (const f of prev.files) {
+    if (livePaths.has(f.path)) continue;
+    kept.push({
+      ...f,
+      conflicted: false,
+      staged: true,
+      section: "resolved",
+    });
+  }
+  return [...live, ...kept];
+}
+
 /** 加载工作区（或冲突态）到 ChangeSession。 */
 export async function loadWorkingTreeSession(
   store: AppStore,
@@ -117,8 +150,8 @@ export async function loadWorkingTreeSession(
     api.repoOpState(project.path),
   ]);
 
-  const files = mapWorkingFiles(payload.files, payload.ignored ?? []);
-  const conflictCount = files.filter((f) => f.conflicted).length;
+  const allFiles = mapWorkingFiles(payload.files, payload.ignored ?? []);
+  const conflictCount = allFiles.filter((f) => f.conflicted).length;
 
   if (op.op !== "none") {
     const source: ChangeSource = {
@@ -131,6 +164,10 @@ export async function loadWorkingTreeSession(
       currentSubject: op.currentSubject ?? undefined,
       stopReason: op.stopReason ?? undefined,
     };
+    const files = conflictSessionFiles(allFiles, store.changeSession, {
+      currentHash: op.currentHash,
+      stepLabel: op.stepLabel,
+    });
     const meta: ChangeSessionMeta = {
       title: opSessionTitle(source),
       subtitle: opSessionSubtitle(source, conflictCount),
@@ -151,10 +188,10 @@ export async function loadWorkingTreeSession(
     subtitle:
       conflictCount > 0
         ? `${conflictCount} 个冲突`
-        : `${files.filter((f) => f.section !== "ignored").length} 个变更`,
+        : `${allFiles.filter((f) => f.section !== "ignored").length} 个变更`,
     conflictCount,
   };
-  store.openChangeSession({ kind: "workingTree" }, meta, files, {
+  store.openChangeSession({ kind: "workingTree" }, meta, allFiles, {
     mode: store.changeBrowserMode === "focus" ? "focus" : "embedded",
     selectedPath: store.changeSession?.selectedPath,
     selectedStaged: store.changeSession?.selectedStaged,
