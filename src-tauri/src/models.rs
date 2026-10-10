@@ -31,6 +31,26 @@ pub struct ProjectRef {
     pub remote_label: Option<String>,
 }
 
+/// `git worktree list --porcelain` 中的一棵工作树。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeInfo {
+    pub path: String,
+    /// HEAD OID；无法解析时为空。
+    #[serde(default)]
+    pub head: String,
+    /// 检出的本地分支短名；detached 时为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub is_main: bool,
+    /// 是否为调用方传入的当前项目路径。
+    pub is_current: bool,
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_reason: Option<String>,
+    pub prunable: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectGitSummary {
@@ -87,6 +107,9 @@ pub struct CheckoutRisk {
     pub dirty: bool,
     /// 切换到目标分支时会被覆盖、因而有丢失风险的路径。
     pub overwrite_files: Vec<String>,
+    /// 目标本地分支已在另一 worktree 检出时的路径。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occupied_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -256,6 +279,9 @@ pub struct BranchInfo {
     /// 相对 upstream 待拉取提交数；无 upstream 时为 0。
     #[serde(default)]
     pub behind: u32,
+    /// 该本地分支被哪棵 worktree 检出；远程分支为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_out_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

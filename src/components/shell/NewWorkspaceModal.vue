@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { NButton, NInput, NModal, useMessage } from "naive-ui";
+import { NButton, NInput, NModal } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -21,7 +22,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 
 const parentDir = ref("");
 const name = ref("");

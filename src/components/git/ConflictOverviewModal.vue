@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { NButton, NModal, useDialog, useMessage } from "naive-ui";
+import { NButton, NModal, useDialog } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import {
@@ -11,7 +12,7 @@ import {
 } from "../../utils/conflictFlow";
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const dialog = useDialog();
 const busy = ref(false);
 

@@ -9,7 +9,6 @@ import {
   NRadioGroup,
   NSwitch,
   useDialog,
-  useMessage,
 } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
 import {
@@ -39,7 +38,10 @@ import {
   returnToRangeSession,
 } from "../../utils/changeSession";
 import { deferConflictResolve } from "../../utils/conflictFlow";
+import { useNotify } from "../../composables/useNotify";
+import ErrorBell from "../shell/ErrorBell.vue";
 import type { CommitItem } from "../../types";
+import { deleteUntrackedCopy, discardChangesCopy } from "../../utils/changeActions";
 
 /** 右键菜单项语义色：图标必用，高频操作可同时着色文案。 */
 type MenuTone = "accent" | "info" | "ok" | "warn" | "danger" | "dim" | "faint";
@@ -102,7 +104,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const dialog = useDialog();
 
 const { width: listWidth, onHandleDown: onListResize } = useDragWidth(320, {
@@ -187,7 +189,7 @@ type MenuSection = "staged" | "unstaged" | "untracked" | "ignored";
 
 type MenuTarget = {
   section: MenuSection;
-  kind: "file" | "dir";
+  kind: "file" | "dir" | "section";
   path: string;
   files: ChangeFile[];
   isDir: boolean;
@@ -444,15 +446,29 @@ async function applyStage(list: Array<{ path: string }>, stage: boolean) {
   }
 }
 
-function discardFiles(list: Array<{ path: string; staged?: boolean }>, label: string) {
+function actionScope(kind: MenuTarget["kind"]): "file" | "dir" | "section" {
+  if (kind === "section") return "section";
+  if (kind === "dir") return "dir";
+  return "file";
+}
+
+function isUntrackedList(list: Array<{ status?: string }>) {
+  return list.length > 0 && list.every((f) => f.status === "U");
+}
+
+function discardFiles(
+  list: Array<{ path: string; staged?: boolean; status?: string }>,
+  label: string,
+  scope: "file" | "dir" | "section" = list.length === 1 ? "file" : "dir",
+) {
   if (!list.length || !caps.value?.canDiscard) return;
+  const copy = isUntrackedList(list)
+    ? deleteUntrackedCopy(scope, label, list.length)
+    : discardChangesCopy(scope, label, list.length);
   dialog.warning({
-    title: "丢弃更改",
-    content:
-      list.length === 1
-        ? `确定丢弃 ${label} 的本地修改？此操作不可撤销。`
-        : `确定丢弃 ${label} 下 ${list.length} 个文件的本地修改？此操作不可撤销。`,
-    positiveText: "丢弃",
+    title: copy.title,
+    content: copy.content,
+    positiveText: copy.positiveText,
     negativeText: "取消",
     onPositiveClick: async () => {
       const project = store.activeProject;
@@ -490,15 +506,16 @@ const menuOptions = computed<DropdownOption[]>(() => {
   const t = menuTarget.value;
   if (!t) return [];
   const opts: DropdownOption[] = [];
-  const isDir = t.kind === "dir" || t.isDir;
-  const emptyDir = isDir && t.files.length === 0;
+  const isSection = t.kind === "section";
+  const isDir = t.kind === "dir" || (!isSection && t.isDir);
+  const emptyDir = (isDir || isSection) && t.files.length === 0;
 
   // 高频同步操作优先：暂存 / 取消暂存 → 丢弃 / 忽略 → 删除
   if (t.section === "untracked") {
     if (caps.value?.canStage) {
       opts.push(
         menuItem({
-          label: isDir ? "暂存全部" : "暂存",
+          label: isSection ? "暂存全部未跟踪" : isDir ? "暂存全部" : "暂存",
           key: "stage",
           icon: AddOutline,
           tone: "ok",
@@ -507,19 +524,37 @@ const menuOptions = computed<DropdownOption[]>(() => {
         }),
       );
     }
-    opts.push(
-      menuItem({
-        label: isDir ? "添加到 .gitignore（目录）" : "添加到 .gitignore",
-        key: "gitignore",
-        icon: EyeOffOutline,
-        tone: "dim",
-      }),
-    );
+    if (!isSection) {
+      opts.push(
+        menuItem({
+          label: isDir ? "添加到 .gitignore（目录）" : "添加到 .gitignore",
+          key: "gitignore",
+          icon: EyeOffOutline,
+          tone: "dim",
+        }),
+      );
+    }
+    if (caps.value?.canDiscard) {
+      opts.push(
+        menuItem({
+          label: isSection
+            ? "删除全部未跟踪文件"
+            : isDir
+              ? "删除该目录下的未跟踪文件"
+              : "删除未跟踪文件",
+          key: "discard",
+          icon: TrashOutline,
+          tone: "danger",
+          colorLabel: true,
+          disabled: emptyDir,
+        }),
+      );
+    }
   } else if (t.section === "unstaged") {
     if (caps.value?.canStage) {
       opts.push(
         menuItem({
-          label: isDir ? "暂存全部" : "暂存",
+          label: isSection ? "暂存全部未暂存" : isDir ? "暂存全部" : "暂存",
           key: "stage",
           icon: AddOutline,
           tone: "ok",
@@ -531,7 +566,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
     if (caps.value?.canDiscard) {
       opts.push(
         menuItem({
-          label: isDir ? "丢弃全部" : "丢弃更改",
+          label: isSection ? "丢弃全部未暂存" : isDir ? "丢弃全部" : "丢弃更改",
           key: "discard",
           icon: ArrowUndoOutline,
           tone: "warn",
@@ -544,7 +579,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
     if (caps.value?.canStage) {
       opts.push(
         menuItem({
-          label: isDir ? "取消暂存全部" : "取消暂存",
+          label: isSection ? "取消暂存全部" : isDir ? "取消暂存全部" : "取消暂存",
           key: "unstage",
           icon: RemoveOutline,
           tone: "warn",
@@ -554,6 +589,8 @@ const menuOptions = computed<DropdownOption[]>(() => {
       );
     }
   }
+
+  if (isSection) return opts;
 
   if (opts.length) {
     opts.push({ type: "divider", key: "d-path" });
@@ -584,16 +621,18 @@ const menuOptions = computed<DropdownOption[]>(() => {
       tone: "dim",
     }),
   );
-  opts.push({ type: "divider", key: "d-del" });
-  opts.push(
-    menuItem({
-      label: isDir ? "删除文件夹" : "删除文件",
-      key: "delete",
-      icon: TrashOutline,
-      tone: "danger",
-      colorLabel: true,
-    }),
-  );
+  if (t.section !== "untracked") {
+    opts.push({ type: "divider", key: "d-del" });
+    opts.push(
+      menuItem({
+        label: isDir ? "删除文件夹（含已跟踪文件）" : "删除文件",
+        key: "delete",
+        icon: TrashOutline,
+        tone: "danger",
+        colorLabel: true,
+      }),
+    );
+  }
   return opts;
 });
 
@@ -643,7 +682,9 @@ function deletePathsConfirm(t: MenuTarget) {
 
   dialog.error({
     title: isDir ? "删除文件夹" : "删除文件",
-    content: `确定删除 ${label}？此操作不可撤销。`,
+    content: isDir
+      ? `确定从磁盘删除 ${label}？这会移除该路径下的已跟踪与未跟踪文件，不只是变更列表里看到的那些。此操作不可撤销。`
+      : `确定删除 ${label}？此操作不可撤销。`,
     positiveText: "删除",
     negativeText: "取消",
     onPositiveClick: async () => {
@@ -671,7 +712,7 @@ function onMenuSelect(key: string | number) {
   } else if (key === "unstage") {
     void applyStage(t.files, false);
   } else if (key === "discard") {
-    discardFiles(t.files, t.path);
+    discardFiles(t.files, t.path, actionScope(t.kind));
   } else if (key === "open-files") {
     openFileInFiles(t.path);
   } else if (key === "copy-rel") {
@@ -973,6 +1014,7 @@ defineExpose({ showIgnored, loading });
         </div>
       </div>
       <div class="chrome-right">
+        <ErrorBell v-if="isFocus" />
         <div v-if="queueInfo" class="nav">
           <NButton
             size="tiny"
@@ -1097,7 +1139,7 @@ defineExpose({ showIgnored, loading });
           @select="selectFile"
           @toggle-file="(file, checked) => applyStage([file], checked)"
           @toggle-files="(files, checked) => applyStage(files, checked)"
-          @discard="(file) => discardFiles([file], file.path)"
+          @discard="(files, label, scope) => discardFiles(files, label, scope)"
           @open-in-files="(file) => openFileInFiles(file.path)"
           @contextmenu="(sectionKey, payload) => openContext(sectionKey as SectionKey, payload)"
         >

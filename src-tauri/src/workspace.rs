@@ -136,17 +136,11 @@ pub fn summarize_git(path: &Path) -> AppResult<ProjectGitSummary> {
         }
         let x = line.as_bytes()[0] as char;
         let y = line.as_bytes()[1] as char;
-        if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+        let (s, u, conflicted) = count_status_xy(x, y);
+        staged += s;
+        unstaged += u;
+        if conflicted {
             summary.conflicted = true;
-        }
-        if x != ' ' && x != '?' {
-            staged += 1;
-        }
-        if y != ' ' {
-            unstaged += 1;
-        }
-        if x == '?' && y == '?' {
-            unstaged += 1;
         }
     }
 
@@ -155,6 +149,14 @@ pub fn summarize_git(path: &Path) -> AppResult<ProjectGitSummary> {
     // In-progress ops count as dirty so the sidebar stays noticeable.
     summary.dirty = staged > 0 || unstaged > 0 || summary.conflicted || summary.op != "none";
     Ok(summary)
+}
+
+/// porcelain v1 的 XY：未跟踪 `??` 只计未暂存一次（`y` 已是 `?`）。
+fn count_status_xy(x: char, y: char) -> (u32, u32, bool) {
+    let conflicted = x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D');
+    let staged = u32::from(x != ' ' && x != '?');
+    let unstaged = u32::from(y != ' ');
+    (staged, unstaged, conflicted)
 }
 
 fn detect_op_kind(path: &Path) -> String {
@@ -407,4 +409,31 @@ pub fn create_workspace(parent_dir: &Path, name: &str) -> AppResult<PathBuf> {
 
     fs::create_dir(&target)?;
     Ok(target.canonicalize().unwrap_or(target))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_status_xy;
+
+    #[test]
+    fn untracked_counts_once_as_unstaged() {
+        assert_eq!(count_status_xy('?', '?'), (0, 1, false));
+    }
+
+    #[test]
+    fn staged_and_unstaged_xy() {
+        assert_eq!(count_status_xy('M', ' '), (1, 0, false));
+        assert_eq!(count_status_xy(' ', 'M'), (0, 1, false));
+        assert_eq!(count_status_xy('M', 'M'), (1, 1, false));
+        assert_eq!(count_status_xy('A', 'M'), (1, 1, false));
+        assert_eq!(count_status_xy('R', ' '), (1, 0, false));
+    }
+
+    #[test]
+    fn conflict_xy() {
+        assert_eq!(count_status_xy('U', 'U'), (1, 1, true));
+        assert_eq!(count_status_xy('A', 'A'), (1, 1, true));
+        assert_eq!(count_status_xy('D', 'D'), (1, 1, true));
+        assert_eq!(count_status_xy('U', ' '), (1, 0, true));
+    }
 }

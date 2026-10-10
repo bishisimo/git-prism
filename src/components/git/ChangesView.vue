@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useMessage } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import ChangeBrowser from "./ChangeBrowser.vue";
 import { loadWorkingTreeSession } from "../../utils/changeSession";
 import { api } from "../../api/tauri";
 import { overviewFromOpState, withConflictScan } from "../../utils/conflictFlow";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
+import { useNotify } from "../../composables/useNotify";
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const browserRef = ref<InstanceType<typeof ChangeBrowser> | null>(null);
 
 /**

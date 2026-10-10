@@ -78,7 +78,7 @@ const emit = defineEmits<{
   select: [file: ChangeFile];
   toggleFile: [file: ChangeFile, checked: boolean];
   toggleFiles: [files: ChangeFile[], checked: boolean];
-  discard: [file: ChangeFile];
+  discard: [files: ChangeFile[], label: string, scope: "file" | "dir" | "section"];
   openInFiles: [file: ChangeFile];
   contextmenu: [sectionKey: string, payload: ChangeContextTarget];
 }>();
@@ -331,21 +331,35 @@ function onFileContext(e: MouseEvent, sectionKey: string, file: ChangeFile) {
 }
 
 function onSectionCheck(sectionKey: string, checked: boolean) {
-  const section = props.sections.find((s) => s.key === sectionKey);
-  if (!section) return;
-  emit(
-    "toggleFiles",
-    section.list.map((f) => ({
-      path: f.path,
-      status: f.status,
-      staged: !!f.staged,
-      isDir: f.isDir,
-      conflicted: f.conflicted,
-      oldPath: f.oldPath,
-    })),
-    checked,
-  );
+  emit("toggleFiles", sectionFiles(sectionKey), checked);
 }
+
+function sectionFiles(sectionKey: string): ChangeFile[] {
+  const section = props.sections.find((s) => s.key === sectionKey);
+  if (!section) return [];
+  return section.list.map((f) => ({
+    path: f.path,
+    status: f.status,
+    staged: !!f.staged,
+    isDir: f.isDir,
+    conflicted: f.conflicted,
+    oldPath: f.oldPath,
+  }));
+}
+
+function onSectionContext(e: MouseEvent, sectionKey: string) {
+  e.preventDefault();
+  const files = sectionFiles(sectionKey);
+  const section = props.sections.find((s) => s.key === sectionKey);
+  emit("contextmenu", sectionKey, {
+    event: e,
+    kind: "section",
+    path: section?.title ?? sectionKey,
+    files,
+    isDir: false,
+  });
+}
+
 </script>
 
 <template>
@@ -367,6 +381,7 @@ function onSectionCheck(sectionKey: string, checked: boolean) {
             class="section-title"
             :class="`section-${row.sectionKey}`"
             :style="{ height: `${row.height}px` }"
+            @contextmenu="onSectionContext($event, row.sectionKey)"
           >
             <button
               type="button"
@@ -467,8 +482,8 @@ function onSectionCheck(sectionKey: string, checked: boolean) {
               v-if="row.showDiscard"
               type="button"
               class="row-action discard"
-              title="丢弃更改"
-              @click.stop="emit('discard', row.file)"
+              :title="row.sectionKey === 'untracked' ? '删除未跟踪文件' : '丢弃更改'"
+              @click.stop="emit('discard', [row.file], row.file.path, 'file')"
             >
               ↩
             </button>

@@ -6,8 +6,8 @@ import {
   NIcon,
   NPopover,
   NSelect,
-  useMessage,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import {
   CheckmarkDoneOutline,
   NotificationsOutline,
@@ -31,7 +31,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const open = ref(false);
 const busyId = ref<string | null>(null);
 const selectedRemoteKey = ref<string | null>(null);

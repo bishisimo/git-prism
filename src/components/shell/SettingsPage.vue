@@ -13,8 +13,8 @@ import {
   NTabs,
   NTabPane,
   NTooltip,
-  useMessage,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { InformationCircleOutline } from "@vicons/ionicons5";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/app";
@@ -25,7 +25,7 @@ import { splitRemoteBranch } from "../../utils/branchWatch";
 import { expandUserPath } from "../../utils/userPath";
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const saving = ref(false);
 const testing = ref(false);
 

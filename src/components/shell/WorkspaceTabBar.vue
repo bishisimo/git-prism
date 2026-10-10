@@ -8,6 +8,7 @@ import { NIcon } from "naive-ui";
 import BlueprintWizardModal from "./BlueprintWizardModal.vue";
 import NewWorkspaceModal from "./NewWorkspaceModal.vue";
 import WatchBell from "./WatchBell.vue";
+import ErrorBell from "./ErrorBell.vue";
 import { useBranchWatchPoller } from "../../composables/useBranchWatchPoller";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 
@@ -115,6 +116,7 @@ function workspaceDirty(id: string) {
         <template #icon><NIcon :component="GridOutline" /></template>
         总览
       </NButton>
+      <ErrorBell />
       <WatchBell :probing="probing" @probe="probeNow" />
       <NButton quaternary size="tiny" @click="store.openSettings()">
         <template #icon><NIcon :component="SettingsOutline" /></template>

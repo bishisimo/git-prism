@@ -8,7 +8,7 @@ use crate::models::{
     ChangeFileEntry, ChangesPayload, CheckoutRisk, CherryPickResult, CommitItem, ConflictStages,
     GrepHit, GrepPayload, PushOptions, RangeFilesPayload, RebaseConflictScan, RebaseResult,
     RebaseTodoItem, ReflogEntry, RemoteIdentity, RemoteInfo, RepoOpState, TreeNode,
-    WatchCommitSummary, WatchRangeSummary,
+    WatchCommitSummary, WatchRangeSummary, WorktreeInfo,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -1445,16 +1445,65 @@ pub fn discard_files(path: &Path, files: &[String]) -> AppResult<()> {
         args.extend(refs);
         run_git(path, &args)?;
     }
-    for f in untracked {
-        let p = path.join(&f);
+    for f in &untracked {
+        let p = path.join(f);
         if p.is_dir() {
             fs::remove_dir_all(&p)?;
         } else if p.exists() {
             fs::remove_file(&p)?;
         }
     }
+    prune_empty_untracked_dirs(path, &untracked);
     invalidate_status_cache(path);
     Ok(())
+}
+
+/// 删除未跟踪文件后，自底向上去掉因此变空且未被 Git 跟踪的父目录。
+fn prune_empty_untracked_dirs(repo: &Path, rel_files: &[String]) {
+    let mut dirs: Vec<String> = rel_files
+        .iter()
+        .filter_map(|f| {
+            Path::new(f)
+                .parent()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+        })
+        .filter(|s| !s.is_empty() && s != ".")
+        .collect();
+    dirs.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    dirs.dedup();
+
+    for start in dirs {
+        let mut current = Some(start);
+        while let Some(rel) = current {
+            let p = repo.join(&rel);
+            if !p.is_dir() {
+                break;
+            }
+            match fs::read_dir(&p) {
+                Ok(rd) => {
+                    if rd.filter_map(|e| e.ok()).next().is_some() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+            let listed = run_git(repo, &["ls-files", "--", &rel]).unwrap_or_default();
+            if listed.lines().any(|l| !l.trim().is_empty()) {
+                break;
+            }
+            if fs::remove_dir(&p).is_err() {
+                break;
+            }
+            current = Path::new(&rel).parent().and_then(|parent| {
+                let s = parent.to_string_lossy().replace('\\', "/");
+                if s.is_empty() || s == "." {
+                    None
+                } else {
+                    Some(s)
+                }
+            });
+        }
+    }
 }
 
 /// 从工作树删除相对路径（文件或目录）。已跟踪路径会 `git rm`，未跟踪则直接删磁盘。
@@ -1580,6 +1629,7 @@ pub fn list_branches(path: &Path) -> AppResult<Vec<BranchInfo>> {
             upstream,
             ahead,
             behind,
+            checked_out_path: None,
         });
     }
     for name in remote.lines().filter(|l| !l.is_empty()) {
@@ -1593,7 +1643,23 @@ pub fn list_branches(path: &Path) -> AppResult<Vec<BranchInfo>> {
             upstream: None,
             ahead: 0,
             behind: 0,
+            checked_out_path: None,
         });
+    }
+
+    if let Ok(trees) = list_worktrees(path) {
+        let mut by_branch: HashMap<String, String> = HashMap::new();
+        for t in trees {
+            if let Some(b) = t.branch {
+                by_branch.insert(b, t.path);
+            }
+        }
+        for b in &mut branches {
+            if b.is_remote {
+                continue;
+            }
+            b.checked_out_path = by_branch.get(&b.name).cloned();
+        }
     }
     Ok(branches)
 }
@@ -1655,6 +1721,12 @@ mod compare_parse_tests {
 }
 
 pub fn checkout_branch(path: &Path, name: &str) -> AppResult<()> {
+    let name = name.trim();
+    if let Some(other) = worktree_path_for_branch(path, name)? {
+        return Err(AppError::msg(format!(
+            "分支 {name} 正在另一 worktree 检出（{other}）"
+        )));
+    }
     run_git(path, &["checkout", name])?;
     invalidate_status_cache(path);
     Ok(())
@@ -1667,11 +1739,21 @@ pub fn checkout_risk(path: &Path, target: &str) -> AppResult<CheckoutRisk> {
         return Err(AppError::msg("目标分支不能为空"));
     }
 
+    let occupied_path = worktree_path_for_branch(path, target)?;
+    if occupied_path.is_some() {
+        return Ok(CheckoutRisk {
+            dirty: false,
+            overwrite_files: Vec::new(),
+            occupied_path,
+        });
+    }
+
     let status = run_git(path, &["status", "--porcelain", "-uall"])?;
     if status.trim().is_empty() {
         return Ok(CheckoutRisk {
             dirty: false,
             overwrite_files: Vec::new(),
+            occupied_path: None,
         });
     }
 
@@ -1739,6 +1821,7 @@ pub fn checkout_risk(path: &Path, target: &str) -> AppResult<CheckoutRisk> {
     Ok(CheckoutRisk {
         dirty: true,
         overwrite_files: overwrite,
+        occupied_path: None,
     })
 }
 
@@ -1909,6 +1992,226 @@ pub fn add_worktree(
     invalidate_status_cache(source);
     invalidate_status_cache(target);
     Ok(())
+}
+
+pub fn list_worktrees(path: &Path) -> AppResult<Vec<WorktreeInfo>> {
+    let out = run_git(path, &["worktree", "list", "--porcelain"])?;
+    Ok(parse_worktree_porcelain(&out, path))
+}
+
+pub fn remove_worktree(path: &Path, target: &str, force: bool) -> AppResult<()> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err(AppError::msg("请指定要删除的 worktree 路径"));
+    }
+    let trees = list_worktrees(path)?;
+    let info = trees
+        .iter()
+        .find(|t| paths_equal_str(&t.path, target))
+        .ok_or_else(|| AppError::msg(format!("未找到 worktree：{target}")))?;
+    if info.is_main {
+        return Err(AppError::msg("不能删除主工作树"));
+    }
+    if info.locked {
+        let extra = info
+            .lock_reason
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("：{s}"))
+            .unwrap_or_default();
+        return Err(AppError::msg(format!(
+            "该 worktree 已锁定{extra}。请先在仓库中解锁后再删除"
+        )));
+    }
+
+    let target_path = PathBuf::from(&info.path);
+    if !force && !info.prunable && target_path.exists() {
+        let status = run_git(&target_path, &["status", "--porcelain", "-uall"]).unwrap_or_default();
+        if !status.trim().is_empty() {
+            return Err(AppError::msg(
+                "该 worktree 有未提交改动，删除需确认强制（会丢弃未提交改动）",
+            ));
+        }
+    }
+
+    let target_s = info.path.clone();
+    let mut args: Vec<&str> = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.push(&target_s);
+    run_git(path, &args).map_err(|e| {
+        AppError::msg(format!("删除 worktree 失败：{e}"))
+    })?;
+    invalidate_status_cache(path);
+    invalidate_status_cache(&target_path);
+    Ok(())
+}
+
+pub fn prune_worktrees(path: &Path) -> AppResult<String> {
+    let out = run_git(path, &["worktree", "prune"])?;
+    invalidate_status_cache(path);
+    if out.trim().is_empty() {
+        Ok("已清理失效的 worktree 登记".into())
+    } else {
+        Ok(out)
+    }
+}
+
+fn parse_worktree_porcelain(out: &str, current: &Path) -> Vec<WorktreeInfo> {
+    let current_canon = current
+        .canonicalize()
+        .unwrap_or_else(|_| current.to_path_buf());
+    let mut trees = Vec::new();
+    let mut path: Option<String> = None;
+    let mut head = String::new();
+    let mut branch: Option<String> = None;
+    let mut locked = false;
+    let mut lock_reason: Option<String> = None;
+    let mut prunable = false;
+
+    let flush = |trees: &mut Vec<WorktreeInfo>,
+                 path: &mut Option<String>,
+                 head: &mut String,
+                 branch: &mut Option<String>,
+                 locked: &mut bool,
+                 lock_reason: &mut Option<String>,
+                 prunable: &mut bool| {
+        let Some(p) = path.take() else { return };
+        let is_main = trees.is_empty();
+        let wt = PathBuf::from(&p);
+        let wt_canon = wt.canonicalize().unwrap_or(wt);
+        let is_current = wt_canon == current_canon;
+        trees.push(WorktreeInfo {
+            path: p,
+            head: std::mem::take(head),
+            branch: branch.take(),
+            is_main,
+            is_current,
+            locked: *locked,
+            lock_reason: lock_reason.take(),
+            prunable: *prunable,
+        });
+        *locked = false;
+        *prunable = false;
+    };
+
+    for line in out.lines() {
+        if line.is_empty() {
+            flush(
+                &mut trees,
+                &mut path,
+                &mut head,
+                &mut branch,
+                &mut locked,
+                &mut lock_reason,
+                &mut prunable,
+            );
+            continue;
+        }
+        if let Some(p) = line.strip_prefix("worktree ") {
+            flush(
+                &mut trees,
+                &mut path,
+                &mut head,
+                &mut branch,
+                &mut locked,
+                &mut lock_reason,
+                &mut prunable,
+            );
+            path = Some(p.to_string());
+            continue;
+        }
+        if let Some(h) = line.strip_prefix("HEAD ") {
+            head = h.trim().to_string();
+            continue;
+        }
+        if let Some(b) = line.strip_prefix("branch ") {
+            let b = b.trim();
+            branch = b
+                .strip_prefix("refs/heads/")
+                .map(|s| s.to_string())
+                .or_else(|| {
+                    if b.is_empty() || b == "detached" {
+                        None
+                    } else {
+                        Some(b.to_string())
+                    }
+                });
+            continue;
+        }
+        if line == "detached" || line.starts_with("detached ") {
+            branch = None;
+            continue;
+        }
+        if line == "bare" {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("locked") {
+            locked = true;
+            let reason = rest.trim_start_matches([' ', '\t']).trim();
+            lock_reason = if reason.is_empty() {
+                None
+            } else {
+                Some(reason.to_string())
+            };
+            continue;
+        }
+        if line.starts_with("prunable") {
+            prunable = true;
+        }
+    }
+    flush(
+        &mut trees,
+        &mut path,
+        &mut head,
+        &mut branch,
+        &mut locked,
+        &mut lock_reason,
+        &mut prunable,
+    );
+    trees
+}
+
+fn paths_equal_str(a: &str, b: &str) -> bool {
+    let pa = PathBuf::from(a);
+    let pb = PathBuf::from(b);
+    pa.canonicalize().unwrap_or(pa) == pb.canonicalize().unwrap_or(pb)
+}
+
+#[cfg(test)]
+mod worktree_parse_tests {
+    use super::parse_worktree_porcelain;
+    use std::path::Path;
+
+    #[test]
+    fn parses_main_linked_locked_prunable() {
+        let out = "\
+worktree /repos/app
+HEAD abcdef0123456789
+branch refs/heads/main
+
+worktree /tmp/app-feat
+HEAD fedcba9876543210
+branch refs/heads/feat/x
+locked do not touch
+
+worktree /gone/app
+HEAD 1111111111111111
+detached
+prunable gitdir file points to non-existent location
+";
+        let trees = parse_worktree_porcelain(out, Path::new("/tmp/app-feat"));
+        assert_eq!(trees.len(), 3);
+        assert!(trees[0].is_main);
+        assert_eq!(trees[0].branch.as_deref(), Some("main"));
+        assert!(!trees[0].is_current);
+        assert_eq!(trees[1].branch.as_deref(), Some("feat/x"));
+        assert!(trees[1].locked);
+        assert_eq!(trees[1].lock_reason.as_deref(), Some("do not touch"));
+        assert!(trees[2].prunable);
+        assert!(trees[2].branch.is_none());
+    }
 }
 
 fn validate_refname(name: &str) -> AppResult<()> {
@@ -2542,30 +2845,13 @@ fn split_remote_ref(remote_ref: &str) -> AppResult<(&str, &str)> {
 
 /// 若某本地分支被其它 worktree 检出，返回该 worktree 路径。
 fn worktree_path_for_branch(path: &Path, branch: &str) -> AppResult<Option<String>> {
-    let out = run_git(path, &["worktree", "list", "--porcelain"])?;
-    let expected = format!("refs/heads/{branch}");
-    let here = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-
-    let mut current_path: Option<String> = None;
-    for line in out.lines() {
-        if let Some(p) = line.strip_prefix("worktree ") {
-            current_path = Some(p.to_string());
-            continue;
-        }
-        if let Some(b) = line.strip_prefix("branch ") {
-            if b.trim() == expected {
-                if let Some(ref wp) = current_path {
-                    let other = PathBuf::from(wp);
-                    let other = other.canonicalize().unwrap_or(other);
-                    if other != here {
-                        return Ok(Some(wp.clone()));
-                    }
-                }
-            }
-            continue;
-        }
-        if line.is_empty() {
-            current_path = None;
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return Ok(None);
+    }
+    for t in list_worktrees(path)? {
+        if t.branch.as_deref() == Some(branch) && !t.is_current {
+            return Ok(Some(t.path));
         }
     }
     Ok(None)

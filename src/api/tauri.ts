@@ -35,6 +35,7 @@ import type {
   TreeNode,
   WorktreeFileFingerprint,
   WorktreeFileRead,
+  WorktreeInfo,
   WorkspaceScan,
 } from "../types";
 
@@ -82,6 +83,13 @@ export const api = {
     }),
 
   linkProject: (path: string) => invoke<ProjectRef>("link_project", { path }),
+
+  listWorktrees: (path: string) => invoke<WorktreeInfo[]>("list_worktrees", { path }),
+
+  removeWorktree: (path: string, target: string, force = false) =>
+    invoke<void>("remove_worktree", { path, target, force }),
+
+  pruneWorktrees: (path: string) => invoke<string>("prune_worktrees", { path }),
 
   projectSummary: (path: string) => invoke<ProjectGitSummary>("project_summary", { path }),
 

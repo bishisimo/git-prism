@@ -5,6 +5,7 @@ import {
   detectHistoryRewrite,
   rebaseFinishedToast,
   shortErrorLine,
+  shouldRecordPushFailure,
   type BuildPushPromptInput,
 } from "./pushFailure";
 
@@ -158,5 +159,18 @@ describe("rebaseFinishedToast", () => {
   it("mentions safe force-push when the branch already tracks a remote", () => {
     expect(rebaseFinishedToast(true)).toMatch(/安全强制推送/);
     expect(rebaseFinishedToast(false)).toBe("变基已完成");
+  });
+});
+
+describe("shouldRecordPushFailure", () => {
+  it("records terminal failures and generic errors", () => {
+    expect(shouldRecordPushFailure("generic")).toBe(true);
+    expect(shouldRecordPushFailure("auth")).toBe(true);
+    expect(shouldRecordPushFailure("protected")).toBe(true);
+  });
+
+  it("does not record recoverable push decisions", () => {
+    expect(shouldRecordPushFailure("non-fast-forward")).toBe(false);
+    expect(shouldRecordPushFailure("stale-lease")).toBe(false);
   });
 });

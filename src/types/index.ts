@@ -18,6 +18,8 @@ export interface CheckoutRisk {
   dirty: boolean;
   /** 会被目标分支覆盖、有丢失风险的路径。 */
   overwriteFiles: string[];
+  /** 目标本地分支已在另一 worktree 检出时的路径。 */
+  occupiedPath?: string | null;
 }
 
 export interface ProjectRef {
@@ -233,6 +235,20 @@ export interface BranchInfo {
   ahead: number;
   /** 相对 upstream 待拉取提交数；无 upstream 时为 0。 */
   behind: number;
+  /** 该本地分支被哪棵 worktree 检出。 */
+  checkedOutPath?: string | null;
+}
+
+/** `git worktree list` 中的一棵工作树。 */
+export interface WorktreeInfo {
+  path: string;
+  head: string;
+  branch?: string | null;
+  isMain: boolean;
+  isCurrent: boolean;
+  locked: boolean;
+  lockReason?: string | null;
+  prunable: boolean;
 }
 
 export interface RemoteInfo {
@@ -436,6 +452,26 @@ export interface AppSettings {
   watchTips: Record<string, string>;
   /** 基线 tip 变更通知 */
   watchEvents: WatchEvent[];
+}
+
+/** 会话期内的操作失败（不落盘）。 */
+export interface OpError {
+  id: string;
+  at: number;
+  title: string;
+  message: string;
+  detail?: string;
+  projectPath?: string;
+  projectName?: string;
+  read: boolean;
+}
+
+export interface RecordOpErrorInput {
+  title?: string;
+  message: string;
+  detail?: string;
+  projectPath?: string;
+  projectName?: string;
 }
 
 /** 订阅某远程的基线分支（main / develop 等）。 */

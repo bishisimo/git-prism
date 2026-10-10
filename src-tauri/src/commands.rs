@@ -9,7 +9,7 @@ use crate::models::{
     ProjectRef, PushOptions, RangeFilesPayload, RebaseConflictScan, RebaseResult, ReflogEntry,
     RemoteIdentity,
     RemoteInfo, RepoOpState, TreeNode, WatchRangeSummary, WorktreeFileFingerprint,
-    WorktreeFileRead, WorkspaceScan,
+    WorktreeFileRead, WorktreeInfo, WorkspaceScan,
 };
 use crate::settings;
 use crate::workspace;
@@ -103,6 +103,21 @@ pub fn add_worktree_project(
 #[tauri::command]
 pub fn link_project(path: String) -> Result<ProjectRef, String> {
     workspace::link_project(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn list_worktrees(path: String) -> Result<Vec<WorktreeInfo>, String> {
+    git_ops::list_worktrees(&path_buf(&path)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn remove_worktree(path: String, target: String, force: Option<bool>) -> Result<(), String> {
+    git_ops::remove_worktree(&path_buf(&path), &target, force.unwrap_or(false)).map_err(String::from)
+}
+
+#[tauri::command]
+pub fn prune_worktrees(path: String) -> Result<String, String> {
+    git_ops::prune_worktrees(&path_buf(&path)).map_err(String::from)
 }
 
 #[tauri::command]

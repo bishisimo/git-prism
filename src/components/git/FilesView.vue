@@ -7,8 +7,8 @@ import {
   NInput,
   NSpin,
   NSwitch,
-  useMessage,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import type { DropdownOption } from "naive-ui";
 import {
   CopyOutline,
@@ -87,7 +87,7 @@ const FILE_RESULT_LIMIT = 80;
 const GREP_DEBOUNCE_MS = 220;
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const loading = ref(false);
 const nodes = ref<TreeNode[]>([]);
 const expanded = ref<Record<string, TreeNode[]>>({});

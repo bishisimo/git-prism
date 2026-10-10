@@ -8,7 +8,7 @@ import ChangeFileTree from "./ChangeFileTree.vue";
 
 export type ChangeContextTarget = {
   event: MouseEvent;
-  kind: "file" | "dir";
+  kind: "file" | "dir" | "section";
   path: string;
   files: ChangeFile[];
   isDir: boolean;
@@ -31,7 +31,7 @@ const emit = defineEmits<{
   select: [file: ChangeFile];
   toggleFile: [file: ChangeFile, checked: boolean];
   toggleFiles: [files: ChangeFile[], checked: boolean];
-  discard: [file: ChangeFile];
+  discard: [files: ChangeFile[], label: string, scope: "file" | "dir" | "section"];
   openInFiles: [file: ChangeFile];
   toggleDir: [key: string];
   contextmenu: [payload: ChangeContextTarget];
@@ -117,7 +117,7 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
         @select="emit('select', $event)"
         @toggle-file="(f, c) => emit('toggleFile', f, c)"
         @toggle-files="(fs, c) => emit('toggleFiles', fs, c)"
-        @discard="emit('discard', $event)"
+        @discard="(files, label, scope) => emit('discard', files, label, scope)"
         @open-in-files="emit('openInFiles', $event)"
         @toggle-dir="emit('toggleDir', $event)"
         @contextmenu="emit('contextmenu', $event)"
@@ -158,8 +158,8 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
           v-if="sectionKey !== 'ignored'"
           type="button"
           class="row-action discard"
-          title="丢弃更改"
-          @click.stop="emit('discard', node.file)"
+          :title="sectionKey === 'untracked' ? '删除未跟踪文件' : '丢弃更改'"
+          @click.stop="emit('discard', [node.file], node.file.path, 'file')"
         >
           ↩
         </button>

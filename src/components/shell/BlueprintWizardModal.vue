@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { NButton, NInput, NModal, NSpin, useMessage } from "naive-ui";
+import { NButton, NInput, NModal, NSpin } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -16,7 +17,7 @@ const props = defineProps<{ show: boolean }>();
 const emit = defineEmits<{ "update:show": [boolean] }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 
 type Step = "pick" | "configure";
 

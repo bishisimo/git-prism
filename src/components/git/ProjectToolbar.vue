@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { NButton, NDropdown, useMessage } from "naive-ui";
+import { NButton, NDropdown } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -10,16 +10,18 @@ import RemotesModal from "./RemotesModal.vue";
 import ProjectViewNav from "./ProjectViewNav.vue";
 import type { PushOptions } from "../../types";
 import { presentConflictPause } from "../../utils/conflictFlow";
+import { useNotify } from "../../composables/useNotify";
 import {
   buildPushPrompt,
   rebaseFinishedToast,
   shortErrorLine,
+  shouldRecordPushFailure,
   type PushPrompt,
   type PushPromptActionId,
 } from "../../utils/pushFailure";
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const loading = ref<string | null>(null);
 const pushShow = ref(false);
 const pushMode = ref<"pick" | "force-with-lease" | "force">("pick");
@@ -180,8 +182,15 @@ async function presentPushFailure(error: unknown, opts: PushOptions) {
     allowForceWithLease: git.value.allowForceWithLease,
   });
   if (!prompt) {
-    message.error(shortErrorLine(raw));
+    message.error(shortErrorLine(raw), { title: "推送失败", detail: raw });
     return;
+  }
+  if (shouldRecordPushFailure(prompt.kind)) {
+    store.recordOpError({
+      title: prompt.title,
+      message: prompt.subtitle,
+      detail: prompt.raw,
+    });
   }
   pushShow.value = false;
   rejectionPrompt.value = prompt;

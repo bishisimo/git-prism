@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { NButton, NForm, NFormItem, NInput, NModal, useMessage } from "naive-ui";
+import { NButton, NForm, NFormItem, NInput, NModal } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 
@@ -8,7 +9,7 @@ const props = defineProps<{ show: boolean }>();
 const emit = defineEmits<{ "update:show": [boolean] }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const name = ref("");
 const submitting = ref(false);
 

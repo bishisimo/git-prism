@@ -6,8 +6,8 @@ import {
   NModal,
   NSelect,
   useDialog,
-  useMessage,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { PushOptions, RemoteInfo } from "../../types";
@@ -29,7 +29,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const dialog = useDialog();
 
 const remotes = ref<RemoteInfo[]>([]);

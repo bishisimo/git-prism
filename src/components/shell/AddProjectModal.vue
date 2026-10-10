@@ -12,8 +12,8 @@ import {
   NSpin,
   NTabPane,
   NTabs,
-  useMessage,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -24,7 +24,7 @@ const props = defineProps<{ show: boolean }>();
 const emit = defineEmits<{ "update:show": [boolean] }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 
 const tab = ref<"worktree" | "link">("worktree");
 const submitting = ref(false);
@@ -98,12 +98,23 @@ function resetLink() {
 
 watch(
   () => props.show,
-  (open) => {
+  async (open) => {
     if (!open) return;
     tab.value = "worktree";
     submitting.value = false;
     resetWorktree();
     resetLink();
+    const preset = store.addWorktreePreset;
+    if (preset?.sourcePath) {
+      await loadSource(preset.sourcePath);
+      if (preset.branch) {
+        selectedBranch.value = preset.branch;
+        const meta = branches.value.find((b) => b.name === preset.branch);
+        if (meta && (meta.checkedOutPath || meta.isCurrent)) {
+          createNewBranch.value = true;
+        }
+      }
+    }
   },
 );
 
@@ -167,6 +178,7 @@ async function pickLink() {
 }
 
 function close() {
+  store.closeAddProject();
   emit("update:show", false);
 }
 
@@ -221,7 +233,7 @@ async function submitLink() {
     title="添加项目"
     style="width: 560px"
     :mask-closable="!submitting"
-    @update:show="(v: boolean) => emit('update:show', v)"
+    @update:show="(v: boolean) => (v ? emit('update:show', true) : close())"
   >
     <NTabs v-model:value="tab" type="segment" size="small" animated>
       <NTabPane name="worktree" tab="创建 Worktree">

@@ -5,6 +5,7 @@
  * - 顶栏 toast：成功、进行中、一行能说清且无需选择的失败
  * - 居中决策卡片：需要用户选下一步（非快进、lease 过期、保护分支、认证）
  * - 危险确认框：用户已主动勾选裸 force 时的二次确认
+ * - 错误日志：真正失败（generic / 认证 / 保护分支）；可恢复决策不记
  *
  * 同一失败不得同时打 toast 再叠一层对话框。
  */
@@ -15,6 +16,11 @@ export type PushFailureKind =
   | "protected"
   | "auth"
   | "generic";
+
+/** 可恢复的推送拒绝（转安全强制 / 拉取 / 变基）不进错误日志。 */
+export function shouldRecordPushFailure(kind: PushFailureKind): boolean {
+  return kind === "generic" || kind === "auth" || kind === "protected";
+}
 
 export type PushPromptTone = "warn" | "danger";
 

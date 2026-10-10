@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { NButton, NDropdown, NIcon, NSpin, useMessage } from "naive-ui";
+import { NButton, NDropdown, NIcon, NSpin } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import type { DropdownOption } from "naive-ui";
 import { CopyOutline, OpenOutline } from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
@@ -44,7 +45,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 
 const loading = ref(false);
 const busy = ref(false);

@@ -7,8 +7,8 @@ import {
   NSelect,
   NSpin,
   useDialog,
-  useMessage,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import type { DropdownOption, SelectOption } from "naive-ui";
 import { ArrowUndoOutline } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
@@ -59,7 +59,7 @@ function menuItem(opts: {
 }
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const dialog = useDialog();
 
 const loading = ref(false);

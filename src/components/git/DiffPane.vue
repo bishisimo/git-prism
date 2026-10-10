@@ -9,8 +9,8 @@ import {
   NSpin,
   NRadioGroup,
   NRadioButton,
-  useMessage,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import type { DropdownOption } from "naive-ui";
 import { CopyOutline, DocumentTextOutline, OpenOutline, SearchOutline } from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
@@ -39,7 +39,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 
 const bodyRef = ref<HTMLElement | null>(null);
 const searchOpen = ref(false);

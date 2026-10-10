@@ -16,17 +16,22 @@ import type {
   ConflictOverviewState,
   MainView,
   OpenWorkspace,
+  OpError,
   ProjectRef,
+  RecordOpErrorInput,
   WatchEvent,
   WatchRangeSummary,
 } from "../types";
+import { shortErrorLine } from "../utils/pushFailure";
 import { applyAppearance } from "../theme/appearance";
 import { capabilitiesFor } from "../utils/changeCapabilities";
 import { watchTipKey, pruneNonLatestWatchEvents, latestWatchEventIds } from "../utils/branchWatch";
+import { isUnderRoot, normalizePath } from "../utils/repoPath";
 
 const { message } = createDiscreteApi(["message"]);
 
 const MAX_WATCH_EVENTS = 50;
+const MAX_OP_ERRORS = 50;
 
 function emptyAppearance(): AppearanceSettings {
   return {
@@ -100,14 +105,67 @@ export const useAppStore = defineStore("app", () => {
   /** Files 视图待打开的仓库相对路径（由 Changes 等跳转写入，FilesView 消费后清空）。 */
   const pendingFilesOpen = ref<{ path: string; line?: number } | null>(null);
 
+  /** 添加项目弹窗：可预填源仓库与分支（从侧栏 / 分支占用跳转打开）。 */
+  const addProjectShow = ref(false);
+  const addWorktreePreset = ref<{
+    sourcePath: string;
+    branch?: string | null;
+  } | null>(null);
+
   /**
    * 本地 refs 可能已变（fetch / pull / 更新远程跟踪等）时递增。
    * BranchesView 等订阅方据此重读分支列表，避免仍展示旧快照。
    */
   const refsRevision = ref(0);
 
+  /** 会话期内操作错误，关应用清空。 */
+  const opErrors = ref<OpError[]>([]);
+
   function bumpRefsRevision() {
     refsRevision.value += 1;
+  }
+
+  function recordOpError(input: RecordOpErrorInput): OpError {
+    const project = activeProject.value;
+    const messageText = input.message.trim() || "操作失败";
+    const entry: OpError = {
+      id: crypto.randomUUID(),
+      at: Date.now(),
+      title: (input.title ?? "操作失败").trim() || "操作失败",
+      message: messageText,
+      detail: input.detail?.trim() || undefined,
+      projectPath: input.projectPath ?? project?.path,
+      projectName: input.projectName ?? project?.name,
+      read: false,
+    };
+    opErrors.value = [entry, ...opErrors.value].slice(0, MAX_OP_ERRORS);
+    return entry;
+  }
+
+  function markOpErrorsRead() {
+    if (!opErrors.value.some((e) => !e.read)) return;
+    opErrors.value = opErrors.value.map((e) => (e.read ? e : { ...e, read: true }));
+  }
+
+  function removeOpError(id: string) {
+    const next = opErrors.value.filter((e) => e.id !== id);
+    if (next.length === opErrors.value.length) return;
+    opErrors.value = next;
+  }
+
+  function clearOpErrors() {
+    if (!opErrors.value.length) return;
+    opErrors.value = [];
+  }
+
+  const unreadOpErrorCount = computed(
+    () => opErrors.value.filter((e) => !e.read).length,
+  );
+
+  function discreteError(content: string) {
+    const text = content.trim() || "操作失败";
+    recordOpError({ message: shortErrorLine(text), detail: text });
+    message.error(text, { duration: 5000, closable: true });
   }
 
   const activeWorkspace = computed(
@@ -169,7 +227,7 @@ export const useAppStore = defineStore("app", () => {
       await loadSettings();
     } catch (e) {
       if (!opts?.silent) {
-        message.error(`无法打开 Workspace：${String(e)}`);
+        discreteError(`无法打开 Workspace：${String(e)}`);
         return;
       }
       throw e;
@@ -580,6 +638,107 @@ export const useAppStore = defineStore("app", () => {
     }
   }
 
+  function openAddProject(preset?: { sourcePath: string; branch?: string | null } | null) {
+    addWorktreePreset.value = preset ?? null;
+    addProjectShow.value = true;
+  }
+
+  function closeAddProject() {
+    addProjectShow.value = false;
+    addWorktreePreset.value = null;
+  }
+
+  function findProjectByPath(path: string): ProjectRef | undefined {
+    const key = normalizePath(path);
+    return activeWorkspace.value?.projects.find((p) => normalizePath(p.path) === key);
+  }
+
+  async function openOrLinkWorktree(path: string) {
+    const existing = findProjectByPath(path);
+    if (existing) {
+      selectProject(existing.id);
+      return;
+    }
+    await linkExistingProject(path);
+  }
+
+  function unlinkProject(projectId: string) {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    const p = ws.projects.find((x) => x.id === projectId);
+    if (!p) return;
+    if (isUnderRoot(ws.rootPath, p.path)) {
+      message.warning("位于 Workspace 内的项目请删除 worktree，而不是摘挂");
+      return;
+    }
+    ws.projects = ws.projects.filter((x) => x.id !== projectId);
+    if (ws.selectedProjectId === projectId) {
+      ws.selectedProjectId = ws.projects[0]?.id ?? null;
+    }
+    message.success(`已从 Workspace 摘下 ${p.name}`);
+  }
+
+  async function rescanKeepingLinked(removedPath?: string | null) {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    const removed = removedPath ? normalizePath(removedPath) : null;
+    const extras = ws.projects.filter(
+      (p) => !isUnderRoot(ws.rootPath, p.path) && normalizePath(p.path) !== removed,
+    );
+    const removedProject = removed
+      ? ws.projects.find((p) => normalizePath(p.path) === removed)
+      : undefined;
+    const preferRepoKey = removedProject?.repoKey;
+    const wasSelectedRemoved =
+      !!removedProject && ws.selectedProjectId === removedProject.id;
+
+    await rescanActiveWorkspace();
+
+    const w = activeWorkspace.value;
+    if (!w) return;
+    for (const extra of extras) {
+      try {
+        const updated = await api.refreshProject(extra.path);
+        const key = normalizePath(updated.path);
+        if (!w.projects.some((p) => normalizePath(p.path) === key)) {
+          w.projects.push({ ...updated, id: extra.id });
+        }
+      } catch {
+        // 目录已不存在
+      }
+    }
+
+    if (wasSelectedRemoved) {
+      const sibling =
+        w.projects.find((p) => p.repoKey === preferRepoKey && !p.isWorktree) ??
+        w.projects.find((p) => p.repoKey === preferRepoKey) ??
+        w.projects[0];
+      w.selectedProjectId = sibling?.id ?? null;
+    }
+  }
+
+  async function removeWorktreeFromRepo(sourcePath: string, targetPath: string, force: boolean) {
+    busy.value = true;
+    try {
+      await api.removeWorktree(sourcePath, targetPath, force);
+      await rescanKeepingLinked(targetPath);
+      message.success("已删除 worktree");
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function pruneRepoWorktrees(sourcePath: string) {
+    busy.value = true;
+    try {
+      const msg = await api.pruneWorktrees(sourcePath);
+      await rescanKeepingLinked();
+      message.success(msg);
+    } finally {
+      busy.value = false;
+    }
+  }
+
   async function bootstrap() {
     try {
       await loadSettings();
@@ -915,7 +1074,7 @@ export const useAppStore = defineStore("app", () => {
             .join("；")}`,
         );
       } else if (fail && !ok) {
-        message.error(
+        discreteError(
           `全部失败：${result.errors.map((e) => `${e.folderName || "?"}: ${e.message}`).join("；")}`,
         );
         return result;
@@ -947,6 +1106,10 @@ export const useAppStore = defineStore("app", () => {
     conflictOverviewDeferred,
     conflictReturnView,
     pendingFilesOpen,
+    addProjectShow,
+    addWorktreePreset,
+    openAddProject,
+    closeAddProject,
     loadSettings,
     persistSettings,
     openWorkspacePath,
@@ -984,6 +1147,10 @@ export const useAppStore = defineStore("app", () => {
     upsertProject,
     addWorktreeToWorkspace,
     linkExistingProject,
+    openOrLinkWorktree,
+    unlinkProject,
+    removeWorktreeFromRepo,
+    pruneRepoWorktrees,
     saveActiveAsBlueprint,
     instantiateBlueprintAndOpen,
     bootstrap,
@@ -1008,6 +1175,12 @@ export const useAppStore = defineStore("app", () => {
     pruneReadWatchEvents,
     patchWatchEventSummary,
     sparseWatchEvents,
+    opErrors,
+    unreadOpErrorCount,
+    recordOpError,
+    markOpErrorsRead,
+    removeOpError,
+    clearOpErrors,
   };
 });
 
@@ -1020,9 +1193,6 @@ function relativeTo(root: string, full: string): string {
   return full;
 }
 
-function normalizePath(p: string): string {
-  return p.replace(/\\/g, "/").replace(/\/$/, "");
-}
 
 /** 在文件列表中解析选中项；首选路径不存在时回退到首个文件。 */
 function resolveChangeSelection(

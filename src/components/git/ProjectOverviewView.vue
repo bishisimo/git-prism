@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { NButton, useMessage } from "naive-ui";
+import { NButton, useDialog } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import type { CommitItem, ProjectGitSummary } from "../../types";
+import type { CommitItem, ProjectGitSummary, WorktreeInfo } from "../../types";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 import { openCommitSession } from "../../utils/changeSession";
 import { presentConflictPause } from "../../utils/conflictFlow";
+import { isUnderRoot, normalizePath, pathBasename } from "../../utils/repoPath";
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
+const dialog = useDialog();
 
 const project = computed(() => store.activeProject);
 const summary = computed(() => project.value?.summary);
@@ -18,6 +21,9 @@ const lastCommit = ref<CommitItem | null>(null);
 const lastCommitLoading = ref(false);
 const lastCommitError = ref<string | null>(null);
 const refreshing = ref(false);
+const worktrees = ref<WorktreeInfo[]>([]);
+const worktreesError = ref<string | null>(null);
+const worktreesLoading = ref(false);
 
 const onOverviewTab = computed(
   () =>
@@ -127,6 +133,125 @@ const metrics = computed(() => {
   ];
 });
 
+async function loadWorktrees() {
+  const p = project.value;
+  if (!p) {
+    worktrees.value = [];
+    return;
+  }
+  worktreesLoading.value = true;
+  worktreesError.value = null;
+  try {
+    worktrees.value = await api.listWorktrees(p.path);
+  } catch (e) {
+    worktrees.value = [];
+    worktreesError.value = String(e);
+  } finally {
+    worktreesLoading.value = false;
+  }
+}
+
+function wtRole(w: WorktreeInfo): string {
+  if (w.prunable) return "可清理";
+  if (w.isCurrent) return "当前";
+  if (w.isMain) return "主工作树";
+  const root = store.activeWorkspace?.rootPath;
+  if (root && isUnderRoot(root, w.path)) return "已挂载";
+  const linked = store.activeWorkspace?.projects.some(
+    (p) => normalizePath(p.path) === normalizePath(w.path),
+  );
+  return linked ? "已挂载" : "未挂载";
+}
+
+const hasPrunable = computed(() => worktrees.value.some((w) => w.prunable));
+
+async function openWorktree(w: WorktreeInfo) {
+  if (w.prunable) return;
+  try {
+    await store.openOrLinkWorktree(w.path);
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+function createSiblingWorktree() {
+  const p = project.value;
+  if (!p) return;
+  store.openAddProject({ sourcePath: p.path, branch: p.branch });
+}
+
+async function linkWorktree(w: WorktreeInfo) {
+  try {
+    await store.linkExistingProject(w.path);
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+async function pruneWorktrees() {
+  const p = project.value;
+  if (!p) return;
+  try {
+    await store.pruneRepoWorktrees(p.path);
+    await loadWorktrees();
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+function confirmRemoveWorktree(w: WorktreeInfo) {
+  if (w.isMain) {
+    message.warning("不能删除主工作树");
+    return;
+  }
+  if (w.locked) {
+    const reason = w.lockReason ? `：${w.lockReason}` : "";
+    message.warning(`该 worktree 已锁定${reason}`);
+    return;
+  }
+  const linked = store.activeWorkspace?.projects.find(
+    (p) => normalizePath(p.path) === normalizePath(w.path),
+  );
+  const dirty = !!(linked?.summary.dirty || linked?.summary.conflicted);
+  const name = pathBasename(w.path);
+  dialog.warning({
+    title: "删除 Worktree",
+    content: dirty
+      ? `「${name}」有未提交改动。强制删除将丢弃该工作树上的未提交改动。`
+      : `确定删除 worktree「${name}」？会从磁盘移除该目录。`,
+    positiveText: dirty ? "强制删除" : "删除",
+    negativeText: "取消",
+    onPositiveClick: async () => {
+      const p = project.value;
+      if (!p) return;
+      try {
+        await store.removeWorktreeFromRepo(p.path, w.path, dirty);
+        await loadWorktrees();
+      } catch (e) {
+        const msg = String(e);
+        if (!dirty && msg.includes("未提交")) {
+          dialog.warning({
+            title: "工作区不干净",
+            content: `${msg}\n\n仍要强制删除吗？`,
+            positiveText: "强制删除",
+            negativeText: "取消",
+            onPositiveClick: async () => {
+              try {
+                await store.removeWorktreeFromRepo(p.path, w.path, true);
+                await loadWorktrees();
+              } catch (e2) {
+                message.error(String(e2));
+              }
+            },
+          });
+          return;
+        }
+        message.error(msg);
+      }
+    },
+  });
+}
+
 async function loadLastCommit() {
   const p = project.value;
   if (!p) {
@@ -151,7 +276,7 @@ async function refresh() {
   refreshing.value = true;
   try {
     await store.refreshActiveProject();
-    await loadLastCommit();
+    await Promise.all([loadLastCommit(), loadWorktrees()]);
   } catch (e) {
     message.error(String(e));
   } finally {
@@ -186,6 +311,7 @@ watch(
   () => project.value?.path,
   () => {
     void loadLastCommit();
+    void loadWorktrees();
   },
   { immediate: true },
 );
@@ -252,6 +378,58 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
         <p v-else-if="lastCommitLoading" class="muted">加载中…</p>
         <p v-else-if="lastCommitError" class="muted warn">{{ lastCommitError }}</p>
         <p v-else class="muted">尚无提交</p>
+      </section>
+
+      <section class="card worktrees">
+        <div class="card-head">
+          <p class="eyebrow">本仓库工作树</p>
+          <div class="card-actions">
+            <NButton size="tiny" @click="createSiblingWorktree">新建</NButton>
+            <NButton v-if="hasPrunable" size="tiny" @click="pruneWorktrees">清理失效</NButton>
+          </div>
+        </div>
+        <p v-if="worktreesLoading" class="muted">加载中…</p>
+        <p v-else-if="worktreesError" class="muted warn">{{ worktreesError }}</p>
+        <p v-else-if="!worktrees.length" class="muted">未能列出 worktree</p>
+        <ul v-else class="wt-list">
+          <li v-for="w in worktrees" :key="w.path" class="wt-row">
+            <div class="wt-main">
+              <span class="wt-name">{{ pathBasename(w.path) }}</span>
+              <span class="wt-branch">{{ w.branch || (w.prunable ? "—" : "detached") }}</span>
+              <span class="wt-tags">
+                <span class="tag">{{ wtRole(w) }}</span>
+                <span v-if="w.locked" class="tag warn">locked</span>
+              </span>
+            </div>
+            <div class="wt-ops">
+              <button
+                v-if="!w.isCurrent && !w.prunable && wtRole(w) === '未挂载'"
+                type="button"
+                class="text-btn"
+                @click="linkWorktree(w)"
+              >
+                添加到 Workspace
+              </button>
+              <button
+                v-else-if="!w.isCurrent && !w.prunable"
+                type="button"
+                class="text-btn"
+                @click="openWorktree(w)"
+              >
+                打开
+              </button>
+              <button
+                v-if="!w.isMain && !w.prunable"
+                type="button"
+                class="text-btn danger"
+                :disabled="w.locked"
+                @click="confirmRemoveWorktree(w)"
+              >
+                删除
+              </button>
+            </div>
+          </li>
+        </ul>
       </section>
     </div>
   </div>
@@ -467,6 +645,112 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 
 .muted.warn {
   color: var(--warn);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.card-head .eyebrow {
+  margin: 0;
+}
+
+.card-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.wt-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 4px;
+  border-radius: var(--radius);
+}
+
+.wt-row:hover {
+  background: var(--bg-hover);
+}
+
+.wt-main {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.wt-name {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.wt-branch {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.wt-tags {
+  display: flex;
+  gap: 4px;
+}
+
+.tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-muted);
+  color: var(--text-dim);
+}
+
+.tag.warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.wt-ops {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.text-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-deep);
+  cursor: pointer;
+}
+
+.text-btn:hover {
+  color: var(--accent);
+}
+
+.text-btn.danger {
+  color: var(--danger);
+}
+
+.text-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 @media (max-width: 640px) {

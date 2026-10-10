@@ -6,15 +6,15 @@ import {
   NInput,
   NSelect,
   NSpin,
-  useMessage,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../../api/tauri";
 import { useAppStore } from "../../stores/app";
 import type { Blueprint, BlueprintMember, BranchInfo } from "../../types";
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 
 const loading = ref(false);
 const saving = ref(false);

@@ -12,8 +12,8 @@ import {
   NSelect,
   NSpin,
   useDialog,
-  useMessage,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import type { DropdownOption } from "naive-ui";
 import {
   AddOutline,
@@ -65,6 +65,7 @@ import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 import { openCommitSession, openRangeSession, loadWorkingTreeSession } from "../../utils/changeSession";
 import { presentConflictPause } from "../../utils/conflictFlow";
 import { splitRemoteBranch } from "../../utils/branchWatch";
+import { normalizePath, pathBasename } from "../../utils/repoPath";
 
 /** 右键菜单项语义色：图标必用，高频操作可同时着色文案。 */
 type MenuTone = "accent" | "info" | "ok" | "warn" | "danger" | "dim" | "faint";
@@ -118,7 +119,7 @@ const DOT_R = 4.25;
 const MAX_COMPARE = 5;
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const dialog = useDialog();
 const loading = ref(false);
 const historyLoading = ref(false);
@@ -134,6 +135,10 @@ const createName = ref("");
 const createBase = ref<string | null>(null);
 const createCheckout = ref(false);
 const creating = ref(false);
+
+const occupyShow = ref(false);
+const occupyName = ref("");
+const occupyPath = ref("");
 
 const renameShow = ref(false);
 const renameName = ref("");
@@ -852,9 +857,14 @@ const menuOptions = computed<DropdownOption[]>(() => {
   }
   // 本地：切换 → 同步（更新/推送）→ 分支管理 → 上游配置
   if (!branch.isCurrent) {
+    const here = store.activeProject?.path;
+    const occupied =
+      !!branch.checkedOutPath &&
+      !!here &&
+      normalizePath(branch.checkedOutPath) !== normalizePath(here);
     opts.push(
       menuItem({
-        label: "切换到此分支",
+        label: occupied ? "打开检出此分支的 worktree…" : "切换到此分支",
         key: "checkout",
         icon: ArrowForwardOutline,
         tone: "accent",
@@ -1527,6 +1537,12 @@ async function checkout(name: string) {
   if (!project) return;
   try {
     const risk = await api.checkoutRisk(project.path, name);
+    if (risk.occupiedPath) {
+      occupyName.value = name;
+      occupyPath.value = risk.occupiedPath;
+      occupyShow.value = true;
+      return;
+    }
     if (risk.overwriteFiles.length === 0) {
       await doCheckout(name);
       return;
@@ -1548,6 +1564,24 @@ async function checkout(name: string) {
   } catch (e) {
     message.error(String(e));
   }
+}
+
+async function openOccupiedWorktree() {
+  const path = occupyPath.value;
+  occupyShow.value = false;
+  if (!path) return;
+  try {
+    await store.openOrLinkWorktree(path);
+  } catch (e) {
+    message.error(String(e));
+  }
+}
+
+function createWorktreeForOccupied() {
+  const project = store.activeProject;
+  occupyShow.value = false;
+  if (!project) return;
+  store.openAddProject({ sourcePath: project.path, branch: occupyName.value });
 }
 
 async function create() {
@@ -1771,6 +1805,7 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
               :selected-name="selected?.name ?? null"
               :favorites="favoriteNameSet"
               :updating-name="updatingName"
+              :current-path="store.activeProject?.path ?? null"
               @toggle="toggle"
               @select="selectBranch"
               @contextmenu="onBranchContext"
@@ -1785,6 +1820,7 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
             :selected-name="selected?.name ?? null"
             :favorites="favoriteNameSet"
             :updating-name="updatingName"
+            :current-path="store.activeProject?.path ?? null"
             @toggle="toggle"
             @select="selectBranch"
             @contextmenu="onBranchContext"
@@ -1798,6 +1834,7 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
             :selected-name="selected?.name ?? null"
             :favorites="favoriteNameSet"
             :updating-name="updatingName"
+            :current-path="store.activeProject?.path ?? null"
             @toggle="toggle"
             @select="selectBranch"
             @contextmenu="onBranchContext"
@@ -2056,6 +2093,26 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
     />
 
     <RemotesModal v-model:show="remotesShow" @changed="reload" />
+    <NModal
+      v-model:show="occupyShow"
+      preset="card"
+      title="分支已在另一 worktree 检出"
+      style="width: 440px"
+    >
+      <p class="occupy-copy">
+        「{{ occupyName }}」正在
+        <span class="mono">{{ pathBasename(occupyPath) }}</span>
+        检出，无法在当前工作树切换。
+      </p>
+      <p class="occupy-path">{{ occupyPath }}</p>
+      <template #footer>
+        <div class="occupy-actions">
+          <NButton @click="occupyShow = false">取消</NButton>
+          <NButton @click="createWorktreeForOccupied">新建 worktree</NButton>
+          <NButton type="primary" @click="openOccupiedWorktree">打开该 worktree</NButton>
+        </div>
+      </template>
+    </NModal>
     <PushModal
       v-model:show="pushShow"
       :mode="pushMode"
@@ -2761,5 +2818,27 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
   text-align: center;
   color: var(--text-faint);
   font-size: 13px;
+}
+
+.occupy-copy {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.occupy-path {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  word-break: break-all;
+}
+
+.occupy-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 </style>

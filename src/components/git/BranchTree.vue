@@ -11,6 +11,7 @@ import type { BranchNode } from "../../utils/branchTree";
 import { countBranchLeaves } from "../../utils/branchTree";
 import type { BranchInfo } from "../../types";
 import BranchTree from "./BranchTree.vue";
+import { normalizePath, pathBasename } from "../../utils/repoPath";
 
 const props = defineProps<{
   nodes: BranchNode[];
@@ -19,6 +20,7 @@ const props = defineProps<{
   favorites?: Set<string>;
   /** 正在执行更新的分支名，用于禁用对应图标 */
   updatingName?: string | null;
+  currentPath?: string | null;
   depth?: number;
 }>();
 
@@ -62,6 +64,12 @@ function updateTitle(branch: BranchInfo) {
 
 function isUpdating(branch: BranchInfo) {
   return props.updatingName === branch.name;
+}
+
+function occupyLabel(branch: BranchInfo): string | null {
+  if (branch.isRemote || !branch.checkedOutPath || !props.currentPath) return null;
+  if (normalizePath(branch.checkedOutPath) === normalizePath(props.currentPath)) return null;
+  return pathBasename(branch.checkedOutPath);
 }
 
 function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
@@ -145,6 +153,9 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
           </button>
           <span v-if="node.branch.ahead" class="ahead">↑{{ node.branch.ahead }}</span>
           <span v-if="node.branch.behind" class="behind">↓{{ node.branch.behind }}</span>
+        </span>
+        <span v-if="occupyLabel(node.branch)" class="meta occupy" :title="node.branch.checkedOutPath ?? ''">
+          @{{ occupyLabel(node.branch) }}
         </span>
         <span v-if="node.branch.isCurrent" class="meta">current</span>
         <button
@@ -365,6 +376,15 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
   font-size: 12px;
   color: var(--text-faint);
   font-weight: 400;
+}
+
+.meta.occupy {
+  font-family: var(--mono);
+  font-size: 11px;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .star {

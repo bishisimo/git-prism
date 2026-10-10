@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { NButton, NModal, useMessage } from "naive-ui";
+import { NButton, NModal } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { writeClipboard } from "../../utils/clipboard";
 import type { PushPrompt, PushPromptActionId } from "../../utils/pushFailure";
 
@@ -15,7 +16,7 @@ const emit = defineEmits<{
   action: [PushPromptActionId];
 }>();
 
-const message = useMessage();
+const message = useNotify();
 const logOpen = ref(false);
 
 watch(

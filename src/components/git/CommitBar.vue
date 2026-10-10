@@ -7,10 +7,10 @@ import {
   NIcon,
   NInput,
   NSelect,
-  useMessage,
   type DropdownOption,
   type SelectOption,
 } from "naive-ui";
+import { useNotify } from "../../composables/useNotify";
 import { TimeOutline } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -19,7 +19,7 @@ const props = defineProps<{ stagedCount: number }>();
 const emit = defineEmits<{ committed: [] }>();
 
 const store = useAppStore();
-const message = useMessage();
+const message = useNotify();
 const messageText = ref("");
 const amend = ref(false);
 const committing = ref(false);
