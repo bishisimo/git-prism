@@ -89,6 +89,9 @@ export function resolveTextShortcut(e: KeyLike, ctx: ShortcutCtx): TextShortcut 
   if (ctx.inTextField) {
     const clip = clipboardKind(e);
     if (clip) return { action: "clipboard", kind: clip };
+  } else if (!ctx.inCodeMirror && clipboardKind(e) === "copy") {
+    // 页面上的普通选区（仓库路径、邮箱等）用 ⌘C 复制。
+    return { action: "clipboard", kind: "copy" };
   }
 
   // ⌘A / Ctrl+A：全选。macOS 上 Ctrl+A 是行首（emacs），不算全选。

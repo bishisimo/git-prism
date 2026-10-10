@@ -21,6 +21,7 @@ import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { AppSettings, BranchWatch } from "../../types";
 import { applyAppearance } from "../../theme/appearance";
+import GitConfigPane from "./GitConfigPane.vue";
 import { splitRemoteBranch } from "../../utils/branchWatch";
 import { expandUserPath } from "../../utils/userPath";
 
@@ -770,6 +771,10 @@ function close() {
               </p>
             </NForm>
           </div>
+        </NTabPane>
+
+        <NTabPane name="git-config" tab="Git Config">
+          <GitConfigPane />
         </NTabPane>
 
         <NTabPane name="ai" tab="AI Commit">

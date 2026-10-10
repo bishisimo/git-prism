@@ -200,4 +200,34 @@ describe("resolveTextShortcut outside text fields", () => {
       }),
     ).toEqual({ action: "preventBrowserDefault" });
   });
+
+  it("⌘C copies a plain page selection", () => {
+    const page = { platformMac: true, inTextField: false, inCodeMirror: false };
+    expect(resolveTextShortcut(key({ key: "c", metaKey: true }), page)).toEqual({
+      action: "clipboard",
+      kind: "copy",
+    });
+    expect(resolveTextShortcut(key({ key: "v", metaKey: true }), page)).toBeNull();
+    expect(resolveTextShortcut(key({ key: "x", metaKey: true }), page)).toBeNull();
+  });
+
+  it("leaves ⌘C to CodeMirror", () => {
+    expect(
+      resolveTextShortcut(key({ key: "c", metaKey: true }), {
+        platformMac: true,
+        inTextField: false,
+        inCodeMirror: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("Ctrl+C copies a plain page selection on Windows", () => {
+    expect(
+      resolveTextShortcut(key({ key: "c", ctrlKey: true }), {
+        platformMac: false,
+        inTextField: false,
+        inCodeMirror: false,
+      }),
+    ).toEqual({ action: "clipboard", kind: "copy" });
+  });
 });

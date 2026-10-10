@@ -1,5 +1,6 @@
 use crate::ai;
 use crate::blueprints;
+use crate::git_config::{self, GitConfigSnapshot};
 use crate::git_ops;
 use crate::models::{
     AddGitignoreResult, AppSettings, BlamePayload, Blueprint, BlueprintInstantiateMember,
@@ -687,6 +688,43 @@ pub fn save_settings(settings: AppSettings) -> Result<(), String> {
 #[tauri::command]
 pub fn set_open_workspaces(paths: Vec<String>) -> Result<AppSettings, String> {
     settings::set_open_workspaces(paths).map_err(String::from)
+}
+
+/// 读取 `~/.gitconfig` 的身份与目录 includeIf。`repo_path` 用来询问当前仓库的生效身份。
+#[tauri::command]
+pub fn git_config_snapshot(repo_path: Option<String>) -> Result<GitConfigSnapshot, String> {
+    git_config::snapshot(repo_path.as_deref()).map_err(String::from)
+}
+
+/// 把姓名和邮箱写入 `~/.gitconfig` 自身。
+#[tauri::command]
+pub fn git_config_set_entry(name: String, email: String) -> Result<(), String> {
+    git_config::set_entry(&name, &email).map_err(String::from)
+}
+
+/// 写入或更新一条目录 includeIf，并写目标文件自己的姓名和邮箱。
+#[tauri::command]
+pub fn git_config_upsert_include(
+    condition: String,
+    file_path: String,
+    name: String,
+    email: String,
+    previous_condition: Option<String>,
+) -> Result<(), String> {
+    git_config::upsert_include(
+        &condition,
+        &file_path,
+        &name,
+        &email,
+        previous_condition.as_deref(),
+    )
+    .map_err(String::from)
+}
+
+/// 从 `~/.gitconfig` 去掉一条 includeIf，不删除被引用的文件。
+#[tauri::command]
+pub fn git_config_remove_include(condition: String) -> Result<(), String> {
+    git_config::remove_include(&condition).map_err(String::from)
 }
 
 #[tauri::command]

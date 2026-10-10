@@ -3,6 +3,7 @@ mod blueprints;
 mod commands;
 mod error;
 mod git_cli;
+mod git_config;
 mod git_ops;
 mod models;
 mod settings;
@@ -11,9 +12,13 @@ mod workspace;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::Emitter;
 
-/// macOS 上 ⌘C/⌘V/⌘X 由原生 Edit 菜单派发到 webview；没有这些项则编辑器无法复制粘贴。
-/// 预定义 Select All 会选中整页，改成自定义项交给前端对当前文本框做全选。
+/// macOS 上 ⌘C/⌘V/⌘X/⌘A 由 Edit 菜单接收。
+/// Copy 交给前端，把输入框或页面上的当前选区写入剪贴板。
+/// Select All 只全选当前文本框。
 fn install_app_menu(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let copy = MenuItemBuilder::with_id("edit_copy", "Copy")
+        .accelerator("CmdOrCtrl+C")
+        .build(app)?;
     let select_all = MenuItemBuilder::with_id("edit_select_all", "Select All")
         .accelerator("CmdOrCtrl+A")
         .build(app)?;
@@ -22,7 +27,7 @@ fn install_app_menu(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
         .redo()
         .separator()
         .cut()
-        .copy()
+        .item(&copy)
         .paste()
         .item(&select_all)
         .build()?;
@@ -69,7 +74,10 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .on_menu_event(|app, event| {
-            if event.id() == "edit_select_all" {
+            let id = event.id();
+            if id == "edit_copy" {
+                let _ = app.emit("menu-edit-copy", ());
+            } else if id == "edit_select_all" {
                 let _ = app.emit("menu-edit-select-all", ());
             }
         })
@@ -152,6 +160,10 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::set_open_workspaces,
+            commands::git_config_snapshot,
+            commands::git_config_set_entry,
+            commands::git_config_upsert_include,
+            commands::git_config_remove_include,
             commands::list_blueprints,
             commands::get_blueprint,
             commands::upsert_blueprint,

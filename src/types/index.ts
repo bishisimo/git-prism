@@ -417,6 +417,45 @@ export interface GitSettings {
   fetchBeforePush: boolean;
 }
 
+/** `~/.gitconfig` 与它的目录 includeIf。不写入应用设置。 */
+export interface GitConfigSnapshot {
+  entryPath: string;
+  entryExists: boolean;
+  name: string;
+  email: string;
+  includes: GitIncludeRule[];
+  /** 入口里本页不编辑的 include / 非目录 includeIf 数量。 */
+  unmanagedIncludeCount: number;
+  effective: GitEffectiveIdentity | null;
+  localOverride: GitLocalIdentity | null;
+}
+
+/** 入口文件中的一条 `gitdir` / `gitdir/i` 引用。 */
+export interface GitIncludeRule {
+  condition: string;
+  configPath: string;
+  resolvedPath: string;
+  exists: boolean;
+  name: string;
+  email: string;
+  /** 被引用文件自身还有 include，本页不展开。 */
+  nestedIncludesIgnored: boolean;
+}
+
+/** 当前仓库经 Git 解析后的生效身份。 */
+export interface GitEffectiveIdentity {
+  name: string;
+  email: string;
+  nameOrigin: string;
+  emailOrigin: string;
+}
+
+/** 仓库本地 config 中会盖过全局的身份。 */
+export interface GitLocalIdentity {
+  name: string | null;
+  email: string | null;
+}
+
 export type ThemePreference = "light" | "dark" | "system";
 export type UiFontPreference = "source-sans" | "jetbrains-mono" | "system";
 export type UiFontSize = 12 | 13 | 14 | 15 | 16;

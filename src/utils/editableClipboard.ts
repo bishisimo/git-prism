@@ -6,9 +6,9 @@ import {
 } from "./textFieldKeys";
 
 /**
- * 给页面上的 input/textarea 接上系统剪贴板和文本导航快捷键。
+ * 给输入框接上系统剪贴板和文本导航快捷键，并把页面上的普通选区写入剪贴板。
  * WKWebView 会把 ⌘A 做成整页全选、把 ⌘←/⌘→ 当成历史返回/前进，这里自行落地。
- * CodeMirror 正文由编辑器自己处理，此处只拦截浏览器默认行为。
+ * CodeMirror 正文由编辑器自己处理。
  */
 export function installEditableClipboard(): void {
   document.addEventListener("keydown", onKey, true);
@@ -16,6 +16,7 @@ export function installEditableClipboard(): void {
   document.addEventListener("cut", (e) => onClipboard(e, "cut"), true);
   document.addEventListener("paste", (e) => onClipboard(e, "paste"), true);
   document.addEventListener("focusin", onFocusIn, true);
+  void listenMenuCopy();
   void listenMenuSelectAll();
 }
 
@@ -143,6 +144,44 @@ export function selectAllFocused(): void {
   }
 }
 
+/** 把当前输入框选区，或页面上选中的文字，写入系统剪贴板。 */
+function copyFocusedSelection(): void {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement) {
+    const cm = active.closest(".cm-content");
+    if (cm instanceof HTMLElement) {
+      cm.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "c",
+          code: "KeyC",
+          bubbles: true,
+          cancelable: true,
+          metaKey: IS_MAC,
+          ctrlKey: !IS_MAC,
+        }),
+      );
+      return;
+    }
+  }
+  const field = resolveField(active);
+  const fieldText = field ? selectedText(field) : "";
+  if (fieldText) {
+    void writeClipboard(fieldText);
+    return;
+  }
+  const text = window.getSelection()?.toString() ?? "";
+  if (text) void writeClipboard(text);
+}
+
+async function listenMenuCopy(): Promise<void> {
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    await listen("menu-edit-copy", () => copyFocusedSelection());
+  } catch {
+    /* 浏览器预览没有 Tauri */
+  }
+}
+
 async function listenMenuSelectAll(): Promise<void> {
   try {
     const { listen } = await import("@tauri-apps/api/event");
@@ -171,6 +210,12 @@ function onKey(e: KeyboardEvent): void {
     if (shortcut.action === "selectAll") {
       e.preventDefault();
       selectAllFocused();
+    } else if (shortcut.action === "clipboard" && shortcut.kind === "copy") {
+      const text = window.getSelection()?.toString() ?? "";
+      if (text) {
+        e.preventDefault();
+        void writeClipboard(text);
+      }
     }
     return;
   }

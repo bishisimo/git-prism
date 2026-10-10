@@ -486,15 +486,23 @@ export const useAppStore = defineStore("app", () => {
     }
   }
 
-  async function refreshActiveProject() {
+  /** 按路径刷新该仓库在列表中的摘要。 */
+  async function refreshProject(path: string) {
     const ws = activeWorkspace.value;
-    const project = activeProject.value;
-    if (!ws || !project) return;
-    const updated = await api.refreshProject(project.path);
+    if (!ws) return;
+    const project = ws.projects.find((p) => p.path === path);
+    if (!project) return;
+    const updated = await api.refreshProject(path);
     const idx = ws.projects.findIndex((p) => p.id === project.id);
     if (idx >= 0) {
       ws.projects[idx] = { ...updated, id: project.id };
     }
+  }
+
+  async function refreshActiveProject() {
+    const project = activeProject.value;
+    if (!project) return;
+    await refreshProject(project.path);
   }
 
   /** 轻量重扫当前 Workspace 根层文件列表（不跑 git status）。 */
@@ -1138,6 +1146,7 @@ export const useAppStore = defineStore("app", () => {
     showOverview,
     openBlueprintsPage,
     closeBlueprintsPage,
+    refreshProject,
     refreshActiveProject,
     refreshAllProjects,
     refreshWorkspaceFiles,

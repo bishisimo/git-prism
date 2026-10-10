@@ -22,7 +22,6 @@ import {
 
 const store = useAppStore();
 const message = useNotify();
-const loading = ref<string | null>(null);
 const pushShow = ref(false);
 const pushMode = ref<"pick" | "force-with-lease" | "force">("pick");
 const remotesShow = ref(false);
@@ -34,6 +33,26 @@ const lastPushOpts = ref<PushOptions>({});
 const project = computed(() => store.activeProject);
 const summary = computed(() => project.value?.summary);
 const git = computed(() => store.settings.git);
+
+type ToolbarOp = "fetch" | "pull" | "push";
+/** 进行中的获取 / 拉取 / 推送，按仓库路径记录。 */
+const busy = ref<Record<string, ToolbarOp>>({});
+
+function isBusy(action: ToolbarOp): boolean {
+  const path = project.value?.path;
+  return !!path && busy.value[path] === action;
+}
+
+function setBusy(path: string, action: ToolbarOp) {
+  busy.value = { ...busy.value, [path]: action };
+}
+
+function clearBusy(path: string, action: ToolbarOp) {
+  if (busy.value[path] !== action) return;
+  const next = { ...busy.value };
+  delete next[path];
+  busy.value = next;
+}
 
 const opInProgress = computed(() => {
   const op = summary.value?.op;
@@ -91,17 +110,18 @@ const pushMenu = computed<DropdownOption[]>(() => {
 async function run(action: "fetch" | "pull") {
   const p = project.value;
   if (!p) return;
-  loading.value = action;
+  const path = p.path;
+  setBusy(path, action);
   try {
-    if (action === "fetch") await api.fetch(p.path);
-    if (action === "pull") await api.pull(p.path);
-    await store.refreshActiveProject();
-    store.bumpRefsRevision();
+    if (action === "fetch") await api.fetch(path);
+    if (action === "pull") await api.pull(path);
+    await store.refreshProject(path);
+    if (store.activeProject?.path === path) store.bumpRefsRevision();
     message.success(action === "fetch" ? "获取完成" : "拉取完成");
   } catch (e) {
     message.error(String(e));
   } finally {
-    loading.value = null;
+    clearBusy(path, action);
   }
 }
 
@@ -120,13 +140,14 @@ async function resolveDefaultRemote(projectPath: string): Promise<string | null>
 async function quickPush() {
   const p = project.value;
   if (!p) return;
-  loading.value = "push";
+  const path = p.path;
+  setBusy(path, "push");
   const opts: PushOptions = {
     tags: git.value.pushTagsByDefault,
   };
   try {
     if (git.value.fetchBeforePush) {
-      await api.fetch(p.path);
+      await api.fetch(path);
     }
 
     if (!hasUpstream.value) {
@@ -141,14 +162,14 @@ async function quickPush() {
       opts.setUpstream = true;
     }
 
-    await api.push(p.path, opts);
+    await api.push(path, opts);
     message.success("推送完成");
-    await store.refreshActiveProject();
-    store.bumpRefsRevision();
+    await store.refreshProject(path);
+    if (store.activeProject?.path === path) store.bumpRefsRevision();
   } catch (e) {
     await presentPushFailure(e, opts);
   } finally {
-    loading.value = null;
+    clearBusy(path, "push");
   }
 }
 
@@ -319,13 +340,13 @@ function onPushMenu(key: string | number) {
         >
           {{ opResumeLabel }}
         </NButton>
-        <NButton size="small" :loading="loading === 'fetch'" @click="run('fetch')">获取</NButton>
-        <NButton size="small" :loading="loading === 'pull'" @click="run('pull')">拉取</NButton>
+        <NButton size="small" :loading="isBusy('fetch')" @click="run('fetch')">获取</NButton>
+        <NButton size="small" :loading="isBusy('pull')" @click="run('pull')">拉取</NButton>
         <div class="push-group">
           <NButton
             size="small"
             type="primary"
-            :loading="loading === 'push'"
+            :loading="isBusy('push')"
             :disabled="pushDisabled"
             :class="{ accent: canQuickPush }"
             :title="hasUpstream ? '推送到上游' : '推送到默认远程并设置上游'"

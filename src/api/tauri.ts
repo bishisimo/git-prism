@@ -18,6 +18,7 @@ import type {
   ConflictExplainResult,
   ConflictHunkSuggestion,
   ConflictStages,
+  GitConfigSnapshot,
   GrepPayload,
   ProjectGitSummary,
   ProjectRef,
@@ -395,6 +396,37 @@ export const api = {
 
   setOpenWorkspaces: (paths: string[]) =>
     invoke<AppSettings>("set_open_workspaces", { paths }),
+
+  /** 读取 ~/.gitconfig 的身份与目录 includeIf。repoPath 用来询问当前仓库的生效身份。 */
+  gitConfigSnapshot: (repoPath?: string | null) =>
+    invoke<GitConfigSnapshot>("git_config_snapshot", { repoPath: repoPath ?? null }),
+
+  /** 把姓名和邮箱写入 ~/.gitconfig 自身。 */
+  gitConfigSetEntry: (name: string, email: string) =>
+    invoke<void>("git_config_set_entry", { name, email }),
+
+  /**
+   * 写入或更新一条目录 includeIf，并写目标文件自己的姓名和邮箱。
+   * previousCondition 是改条件前文件里的那条。
+   */
+  gitConfigUpsertInclude: (args: {
+    condition: string;
+    filePath: string;
+    name: string;
+    email: string;
+    previousCondition?: string | null;
+  }) =>
+    invoke<void>("git_config_upsert_include", {
+      condition: args.condition,
+      filePath: args.filePath,
+      name: args.name,
+      email: args.email,
+      previousCondition: args.previousCondition ?? null,
+    }),
+
+  /** 从 ~/.gitconfig 去掉一条 includeIf，不删除被引用的文件。 */
+  gitConfigRemoveInclude: (condition: string) =>
+    invoke<void>("git_config_remove_include", { condition }),
 
   listBlueprints: () => invoke<Blueprint[]>("list_blueprints"),
 
