@@ -15,7 +15,13 @@ import { ChevronForwardOutline, InformationCircleOutline } from "@vicons/ionicon
 import { api } from "../../api/tauri";
 import { useNotify } from "../../composables/useNotify";
 import { useAppStore } from "../../stores/app";
-import type { GitConfigSnapshot, GitEffectiveIdentity, GitIncludeRule, GitLocalIdentity } from "../../types";
+import type {
+  GitConfigEntry,
+  GitConfigSnapshot,
+  GitEffectiveIdentity,
+  GitIncludeRule,
+  GitLocalIdentity,
+} from "../../types";
 
 const store = useAppStore();
 const message = useNotify();
@@ -29,6 +35,7 @@ const entryDirty = ref(false);
 const savingEntry = ref(false);
 
 const drawerOpen = ref(false);
+const drawerKind = ref<"include" | "key">("include");
 const savingRule = ref(false);
 const removingRule = ref(false);
 
@@ -45,12 +52,36 @@ const form = reactive({
   nested: false,
 });
 
+const keyForm = reactive({
+  mode: "create" as "create" | "edit",
+  originalKey: "",
+  key: "",
+  value: "",
+});
+
 const kindOptions = [
   { label: "区分大小写", value: "gitdir" },
   { label: "忽略大小写", value: "gitdir/i" },
 ];
 
-const drawerTitle = computed(() => (form.mode === "create" ? "添加条件配置" : "编辑条件配置"));
+const drawerTitle = computed(() => {
+  if (drawerKind.value === "key") {
+    return keyForm.mode === "create" ? "添加配置" : "编辑配置";
+  }
+  return form.mode === "create" ? "添加条件配置" : "编辑条件配置";
+});
+
+const entryGroups = computed(() => {
+  const groups: { group: string; items: GitConfigEntry[] }[] = [];
+  for (const entry of snap.value?.entries ?? []) {
+    const dot = entry.key.lastIndexOf(".");
+    const group = dot > 0 ? entry.key.slice(0, dot) : entry.key;
+    const found = groups.find((item) => item.group === group);
+    if (found) found.items.push(entry);
+    else groups.push({ group, items: [entry] });
+  }
+  return groups;
+});
 
 watch([entryName, entryEmail], () => {
   if (!snap.value || loading.value) return;
@@ -156,7 +187,13 @@ async function saveEntry() {
   }
 }
 
+function keyLeaf(key: string): string {
+  const dot = key.lastIndexOf(".");
+  return dot > 0 ? key.slice(dot + 1) : key;
+}
+
 function openCreate() {
+  drawerKind.value = "include";
   form.mode = "create";
   form.originalCondition = "";
   form.kind = "gitdir";
@@ -169,6 +206,7 @@ function openCreate() {
 }
 
 function openEdit(rule: GitIncludeRule) {
+  drawerKind.value = "include";
   const split = splitCondition(rule.condition);
   form.mode = "edit";
   form.originalCondition = rule.condition;
@@ -213,6 +251,66 @@ async function saveRule() {
     message.error(String(e));
   } finally {
     savingRule.value = false;
+  }
+}
+
+function openCreateKey() {
+  drawerKind.value = "key";
+  keyForm.mode = "create";
+  keyForm.originalKey = "";
+  keyForm.key = "";
+  keyForm.value = "";
+  drawerOpen.value = true;
+}
+
+function openEditKey(entry: GitConfigEntry) {
+  drawerKind.value = "key";
+  keyForm.mode = "edit";
+  keyForm.originalKey = entry.key;
+  keyForm.key = entry.key;
+  keyForm.value = entry.value;
+  drawerOpen.value = true;
+}
+
+async function saveKey() {
+  const key = keyForm.key.trim();
+  if (!key) {
+    message.error("请填写配置键");
+    return;
+  }
+  savingRule.value = true;
+  try {
+    await api.gitConfigSetKey({
+      key,
+      value: keyForm.value.trim(),
+      previousKey: keyForm.mode === "edit" ? keyForm.originalKey : null,
+    });
+    await load({ keepEntry: true });
+    const found = snap.value?.entries.find((item) => item.key.toLowerCase() === key.toLowerCase());
+    keyForm.mode = "edit";
+    keyForm.originalKey = found?.key ?? key;
+    keyForm.key = found?.key ?? key;
+    keyForm.value = found?.value ?? keyForm.value.trim();
+    message.success("已写入配置");
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    savingRule.value = false;
+  }
+}
+
+async function removeKey() {
+  if (!keyForm.originalKey) return;
+  removingRule.value = true;
+  try {
+    await api.gitConfigUnsetKey(keyForm.originalKey);
+    drawerOpen.value = false;
+    await load({ keepEntry: true });
+    message.success("已去掉这条配置");
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    removingRule.value = false;
   }
 }
 
@@ -320,11 +418,41 @@ async function removeRule() {
           另有 {{ snap.unmanagedIncludeCount }} 条不是目录条件的引用，此页不编辑。
         </p>
       </section>
+
+      <section class="module">
+        <header class="module-head module-head-row">
+          <div>
+            <p class="kicker">文件</p>
+            <h2>
+              其他配置
+              <span v-if="snap" class="count">{{ snap.entries.length }}</span>
+            </h2>
+          </div>
+          <NButton :disabled="!snap" @click="openCreateKey">添加</NButton>
+        </header>
+
+        <div v-if="snap && !snap.entries.length" class="empty">还没有其他配置。</div>
+        <div v-else-if="snap" class="entry-groups">
+          <section v-for="group in entryGroups" :key="group.group" class="entry-group">
+            <h3>{{ group.group }}</h3>
+            <ul class="rules">
+              <li v-for="entry in group.items" :key="entry.key">
+                <button type="button" class="rule" @click="openEditKey(entry)">
+                  <span class="rule-pattern">{{ keyLeaf(entry.key) }}</span>
+                  <span class="rule-value">{{ entry.value }}</span>
+                  <NIcon class="rule-chevron" :component="ChevronForwardOutline" :size="16" />
+                </button>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </section>
     </div>
   </NSpin>
 
   <NDrawer v-model:show="drawerOpen" :width="440" placement="right" display-directive="show">
     <NDrawerContent closable :title="drawerTitle">
+      <template v-if="drawerKind === 'include'">
       <section class="drawer-block">
         <h3>何时使用</h3>
         <div class="pair pair-match">
@@ -367,19 +495,43 @@ async function removeRule() {
         </div>
         <p v-if="form.nested" class="banner warn">此文件里还有 include，这里不会展开或编辑它们。</p>
       </section>
+      </template>
+
+      <section v-else class="drawer-block">
+        <label class="field">
+          <span>键</span>
+          <NInput v-model:value="keyForm.key" placeholder="init.defaultBranch" />
+        </label>
+        <label class="field">
+          <span>值</span>
+          <NInput v-model:value="keyForm.value" placeholder="main" />
+        </label>
+      </section>
 
       <template #footer>
         <div class="drawer-foot">
-          <NPopconfirm v-if="form.mode === 'edit'" @positive-click="removeRule">
+          <NPopconfirm
+            v-if="drawerKind === 'include' ? form.mode === 'edit' : keyForm.mode === 'edit'"
+            @positive-click="drawerKind === 'include' ? removeRule() : removeKey()"
+          >
             <template #trigger>
               <NButton type="error" quaternary :loading="removingRule" :disabled="savingRule">
-                删除这条引用
+                {{ drawerKind === "include" ? "删除这条引用" : "删除这条配置" }}
               </NButton>
             </template>
-            只从 ~/.gitconfig 去掉这条引用，不删除配置文件本身。
+            {{
+              drawerKind === "include"
+                ? "只从 ~/.gitconfig 去掉这条引用，不删除配置文件本身。"
+                : "从 ~/.gitconfig 去掉这条配置。"
+            }}
           </NPopconfirm>
           <span class="drawer-spacer" />
-          <NButton type="primary" :loading="savingRule" :disabled="removingRule" @click="saveRule">
+          <NButton
+            type="primary"
+            :loading="savingRule"
+            :disabled="removingRule"
+            @click="drawerKind === 'include' ? saveRule() : saveKey()"
+          >
             保存
           </NButton>
         </div>
@@ -618,7 +770,8 @@ async function removeRule() {
   color: var(--text-faint);
 }
 
-.rule-ident {
+.rule-ident,
+.rule-value {
   min-width: 0;
   font-size: 12.5px;
   color: var(--text-dim);
@@ -626,6 +779,29 @@ async function removeRule() {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
+}
+
+.rule-value {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.entry-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.entry-group h3 {
+  margin: 0 0 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-dim);
+}
+
+.drawer-block .field + .field {
+  margin-top: 12px;
 }
 
 .rule-chevron {

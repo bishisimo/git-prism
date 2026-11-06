@@ -424,10 +424,18 @@ export interface GitConfigSnapshot {
   name: string;
   email: string;
   includes: GitIncludeRule[];
+  /** 入口文件里除身份和 include 以外的键。 */
+  entries: GitConfigEntry[];
   /** 入口里本页不编辑的 include / 非目录 includeIf 数量。 */
   unmanagedIncludeCount: number;
   effective: GitEffectiveIdentity | null;
   localOverride: GitLocalIdentity | null;
+}
+
+/** 入口文件中的一条普通配置。 */
+export interface GitConfigEntry {
+  key: string;
+  value: string;
 }
 
 /** 入口文件中的一条 `gitdir` / `gitdir/i` 引用。 */

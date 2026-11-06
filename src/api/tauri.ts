@@ -428,6 +428,17 @@ export const api = {
   gitConfigRemoveInclude: (condition: string) =>
     invoke<void>("git_config_remove_include", { condition }),
 
+  /** 写入入口文件里的一条普通配置。previousKey 是改键名之前的那条。 */
+  gitConfigSetKey: (args: { key: string; value: string; previousKey?: string | null }) =>
+    invoke<void>("git_config_set_key", {
+      key: args.key,
+      value: args.value,
+      previousKey: args.previousKey ?? null,
+    }),
+
+  /** 从 ~/.gitconfig 去掉一条普通配置。 */
+  gitConfigUnsetKey: (key: string) => invoke<void>("git_config_unset_key", { key }),
+
   listBlueprints: () => invoke<Blueprint[]>("list_blueprints"),
 
   getBlueprint: (id: string) => invoke<Blueprint>("get_blueprint", { id }),

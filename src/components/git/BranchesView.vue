@@ -1498,6 +1498,9 @@ async function refreshBranchList(opts: { resetCollapse: boolean }) {
   const project = store.activeProject;
   if (!project) return;
   const keepName = selected.value?.name ?? null;
+  const hadBranches = branches.value.length > 0;
+  const prevCurrentName =
+    branches.value.find((b) => b.isCurrent && !b.isRemote)?.name ?? null;
   branches.value = await api.listBranches(project.path);
   if (opts.resetCollapse) {
     collapsed.value = {};
@@ -1505,8 +1508,27 @@ async function refreshBranchList(opts: { resetCollapse: boolean }) {
   initCollapse(localTree.value);
   initCollapse(remoteTree.value, { collapseAll: true });
 
-  const current = branches.value.find((b) => b.isCurrent) ?? branches.value[0] ?? null;
-  if (keepName) {
+  const current =
+    branches.value.find((b) => b.isCurrent && !b.isRemote) ??
+    branches.value.find((b) => b.isCurrent) ??
+    branches.value[0] ??
+    null;
+  // 检出目标变了（应用内切换，或外部 git checkout）时，右侧提交跟到当前分支。
+  // 重命名不会留下旧名，因此不会抢走正在查看的其它分支。
+  const prevStillExists =
+    !!prevCurrentName &&
+    branches.value.some((b) => !b.isRemote && b.name === prevCurrentName);
+  const checkedOutElsewhere =
+    hadBranches &&
+    !!current &&
+    !current.isRemote &&
+    current.name !== prevCurrentName &&
+    (prevCurrentName === null || prevStillExists);
+
+  if (checkedOutElsewhere) {
+    selected.value = current;
+    clearPicked();
+  } else if (keepName) {
     const still = branches.value.find((b) => b.name === keepName);
     selected.value = still ?? current;
   } else {

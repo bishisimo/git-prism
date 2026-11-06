@@ -1,7 +1,7 @@
 //! 读写全局 Git 配置入口 `~/.gitconfig`。
 //!
-//! 只看两层：入口文件自身的 `user.name` / `user.email`，以及它的 `includeIf`
-//!（`gitdir:` / `gitdir/i:`）。被引用文件只提供自己的姓名和邮箱，其中的 include 不再展开。
+//! 入口文件包含三块：`user.name` / `user.email`、目录 `includeIf`，以及其余键
+//!（如 `init.defaultBranch`、`commit.template`）。被引用文件只提供自己的姓名和邮箱，其中的 include 不再展开。
 
 use crate::error::{AppError, AppResult};
 use crate::git_cli;
@@ -19,12 +19,22 @@ pub struct GitConfigSnapshot {
     pub name: String,
     pub email: String,
     pub includes: Vec<GitIncludeRule>,
+    /// 入口文件里除身份和 include 以外的键，如 `init.defaultbranch`。
+    pub entries: Vec<GitConfigEntry>,
     /// 入口里还有本页不编辑的 include / 非目录 includeIf 时大于 0。
     pub unmanaged_include_count: u32,
     /// 当前仓库经 Git 解析后的生效身份；没有打开仓库时为 `None`。
     pub effective: Option<GitEffectiveIdentity>,
     /// 仓库本地 config 另有姓名或邮箱时给出，这些值会盖过全局。
     pub local_override: Option<GitLocalIdentity>,
+}
+
+/// 入口文件中的一条普通配置，不含身份和 include。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitConfigEntry {
+    pub key: String,
+    pub value: String,
 }
 
 /// 入口文件中的一条目录条件引用。
@@ -105,6 +115,25 @@ pub fn remove_include(condition: &str) -> AppResult<()> {
     unset_include(&entry, condition)
 }
 
+/// 写入或更新入口文件里的一条普通配置。姓名、邮箱和 include 不走这里。
+///
+/// `previous_key` 是改键名之前的那条；不同时会先去掉旧键。
+pub fn set_entry_key(key: &str, value: &str, previous_key: Option<&str>) -> AppResult<()> {
+    let entry = global_gitconfig()?;
+    write_entry_key(&entry, key, value, previous_key)
+}
+
+/// 从 `~/.gitconfig` 去掉一条普通配置。
+pub fn unset_entry_key(key: &str) -> AppResult<()> {
+    let entry = global_gitconfig()?;
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(AppError::msg("请指定要删除的配置键"));
+    }
+    validate_general_key(key)?;
+    unset_config_key(&entry, key, false)
+}
+
 fn global_gitconfig() -> AppResult<PathBuf> {
     let home = dirs::home_dir().ok_or_else(|| AppError::msg("无法定位用户主目录"))?;
     Ok(home.join(".gitconfig"))
@@ -114,6 +143,7 @@ fn read_snapshot(entry: &Path, repo: Option<&Path>) -> AppResult<GitConfigSnapsh
     let home = dirs::home_dir();
     let pairs = list_config_file(entry)?;
     let mut includes = Vec::new();
+    let mut entries = Vec::new();
     let mut unmanaged_include_count = 0u32;
     for (key, value) in &pairs {
         if let Some(condition) = include_if_condition(key) {
@@ -124,6 +154,11 @@ fn read_snapshot(entry: &Path, repo: Option<&Path>) -> AppResult<GitConfigSnapsh
             }
         } else if is_include_directive(key) {
             unmanaged_include_count += 1;
+        } else if is_general_entry(key) {
+            entries.push(GitConfigEntry {
+                key: key.clone(),
+                value: value.clone(),
+            });
         }
     }
 
@@ -138,6 +173,7 @@ fn read_snapshot(entry: &Path, repo: Option<&Path>) -> AppResult<GitConfigSnapsh
         name: last_value(&pairs, "user.name"),
         email: last_value(&pairs, "user.email"),
         includes,
+        entries,
         unmanaged_include_count,
         effective,
         local_override,
@@ -208,6 +244,72 @@ fn write_include(
     set_key(entry, &include_config_key(&condition), file_path)?;
     write_user_identity(&resolved, name, email)?;
     Ok(())
+}
+
+fn write_entry_key(
+    entry: &Path,
+    key: &str,
+    value: &str,
+    previous_key: Option<&str>,
+) -> AppResult<()> {
+    let key = key.trim();
+    let value = value.trim();
+    validate_general_key(key)?;
+    require_single_line("配置值", value)?;
+    if let Some(parent) = entry.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if let Some(previous) = previous_key.map(str::trim).filter(|s| !s.is_empty()) {
+        if previous != key {
+            validate_general_key(previous)?;
+            unset_config_key(entry, previous, true)?;
+        }
+    }
+    set_key(entry, key, value)
+}
+
+fn unset_config_key(file: &Path, key: &str, missing_ok: bool) -> AppResult<()> {
+    let cwd = config_cwd(file);
+    let result = git_at(
+        &cwd,
+        vec![
+            "config".into(),
+            "--file".into(),
+            path_arg(file),
+            "--unset-all".into(),
+            key.into(),
+        ],
+        &[0],
+    );
+    match result {
+        Ok(_) => Ok(()),
+        Err(err) if missing_ok && is_missing_key(&err) => Ok(()),
+        Err(err) if is_missing_key(&err) => Err(AppError::msg("没有找到这条配置")),
+        Err(err) => Err(err),
+    }
+}
+
+fn validate_general_key(key: &str) -> AppResult<()> {
+    require_single_line("配置键", key)?;
+    if key.is_empty() || key.contains(' ') || !key.contains('.') {
+        return Err(AppError::msg("配置键形如 init.defaultBranch"));
+    }
+    if is_include_directive(key) {
+        return Err(AppError::msg("include 写在按目录引用里"));
+    }
+    if !is_general_entry(key) {
+        return Err(AppError::msg("姓名和邮箱写在入口里"));
+    }
+    Ok(())
+}
+
+/// 入口文件里可由「其他配置」编辑的键。身份和 include 各自有入口。
+fn is_general_entry(key: &str) -> bool {
+    if is_include_directive(key) {
+        return false;
+    }
+    let key = key.to_ascii_lowercase();
+    key != "user.name" && key != "user.email"
 }
 
 fn unset_include(entry: &Path, condition: &str) -> AppResult<()> {
@@ -533,6 +635,14 @@ mod tests {
         assert!(is_directory_include("gitdir:~/foo.bar/"));
         assert!(is_directory_include("gitdir/i:~/Work/"));
         assert!(!is_directory_include("onbranch:main"));
+        assert!(is_general_entry("init.defaultbranch"));
+        assert!(is_general_entry("commit.template"));
+        assert!(is_general_entry("core.autocrlf"));
+        assert!(is_general_entry("filter.lfs.clean"));
+        assert!(!is_general_entry("user.name"));
+        assert!(!is_general_entry("user.email"));
+        assert!(!is_general_entry("include.path"));
+        assert!(!is_general_entry("includeif.gitdir:~/a/.path"));
     }
 
     #[test]
@@ -639,6 +749,37 @@ mod tests {
         assert!(snap.includes[0].nested_includes_ignored);
         assert_eq!(snap.unmanaged_include_count, 2);
         assert!(snap.effective.is_none());
+        assert!(snap.entries.iter().all(|e| e.key != "user.name"));
+
+        write_entry_key(&entry, "init.defaultBranch", "main", None).unwrap();
+        write_entry_key(&entry, "filter.lfs.required", "true", None).unwrap();
+        let snap = read_snapshot(&entry, None).unwrap();
+        assert!(snap
+            .entries
+            .iter()
+            .any(|e| e.key == "init.defaultbranch" && e.value == "main"));
+        assert!(snap
+            .entries
+            .iter()
+            .any(|e| e.key == "filter.lfs.required" && e.value == "true"));
+        write_entry_key(&entry, "init.defaultBranch", "trunk", Some("init.defaultbranch")).unwrap();
+        let snap = read_snapshot(&entry, None).unwrap();
+        assert_eq!(
+            snap.entries
+                .iter()
+                .filter(|e| e.key == "init.defaultbranch")
+                .count(),
+            1
+        );
+        assert_eq!(
+            snap.entries
+                .iter()
+                .find(|e| e.key == "init.defaultbranch")
+                .map(|e| e.value.as_str()),
+            Some("trunk")
+        );
+        unset_config_key(&entry, "init.defaultbranch", false).unwrap();
+        unset_config_key(&entry, "filter.lfs.required", false).unwrap();
 
         write_include(
             &entry,

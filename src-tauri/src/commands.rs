@@ -727,6 +727,22 @@ pub fn git_config_remove_include(condition: String) -> Result<(), String> {
     git_config::remove_include(&condition).map_err(String::from)
 }
 
+/// 写入入口文件里的一条普通配置，如 `init.defaultBranch`。
+#[tauri::command]
+pub fn git_config_set_key(
+    key: String,
+    value: String,
+    previous_key: Option<String>,
+) -> Result<(), String> {
+    git_config::set_entry_key(&key, &value, previous_key.as_deref()).map_err(String::from)
+}
+
+/// 从 `~/.gitconfig` 去掉一条普通配置。
+#[tauri::command]
+pub fn git_config_unset_key(key: String) -> Result<(), String> {
+    git_config::unset_entry_key(&key).map_err(String::from)
+}
+
 #[tauri::command]
 pub fn list_blueprints() -> Result<Vec<Blueprint>, String> {
     blueprints::list_blueprints().map_err(String::from)

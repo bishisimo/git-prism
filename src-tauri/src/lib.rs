@@ -164,6 +164,8 @@ pub fn run() {
             commands::git_config_set_entry,
             commands::git_config_upsert_include,
             commands::git_config_remove_include,
+            commands::git_config_set_key,
+            commands::git_config_unset_key,
             commands::list_blueprints,
             commands::get_blueprint,
             commands::upsert_blueprint,
