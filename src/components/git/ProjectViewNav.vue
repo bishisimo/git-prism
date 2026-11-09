@@ -3,7 +3,7 @@
  * 项目主视图分段导航。
  * 在概览 / 变更 / 分支 / 文件 / 引用日志之间切换；⌘/Ctrl+1–5 与方向键均可操作。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted } from "vue";
 import { NIcon } from "naive-ui";
 import {
   FolderOpenOutline,
@@ -34,10 +34,7 @@ const TABS: {
 ];
 
 const store = useAppStore();
-const trackRef = ref<HTMLElement | null>(null);
 const btnRefs: HTMLButtonElement[] = [];
-const ready = ref(false);
-const thumb = ref({ width: 0, x: 0 });
 
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
@@ -59,18 +56,6 @@ const changeBadge = computed(() => {
 
 function setBtnRef(el: unknown, i: number) {
   if (el instanceof HTMLButtonElement) btnRefs[i] = el;
-}
-
-function updateThumb() {
-  const track = trackRef.value;
-  const active = btnRefs[TABS.findIndex((t) => t.id === view.value)];
-  if (!track || !active) return;
-  const tr = track.getBoundingClientRect();
-  const ar = active.getBoundingClientRect();
-  thumb.value = {
-    width: ar.width,
-    x: ar.left - tr.left,
-  };
 }
 
 function select(id: ProjectTab) {
@@ -98,43 +83,18 @@ function onGlobalKeydown(e: KeyboardEvent) {
   select(TABS[n - 1].id);
 }
 
-let ro: ResizeObserver | null = null;
-
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
-  ro = new ResizeObserver(() => updateThumb());
-  if (trackRef.value) ro.observe(trackRef.value);
-  void nextTick(() => {
-    updateThumb();
-    requestAnimationFrame(() => {
-      ready.value = true;
-    });
-  });
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onGlobalKeydown);
-  ro?.disconnect();
-});
-
-watch([view, changeBadge], async () => {
-  await nextTick();
-  updateThumb();
 });
 </script>
 
 <template>
   <nav class="nav" aria-label="项目视图">
-    <div ref="trackRef" class="track" role="tablist">
-      <div
-        class="thumb"
-        :class="{ ready }"
-        :style="{
-          width: `${thumb.width}px`,
-          transform: `translateX(${thumb.x}px)`,
-        }"
-        aria-hidden="true"
-      />
+    <div class="track" role="tablist">
       <button
         v-for="(tab, i) in TABS"
         :key="tab.id"
@@ -164,69 +124,47 @@ watch([view, changeBadge], async () => {
 <style scoped>
 .nav {
   container-type: inline-size;
-  padding: 0 12px 8px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-toolbar) 84%, var(--bg-window));
 }
 
 .track {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-muted);
-}
-
-.thumb {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 0;
-  border-radius: var(--radius);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-soft);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.thumb.ready {
-  transition:
-    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    width 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
 }
 
 .item {
   position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   min-width: 0;
-  height: 30px;
-  padding: 0 8px;
+  height: var(--chrome-h);
+  padding: 0 12px;
   border: none;
-  border-radius: var(--radius);
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--text-dim);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-size: 13px;
+  font-weight: 400;
   cursor: pointer;
   user-select: none;
 }
 
 .item:hover {
   color: var(--text);
-}
-
-.item:not(.active):hover {
   background: color-mix(in srgb, var(--bg-hover) 70%, transparent);
 }
 
 .item.active {
   color: var(--accent-deep);
+  font-weight: 650;
+  border-bottom-color: var(--accent);
 }
 
 .item:focus {
@@ -234,7 +172,8 @@ watch([view, changeBadge], async () => {
 }
 
 .item:focus-visible {
-  box-shadow: var(--focus-ring);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .icon {
@@ -254,26 +193,19 @@ watch([view, changeBadge], async () => {
 
 .badge {
   flex-shrink: 0;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  display: inline-grid;
-  place-items: center;
-  font-size: 10px;
-  font-weight: 700;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
 .badge.warn {
   color: var(--warn);
-  background: var(--warn-soft);
 }
 
 .badge.danger {
   color: var(--danger);
-  background: var(--danger-soft);
 }
 
 @container (max-width: 560px) {
@@ -287,9 +219,4 @@ watch([view, changeBadge], async () => {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .thumb.ready {
-    transition: none;
-  }
-}
 </style>

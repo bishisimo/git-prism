@@ -96,8 +96,22 @@ async function onFocusRefreshed() {
     </div>
     <template v-else>
       <WorkspaceTabBar />
+      <div
+        v-if="store.busy && !store.booting"
+        class="busy-status"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="busy-dot" aria-hidden="true" />
+        正在更新工作区
+      </div>
 
-      <NSpin :show="store.booting || store.busy" class="body-spin">
+      <NSpin
+        :show="store.booting"
+        class="body-spin"
+        :class="{ 'is-busy': store.busy && !store.booting }"
+        :aria-busy="store.booting || store.busy"
+      >
         <div v-if="store.blueprintsPageOpen && !store.activeWorkspace" class="body">
           <BlueprintsView />
         </div>
@@ -117,10 +131,43 @@ async function onFocusRefreshed() {
 
 <style scoped>
 .shell {
+  position: relative;
   height: 100%;
   display: flex;
   flex-direction: column;
   background: transparent;
+}
+
+.busy-status {
+  position: absolute;
+  top: 52px;
+  right: 14px;
+  z-index: 20;
+  height: 28px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-dim);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-elevated);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.busy-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: busy-pulse 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes busy-pulse {
+  from { opacity: 0.35; transform: scale(0.8); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 .app-focus {
@@ -137,6 +184,11 @@ async function onFocusRefreshed() {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.body-spin.is-busy :deep(.n-spin-content) {
+  pointer-events: none;
+  user-select: none;
 }
 
 .body-spin :deep(.n-spin-container),

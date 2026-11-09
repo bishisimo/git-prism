@@ -2,7 +2,7 @@
 import { useAppStore } from "../../stores/app";
 import { NButton, NDropdown } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { AddOutline, SettingsOutline, GridOutline, ChevronDownOutline } from "@vicons/ionicons5";
 import { NIcon } from "naive-ui";
 import BlueprintWizardModal from "./BlueprintWizardModal.vue";
@@ -15,6 +15,7 @@ import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 const store = useAppStore();
 const wizardShow = ref(false);
 const newWsShow = ref(false);
+const tabRefs: HTMLButtonElement[] = [];
 
 const watchEnabled = computed(() => store.settings.watchedBaselines.length > 0);
 const { probing, probeNow } = useBranchWatchPoller({
@@ -67,44 +68,88 @@ function workspaceDirty(id: string) {
     (p) => p.summary.dirty || p.summary.conflicted || (p.summary.op && p.summary.op !== "none"),
   ) ?? false;
 }
+
+function setTabRef(el: unknown, index: number) {
+  if (el instanceof HTMLButtonElement) tabRefs[index] = el;
+}
+
+function onTabKeydown(event: KeyboardEvent, index: number) {
+  const count = store.workspaces.length;
+  if (!count) return;
+  let next = -1;
+  if (event.key === "ArrowRight") next = (index + 1) % count;
+  else if (event.key === "ArrowLeft") next = (index - 1 + count) % count;
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = count - 1;
+  if (next < 0) return;
+  event.preventDefault();
+  store.selectWorkspace(store.workspaces[next].id);
+  void nextTick(() => tabRefs[next]?.focus());
+}
+
+function closeWorkspace(id: string, index: number) {
+  store.closeWorkspace(id);
+  void nextTick(() => {
+    const next = Math.min(index, store.workspaces.length - 1);
+    if (next >= 0) tabRefs[next]?.focus();
+  });
+}
 </script>
 
 <template>
   <div class="ws-tabs">
-    <button
-      v-for="ws in store.workspaces"
-      :key="ws.id"
-      type="button"
-      class="ws-tab"
-      :class="{ active: ws.id === store.activeWorkspaceId }"
-      @click="store.selectWorkspace(ws.id)"
-      @click.middle.prevent="store.closeWorkspace(ws.id)"
-    >
-      <span class="dot" :class="{ dirty: workspaceDirty(ws.id) }" />
-      <span class="name">{{ ws.name }}</span>
-      <span
-        class="close"
-        title="关闭"
-        @click.stop="store.closeWorkspace(ws.id)"
-      >×</span>
-    </button>
+    <div class="brand-lockup" aria-label="Git Prism">
+      <span class="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
+      <span class="brand-name">PRISM</span>
+    </div>
 
-    <NDropdown trigger="click" :options="addOptions" @select="onAddSelect">
-      <button type="button" class="ws-add" title="打开 / 新建 / 从蓝图创建">
-        <NIcon :component="AddOutline" :size="15" />
-      </button>
-    </NDropdown>
-    <NDropdown
-      v-if="recentOptions.length"
-      trigger="click"
-      :options="recentOptions"
-      :menu-props="recentMenuProps"
-      @select="onRecentSelect"
-    >
-      <button type="button" class="ws-add" title="最近打开">
-        <NIcon :component="ChevronDownOutline" :size="14" />
-      </button>
-    </NDropdown>
+    <div class="tab-strip" role="tablist" aria-label="Workspace">
+      <div
+        v-for="(ws, index) in store.workspaces"
+        :key="ws.id"
+        class="ws-tab-wrap"
+        :class="{ active: ws.id === store.activeWorkspaceId }"
+      >
+        <button
+          :ref="(el) => setTabRef(el, index)"
+          type="button"
+          class="ws-tab"
+          role="tab"
+          :aria-selected="ws.id === store.activeWorkspaceId"
+          :tabindex="ws.id === store.activeWorkspaceId ? 0 : -1"
+          @click="store.selectWorkspace(ws.id)"
+          @click.middle.prevent="closeWorkspace(ws.id, index)"
+          @keydown="onTabKeydown($event, index)"
+        >
+          <span class="dot" :class="{ dirty: workspaceDirty(ws.id) }" />
+          <span class="name">{{ ws.name }}</span>
+        </button>
+        <button
+          type="button"
+          class="close"
+          :aria-label="`关闭 Workspace ${ws.name}`"
+          title="关闭 Workspace"
+          @click="closeWorkspace(ws.id, index)"
+        >×</button>
+      </div>
+
+      <NDropdown trigger="click" :options="addOptions" @select="onAddSelect">
+        <button type="button" class="ws-add" title="打开 / 新建 / 从蓝图创建">
+          <NIcon :component="AddOutline" :size="15" />
+        </button>
+      </NDropdown>
+      <NDropdown
+        v-if="recentOptions.length"
+        trigger="click"
+        :options="recentOptions"
+        :menu-props="recentMenuProps"
+        @select="onRecentSelect"
+      >
+        <button type="button" class="ws-add" title="最近打开">
+          <NIcon :component="ChevronDownOutline" :size="14" />
+        </button>
+      </NDropdown>
+    </div>
 
     <div class="actions">
       <NButton
@@ -130,52 +175,109 @@ function workspaceDirty(id: string) {
 
 <style scoped>
 .ws-tabs {
-  height: 38px;
+  height: 44px;
   background: var(--bg-chrome);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid color-mix(in srgb, var(--bg-chrome) 82%, white);
   display: flex;
   align-items: center;
-  padding: 0 8px;
-  gap: 4px;
+  padding: 0 10px;
+  gap: 10px;
   flex-shrink: 0;
+}
+
+.brand-lockup {
+  height: 28px;
+  padding-right: 12px;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--text-on-chrome);
+}
+
+.brand-mark {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px;
+  transform: rotate(45deg) scale(0.8);
+}
+
+.brand-mark i {
+  display: block;
+  border-radius: 1px;
+}
+
+.brand-mark i:nth-child(1) { background: #51cf66; }
+.brand-mark i:nth-child(2) { background: #4dabf7; }
+.brand-mark i:nth-child(3) { background: #ffd43b; }
+.brand-mark i:nth-child(4) { background: #ff6b6b; }
+
+.brand-name {
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.tab-strip {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tab-strip::-webkit-scrollbar { display: none; }
+
+.ws-tab-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  max-width: 180px;
+  border-radius: var(--radius);
+  color: var(--text-on-chrome-dim);
 }
 
 .ws-tab {
   display: flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
   height: 28px;
-  padding: 0 10px;
-  max-width: 180px;
+  padding: 0 30px 0 10px;
   border: none;
+  border-radius: inherit;
   background: transparent;
-  color: var(--text-dim);
+  color: inherit;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
-  border-radius: var(--radius);
-  position: relative;
 }
 
-.ws-tab:hover {
-  background: var(--bg-hover);
-  color: var(--text);
+.ws-tab-wrap:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-on-chrome);
 }
 
-.ws-tab.active {
-  background: var(--accent-soft);
-  color: var(--text);
+.ws-tab-wrap.active {
+  background: rgba(255, 255, 255, 0.13);
+  color: var(--text-on-chrome);
 }
 
-.ws-tab.active::after {
+.ws-tab-wrap.active::after {
   content: "";
   position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 3px;
+  left: 10px;
+  right: 10px;
+  bottom: -5px;
+  height: 2px;
   background: var(--accent);
-  border-radius: 0 2px 2px 0;
+  border-radius: 2px 2px 0 0;
 }
 
 .dot {
@@ -193,12 +295,16 @@ function workspaceDirty(id: string) {
 }
 
 .name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .close {
+  position: absolute;
+  right: 6px;
+  top: 6px;
   opacity: 0;
   width: 16px;
   height: 16px;
@@ -207,17 +313,22 @@ function workspaceDirty(id: string) {
   place-items: center;
   font-size: 13px;
   line-height: 1;
-  color: var(--text-faint);
+  color: var(--text-on-chrome-dim);
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
 }
 
-.ws-tab:hover .close,
-.ws-tab.active .close {
+.ws-tab-wrap:hover .close,
+.ws-tab-wrap.active .close,
+.close:focus-visible {
   opacity: 1;
 }
 
 .close:hover {
-  background: var(--bg-hover);
-  color: var(--text);
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-on-chrome);
 }
 
 .ws-add {
@@ -226,7 +337,7 @@ function workspaceDirty(id: string) {
   margin: 0 0 0 2px;
   border: none;
   background: transparent;
-  color: var(--text-dim);
+  color: var(--text-on-chrome-dim);
   cursor: pointer;
   border-radius: var(--radius);
   display: grid;
@@ -234,8 +345,8 @@ function workspaceDirty(id: string) {
 }
 
 .ws-add:hover {
-  background: var(--bg-hover);
-  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-on-chrome);
 }
 
 .actions {
@@ -244,5 +355,21 @@ function workspaceDirty(id: string) {
   align-items: center;
   gap: 4px;
   padding-right: 2px;
+  color: var(--text-on-chrome-dim);
+}
+
+.actions :deep(.n-button) {
+  color: var(--text-on-chrome-dim);
+}
+
+.actions :deep(.n-button:hover) {
+  color: var(--text-on-chrome);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 760px) {
+  .brand-name { display: none; }
+  .brand-lockup { padding-right: 8px; }
+  .actions :deep(.n-button__content > span:not(.n-icon)) { display: none; }
 }
 </style>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useAppStore } from "../../stores/app";
-import { NButton, NDropdown, useDialog } from "naive-ui";
+import { NDropdown, NIcon, NInput, useDialog } from "naive-ui";
+import { AddOutline, RefreshOutline, SearchOutline } from "@vicons/ionicons5";
 import { useNotify } from "../../composables/useNotify";
 import type { DropdownOption } from "naive-ui";
 import type { FileEntry, ProjectRef } from "../../types";
@@ -25,6 +26,8 @@ const menuShow = ref(false);
 const menuX = ref(0);
 const menuY = ref(0);
 const menuProject = ref<ProjectRef | null>(null);
+const projectQuery = ref("");
+const projectButtonRefs = new Map<string, HTMLButtonElement>();
 
 const { width: sidebarWidth, onHandleDown: onSidebarResize } = useDragWidth(268, {
   min: 200,
@@ -78,6 +81,53 @@ const projectGroups = computed<ProjectGroup[]>(() => {
     return { repoKey, label, projects: list };
   });
 });
+
+const filteredProjectGroups = computed<ProjectGroup[]>(() => {
+  const query = projectQuery.value.trim().toLocaleLowerCase();
+  if (!query) return projectGroups.value;
+  return projectGroups.value
+    .map((group) => ({
+      ...group,
+      projects: group.projects.filter((project) =>
+        [
+          project.name,
+          project.branch,
+          project.path,
+          project.remoteLabel,
+          project.summary.remoteShort,
+          project.summary.upstream,
+        ].some((value) => value?.toLocaleLowerCase().includes(query)),
+      ),
+    }))
+    .filter((group) => group.projects.length > 0);
+});
+
+const filteredProjectCount = computed(() =>
+  filteredProjectGroups.value.reduce((total, group) => total + group.projects.length, 0),
+);
+
+const filteredProjects = computed(() =>
+  filteredProjectGroups.value.flatMap((group) => group.projects),
+);
+
+function setProjectRef(element: unknown, id: string) {
+  if (element instanceof HTMLButtonElement) projectButtonRefs.set(id, element);
+  else projectButtonRefs.delete(id);
+}
+
+function onProjectKeydown(event: KeyboardEvent, project: ProjectRef) {
+  const projects = filteredProjects.value;
+  const current = projects.findIndex((item) => item.id === project.id);
+  if (current < 0) return;
+  let next = -1;
+  if (event.key === "ArrowDown") next = Math.min(current + 1, projects.length - 1);
+  else if (event.key === "ArrowUp") next = Math.max(current - 1, 0);
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = projects.length - 1;
+  if (next < 0 || next === current) return;
+  event.preventDefault();
+  projectButtonRefs.get(projects[next].id)?.focus();
+}
 
 function isLinkedOutside(p: ProjectRef): boolean {
   const root = store.activeWorkspace?.rootPath;
@@ -197,6 +247,7 @@ watch(
   () => store.activeWorkspace?.id,
   () => {
     expanded.value = {};
+    projectQuery.value = "";
   },
 );
 
@@ -217,28 +268,47 @@ watch(
   >
     <div class="section">
       <div class="section-head">
-        <span>Projects</span>
+        <span>项目 <b>{{ store.activeWorkspace.projects.length }}</b></span>
         <div class="head-actions">
-          <button type="button" class="link" @click="openAdd">添加</button>
-          <button type="button" class="link" @click="store.refreshAllProjects()">刷新</button>
+          <button type="button" class="icon-btn" title="添加项目" @click="openAdd">
+            <NIcon :component="AddOutline" :size="15" />
+          </button>
+          <button type="button" class="icon-btn" title="刷新项目状态" @click="store.refreshAllProjects()">
+            <NIcon :component="RefreshOutline" :size="14" />
+          </button>
         </div>
       </div>
+      <NInput
+        v-if="store.activeWorkspace.projects.length >= 4"
+        v-model:value="projectQuery"
+        class="project-search"
+        size="small"
+        clearable
+        placeholder="查找项目、分支或远程"
+        aria-label="查找项目、分支或远程"
+        @keydown.esc.stop="projectQuery = ''"
+      >
+        <template #prefix><NIcon :component="SearchOutline" :size="14" /></template>
+      </NInput>
       <div class="project-list">
-        <template v-for="g in projectGroups" :key="g.repoKey">
+        <template v-for="g in filteredProjectGroups" :key="g.repoKey">
           <div v-if="g.projects.length > 1" class="group-label" :title="g.repoKey">
             {{ g.label }}
           </div>
           <button
             v-for="p in g.projects"
             :key="p.id"
+            :ref="(element) => setProjectRef(element, p.id)"
             type="button"
             class="project-item"
             :class="{
               active: store.activeWorkspace.selectedProjectId === p.id,
               nested: g.projects.length > 1 && p.isWorktree,
             }"
+            :aria-current="store.activeWorkspace.selectedProjectId === p.id ? 'page' : undefined"
             @click="store.selectProject(p.id)"
             @contextmenu="openContext($event, p)"
+            @keydown="onProjectKeydown($event, p)"
           >
             <span class="p-name">{{ p.name }}</span>
             <span class="p-branch">{{ p.branch || "—" }}</span>
@@ -250,7 +320,10 @@ watch(
             <span class="p-status" :class="statusClass(p)">{{ statusText(p) }}</span>
           </button>
         </template>
-        <div v-if="!store.activeWorkspace.projects.length" class="empty">
+        <div v-if="projectQuery && !filteredProjectCount" class="empty search-empty">
+          没有匹配“{{ projectQuery }}”的项目
+        </div>
+        <div v-else-if="!store.activeWorkspace.projects.length" class="empty">
           未发现 Git 项目
         </div>
       </div>
@@ -268,12 +341,6 @@ watch(
         :preview-path="store.activeWorkspace.previewPath"
         @open="onWorkspaceEntry"
       />
-    </div>
-
-    <div class="footer">
-      <NButton dashed block size="small" @click="openAdd">
-        + 添加项目
-      </NButton>
     </div>
 
     <div
@@ -326,7 +393,9 @@ watch(
 }
 
 .section {
-  padding: 14px 10px 10px;
+  padding: 12px 8px 10px;
+  max-height: 56%;
+  overflow-y: auto;
 }
 
 .section.files {
@@ -334,42 +403,60 @@ watch(
   min-height: 0;
   overflow: auto;
   border-top: 1px solid var(--border);
-  margin-top: 4px;
+  margin-top: 2px;
   padding-top: 10px;
+  max-height: none;
 }
 
 .section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  min-height: 28px;
+  padding: 0 6px 6px 8px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-dim);
+}
+
+.section-head b {
+  margin-left: 3px;
   color: var(--text-faint);
-}
-
-.link {
-  border: none;
-  background: none;
-  color: var(--accent-deep);
   font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  letter-spacing: 0;
-  text-transform: none;
-  padding: 0;
+  font-weight: 500;
 }
 
-.link:hover {
-  color: var(--accent);
+.project-search {
+  margin: 0 2px 8px;
+  width: calc(100% - 4px);
+}
+
+.project-search :deep(.n-input__input-el) {
+  font-size: 12px;
+}
+
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.icon-btn:hover {
+  color: var(--text);
+  background: var(--bg-hover);
 }
 
 .head-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 2px;
 }
 
 .project-list {
@@ -379,11 +466,9 @@ watch(
 }
 
 .group-label {
-  margin: 8px 10px 2px;
-  font-size: 10.5px;
+  margin: 10px 10px 4px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -403,7 +488,8 @@ watch(
   text-align: left;
   border: none;
   background: transparent;
-  padding: 8px 10px 8px 12px;
+  min-height: 48px;
+  padding: 7px 9px 7px 12px;
   border-radius: var(--radius);
   cursor: pointer;
   color: var(--text);
@@ -430,12 +516,12 @@ watch(
   bottom: 7px;
   width: 3px;
   background: var(--accent);
-  border-radius: 0 2px 2px 0;
+  border-radius: 0 3px 3px 0;
 }
 
 .p-name {
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   letter-spacing: -0.01em;
   min-width: 0;
   overflow: hidden;
@@ -460,13 +546,10 @@ watch(
 
 .tag {
   display: inline-block;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-muted);
-  color: var(--text-dim);
-  margin-right: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-faint);
+  margin-right: 6px;
 }
 
 .tag.dim {
@@ -476,7 +559,6 @@ watch(
 
 .tag.warn {
   color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 
 .p-status {
@@ -512,9 +594,10 @@ watch(
   color: var(--text-faint);
 }
 
-.footer {
-  margin-top: auto;
-  padding: 10px;
-  border-top: 1px solid var(--border);
+.search-empty {
+  padding-block: 18px;
+  text-align: center;
+  line-height: 1.5;
 }
+
 </style>

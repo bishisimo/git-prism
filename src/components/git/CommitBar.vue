@@ -347,7 +347,6 @@ async function generate() {
   gap: 12px;
   align-items: stretch;
   flex-shrink: 0;
-  box-shadow: 0 -4px 12px rgba(26, 35, 48, 0.03);
 }
 
 .msg-col {
@@ -375,10 +374,6 @@ async function generate() {
   border-radius: var(--radius);
   background: var(--bg-panel);
   overflow: hidden;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease,
-    opacity 0.15s ease;
 }
 
 .gen-group:hover:not(.disabled) {
@@ -386,8 +381,7 @@ async function generate() {
 }
 
 .gen-group.busy {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--border-strong);
 }
 
 .gen-group.disabled {
@@ -419,14 +413,14 @@ async function generate() {
   border-radius: 0 !important;
   height: 100% !important;
   padding: 0 10px !important;
-  font-weight: 600;
-  color: var(--accent-deep) !important;
-  background: var(--accent-soft) !important;
+  font-weight: 500;
+  color: var(--text) !important;
+  background: transparent !important;
 }
 
 .gen-action:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent-soft) 70%, var(--accent)) !important;
-  color: var(--accent-deep) !important;
+  background: var(--bg-hover) !important;
+  color: var(--text) !important;
 }
 
 .gen-action:disabled {

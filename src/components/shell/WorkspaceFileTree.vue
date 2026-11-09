@@ -70,9 +70,13 @@ const emit = defineEmits<{
   cursor: pointer;
 }
 
-.file-item:hover,
+.file-item:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
 .file-item.active {
-  background: var(--accent-soft);
+  background: var(--bg-active);
   color: var(--text);
 }
 
@@ -90,7 +94,7 @@ const emit = defineEmits<{
 
 .file-item:hover .ico,
 .file-item.active .ico {
-  color: var(--accent-deep);
+  color: var(--text-dim);
 }
 
 .file-name {

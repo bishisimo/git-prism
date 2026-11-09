@@ -287,8 +287,8 @@ function confirmPush() {
   margin: 0 auto;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: var(--shadow-soft);
+  border-radius: 3px;
+  box-shadow: var(--shadow-elevated);
   overflow: hidden;
 }
 
@@ -298,8 +298,7 @@ function confirmPush() {
   gap: 12px;
   padding: 18px 20px 14px;
   border-bottom: 1px solid var(--border);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--accent-soft) 55%, #fff) 0%, #fff 100%);
+  background: var(--bg-panel);
 }
 
 .head-text {
@@ -309,8 +308,8 @@ function confirmPush() {
 
 .head h2 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 500;
   letter-spacing: -0.01em;
   color: var(--text);
 }

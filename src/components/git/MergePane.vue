@@ -1443,8 +1443,8 @@ defineExpose({ goConflict });
   padding: 7px 12px;
   font-size: 12px;
   line-height: 1.4;
-  color: var(--accent-deep);
-  background: color-mix(in srgb, var(--accent-soft) 75%, var(--bg-panel));
+  color: var(--text-dim);
+  background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1517,8 +1517,8 @@ defineExpose({ goConflict });
 }
 
 .stage-tag {
-  font-weight: 500;
-  font-size: 10px;
+  font-weight: 400;
+  font-size: 12px;
   color: var(--text-faint);
   text-transform: lowercase;
 }
@@ -1532,7 +1532,7 @@ defineExpose({ goConflict });
 }
 
 .mid-head {
-  background: var(--accent-soft);
+  background: var(--bg-muted);
 }
 
 .mid-hint {
@@ -1645,7 +1645,7 @@ defineExpose({ goConflict });
 }
 
 .resolved-bar {
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-panel));
+  background: var(--bg-muted);
 }
 
 .resolved-hunk .hunk-title {
@@ -1653,8 +1653,8 @@ defineExpose({ goConflict });
 }
 
 .hunk-title {
-  font-size: 11px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--warn);
   margin-right: 2px;
 }
@@ -1675,11 +1675,10 @@ defineExpose({ goConflict });
 }
 
 .hunk-side-label {
-  font-size: 10px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--text-dim);
   margin-bottom: 4px;
-  text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
@@ -1738,15 +1737,15 @@ defineExpose({ goConflict });
   flex-wrap: wrap;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--accent-soft) 70%, var(--bg-panel));
+  background: var(--bg-muted);
   flex-shrink: 0;
 }
 
 .draft-pill {
-  font-size: 11px;
-  font-weight: 650;
-  color: var(--accent-deep);
-  background: var(--accent-soft);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-dim);
+  background: transparent;
   padding: 2px 8px;
   border-radius: 4px;
 }

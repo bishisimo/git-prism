@@ -141,7 +141,7 @@ function onAction(id: PushPromptActionId) {
   margin: 0 auto;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 3px;
   box-shadow: var(--shadow-elevated);
   overflow: hidden;
 }
@@ -155,19 +155,11 @@ function onAction(id: PushPromptActionId) {
 }
 
 .sheet.warn .head {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--warn-soft) 85%, var(--bg-panel)) 0%,
-    var(--bg-panel) 100%
-  );
+  box-shadow: inset 0 2px 0 var(--warn);
 }
 
 .sheet.danger .head {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--danger-soft) 85%, var(--bg-panel)) 0%,
-    var(--bg-panel) 100%
-  );
+  box-shadow: inset 0 2px 0 var(--danger);
 }
 
 .head-text {

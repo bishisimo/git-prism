@@ -144,6 +144,7 @@ const renameShow = ref(false);
 const renameName = ref("");
 const renaming = ref(false);
 const deleting = ref(false);
+const deletingRemote = ref(false);
 
 const drawerShow = ref(false);
 const drawerCommit = ref<CommitItem | null>(null);
@@ -853,6 +854,17 @@ const menuOptions = computed<DropdownOption[]>(() => {
         tone: "info",
       }),
     );
+    opts.push({ type: "divider", key: "remote-danger-divider" });
+    opts.push(
+      menuItem({
+        label: "删除远程分支…",
+        key: "delete-remote",
+        icon: TrashOutline,
+        tone: "danger",
+        colorLabel: true,
+        disabled: deletingRemote.value,
+      }),
+    );
     return opts;
   }
   // 本地：切换 → 同步（更新/推送）→ 分支管理 → 上游配置
@@ -1301,6 +1313,7 @@ function onMenuSelect(key: string | number) {
   if (key === "new-from") openCreate(branch.name);
   if (key === "rename") openRename(branch);
   if (key === "delete") confirmDeleteBranch(branch);
+  if (key === "delete-remote") confirmDeleteRemoteBranch(branch);
   if (key === "update") void runUpdateBranch(branch);
   if (key === "update-pick") {
     updateFromTarget.value =
@@ -1659,6 +1672,45 @@ function confirmDeleteBranch(branch: BranchInfo) {
       void runDeleteBranch(branch, false);
     },
   });
+}
+
+function confirmDeleteRemoteBranch(branch: BranchInfo) {
+  if (!branch.isRemote || deletingRemote.value) return;
+  const parsed = splitRemoteBranch(branch.name);
+  if (!parsed) {
+    message.error(`无法解析远程分支「${branch.name}」`);
+    return;
+  }
+  dialog.warning({
+    title: "删除远程分支",
+    content: `确定从远程「${parsed.remote}」删除分支「${parsed.branch}」？\n\n这会删除远程仓库上的真实分支，同时清理本地远程跟踪引用。远程分支上的提交可能无法通过本应用恢复。`,
+    positiveText: "删除远程分支",
+    negativeText: "取消",
+    onPositiveClick: () => {
+      void runDeleteRemoteBranch(parsed.remote, parsed.branch, branch.name);
+    },
+  });
+}
+
+async function runDeleteRemoteBranch(remote: string, branch: string, displayName: string) {
+  const project = store.activeProject;
+  if (!project || deletingRemote.value) return;
+  deletingRemote.value = true;
+  try {
+    await api.deleteRemoteBranch(project.path, remote, branch);
+    if (project.remoteKey && store.isBaselineWatched(project.remoteKey, branch)) {
+      await store.removeBaselineWatch(project.remoteKey, branch);
+    }
+    if (selected.value?.name === displayName) selected.value = null;
+    message.success(`已删除远程分支 ${remote}/${branch}`);
+    await softRefreshBranches();
+    await store.refreshActiveProject();
+    store.bumpRefsRevision();
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    deletingRemote.value = false;
+  }
 }
 
 function isNotFullyMergedError(err: unknown): boolean {
@@ -2386,10 +2438,8 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
 }
 
 .section-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--text-faint);
   margin: 10px 0 6px;
   padding: 0 2px;
@@ -2484,30 +2534,15 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
   align-items: center;
   gap: 6px;
   max-width: 320px;
-  padding: 3px 4px 3px 10px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--g) 45%, var(--border));
+  font-size: 12px;
   font-family: var(--mono);
-  font-weight: 600;
+  font-weight: 400;
   cursor: pointer;
   color: var(--g);
-  background: var(--g-soft);
-  border-color: color-mix(in srgb, var(--g) 32%, transparent);
-  transition:
-    transform 0.12s ease,
-    box-shadow 0.12s ease,
-    border-color 0.12s ease,
-    background 0.12s ease;
-}
-
-.compare-chip:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 1px 0 color-mix(in srgb, currentColor 18%, transparent);
-}
-
-.compare-chip:active {
-  transform: translateY(0);
+  background: transparent;
 }
 
 .chip-name {
@@ -2526,32 +2561,26 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
 
 .chip-stats .stat {
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  font-size: 10px;
+  font-weight: 500;
+  font-size: 12px;
   line-height: 1;
-  padding: 3px 5px;
-  border-radius: 999px;
 }
 
-/* ↑ 本分支独有 → accent；↓ 对比分支独有 → chip 色 */
 .chip-stats .stat.ahead {
-  color: var(--accent-deep);
-  background: var(--accent-soft);
+  color: var(--text);
 }
 
 .chip-stats .stat.behind {
   color: inherit;
-  background: color-mix(in srgb, currentColor 16%, transparent);
 }
 
 .chip-stats .stat.even {
-  font-weight: 600;
+  font-weight: 400;
   opacity: 0.85;
-  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .chip-base {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   opacity: 0.72;
   letter-spacing: 0.02em;
@@ -2572,8 +2601,8 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
   cursor: pointer;
   font-size: 14px;
   line-height: 1;
-  padding: 2px 6px;
-  border-radius: 999px;
+  padding: 0 4px;
+  border-radius: 2px;
   transition: opacity 0.12s ease, background 0.12s ease;
 }
 
@@ -2594,7 +2623,7 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
   align-items: center;
   gap: 8px;
   margin-left: 4px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-faint);
 }
 
@@ -2643,8 +2672,8 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
 .commit-list {
   height: 100%;
   overflow: auto;
-  background: var(--bg-panel);
-  padding: 8px;
+  background: var(--bg-editor);
+  padding: 0;
   min-height: 0;
   box-sizing: border-box;
 }
@@ -2659,8 +2688,8 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
   background: transparent;
   text-align: left;
   padding: 0 12px 0 0;
-  height: 36px;
-  border-radius: var(--radius);
+  height: 32px;
+  border-radius: 0;
   cursor: pointer;
   color: var(--text);
   box-sizing: border-box;
@@ -2675,11 +2704,11 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
 .commit-row.active,
 .commit-row.picked,
 .commit-row.picked.active {
-  background: var(--accent-soft);
+  background: var(--bg-active);
 }
 
 .commit-row.picked {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--text-dim);
 }
 
 /* 对比：独有行用该归属色 soft 底 */
@@ -2707,9 +2736,9 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
 }
 
 .side-bar {
-  width: 3px;
-  height: 20px;
-  border-radius: 999px;
+  width: 2px;
+  height: 16px;
+  border-radius: 0;
   justify-self: center;
   background: transparent;
   border: none;
@@ -2804,11 +2833,11 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 2px;
+  font-size: 12px;
   font-family: var(--mono);
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1.35;
   color: var(--g);
   background: var(--g-soft);

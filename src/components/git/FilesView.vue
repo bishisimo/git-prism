@@ -1187,9 +1187,6 @@ watch(
 .mode-tabs {
   display: flex;
   gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius);
-  background: var(--bg-muted);
   width: fit-content;
 }
 
@@ -1198,11 +1195,10 @@ watch(
   background: transparent;
   color: var(--text-dim);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
   padding: 3px 10px;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
 
 .mode-tab:hover {
@@ -1210,9 +1206,9 @@ watch(
 }
 
 .mode-tab.active {
-  background: var(--bg-elevated);
-  color: var(--accent-deep);
-  box-shadow: var(--shadow-soft);
+  background: transparent;
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--text);
 }
 
 .search-opts {
@@ -1401,7 +1397,7 @@ watch(
 }
 
 .preview.editing .preview-head {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--text-dim);
 }
 
 .path-block {
@@ -1433,13 +1429,10 @@ watch(
 
 .mode-chip {
   flex-shrink: 0;
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--accent-deep);
-  background: var(--accent-soft);
-  padding: 1px 8px;
-  border-radius: var(--radius-pill);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-dim);
 }
 
 .stale-banner {
@@ -1475,12 +1468,9 @@ watch(
 .range-badge {
   margin-left: 4px;
   font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--accent-deep);
-  background: var(--accent-soft);
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-dim);
 }
 
 .blame-ctrl {

@@ -195,7 +195,7 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
   box-sizing: border-box;
   border: none;
   background: transparent;
-  border-radius: var(--radius);
+  border-radius: 0;
   cursor: pointer;
   text-align: left;
 }
@@ -205,8 +205,8 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
   padding-right: 10px;
   padding-bottom: 6px;
   color: var(--text-dim);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .folder:hover {
@@ -263,18 +263,17 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
 }
 
 .row.selected {
-  background: var(--bg-hover);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+  background: var(--bg-active);
 }
 
 .row.current {
-  color: var(--accent-deep);
-  font-weight: 600;
+  color: var(--text);
+  font-weight: 500;
 }
 
 .row.current.selected {
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--text-dim);
 }
 
 .mark-slot {
@@ -287,10 +286,10 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
 }
 
 .mark {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid var(--border-strong);
+  width: 7px;
+  height: 7px;
+  border-radius: 0;
+  border: 1px solid var(--border-strong);
   flex-shrink: 0;
   box-sizing: border-box;
 }

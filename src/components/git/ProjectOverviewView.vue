@@ -330,36 +330,41 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   <div v-if="project" class="overview">
     <div class="stack">
       <section class="card hero" :class="statusTone">
-        <p class="eyebrow">当前状态</p>
-        <h2 class="headline">{{ headline }}</h2>
-        <p v-if="factLine" class="facts">{{ factLine }}</p>
+        <div class="hero-main">
+          <p class="eyebrow">仓库状态</p>
+          <h2 class="headline">{{ headline }}</h2>
+          <p v-if="factLine" class="facts">{{ factLine }}</p>
+          <div class="actions">
+            <NButton
+              v-if="opInProgress"
+              type="primary"
+              size="medium"
+              @click="resumeConflictOp"
+            >
+              {{ opResumeLabel }}
+            </NButton>
+            <NButton
+              :type="opInProgress ? 'default' : goChangesPrimary ? 'primary' : 'default'"
+              size="medium"
+              @click="goChanges"
+            >
+              查看变更
+            </NButton>
+          </div>
+        </div>
         <div v-if="metrics.length" class="metrics">
           <div v-for="m in metrics" :key="m.key" class="metric">
             <span class="metric-value">{{ m.value }}</span>
             <span class="metric-label">{{ m.label }}</span>
           </div>
         </div>
-        <div class="actions">
-          <NButton
-            v-if="opInProgress"
-            type="primary"
-            size="medium"
-            @click="resumeConflictOp"
-          >
-            {{ opResumeLabel }}
-          </NButton>
-          <NButton
-            :type="opInProgress ? 'default' : goChangesPrimary ? 'primary' : 'default'"
-            size="medium"
-            @click="goChanges"
-          >
-            查看变更
-          </NButton>
-        </div>
       </section>
 
       <section class="card recent">
-        <p class="eyebrow">最近提交</p>
+        <div class="card-head">
+          <h3>最近提交</h3>
+          <span class="card-kicker">HEAD</span>
+        </div>
         <button
           v-if="lastCommit"
           type="button"
@@ -382,7 +387,10 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 
       <section class="card worktrees">
         <div class="card-head">
-          <p class="eyebrow">本仓库工作树</p>
+          <div>
+            <h3>工作树</h3>
+            <p class="card-note">同一仓库的并行工作目录</p>
+          </div>
           <div class="card-actions">
             <NButton size="tiny" @click="createSiblingWorktree">新建</NButton>
             <NButton v-if="hasPrunable" size="tiny" @click="pruneWorktrees">清理失效</NButton>
@@ -440,15 +448,16 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 28px 32px 48px;
+  padding: 22px 24px 36px;
   background: var(--bg-window);
 }
 
 .stack {
-  max-width: 720px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  width: min(100%, 1080px);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(260px, 0.78fr) minmax(420px, 1.4fr);
+  gap: 16px;
 }
 
 .card {
@@ -457,26 +466,32 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-soft);
-  padding: 22px 24px;
+  padding: 18px;
 }
 
 .hero {
-  padding-left: 26px;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 0.9fr);
+  gap: 32px;
+  align-items: center;
+  min-height: 184px;
+  padding: 24px 26px 24px 30px;
+  overflow: hidden;
 }
 
 .hero::before {
   content: "";
   position: absolute;
   left: 0;
-  top: 16px;
-  bottom: 16px;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
   background: var(--border);
 }
 
 .hero.ok {
-  background: color-mix(in srgb, var(--ok-soft) 45%, var(--bg-panel));
+  background: var(--bg-panel);
 }
 
 .hero.ok::before {
@@ -484,7 +499,7 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 }
 
 .hero.warn {
-  background: color-mix(in srgb, var(--warn-soft) 40%, var(--bg-panel));
+  background: var(--bg-panel);
 }
 
 .hero.warn::before {
@@ -492,7 +507,7 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 }
 
 .hero.danger {
-  background: color-mix(in srgb, var(--danger-soft) 42%, var(--bg-panel));
+  background: var(--bg-panel);
 }
 
 .hero.danger::before {
@@ -506,18 +521,17 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 .eyebrow {
   margin: 0 0 8px;
   font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-faint);
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .hero .headline {
   margin: 0;
-  font-size: 26px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
   color: var(--text);
 }
 
@@ -539,7 +553,7 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 
 .facts {
   margin: 10px 0 0;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--text-dim);
 }
@@ -547,23 +561,22 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 18px;
+  border-left: 1px solid var(--border-subtle);
 }
 
 .metric {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--bg-panel) 72%, transparent);
-  border: 1px solid var(--border-subtle);
+  gap: 5px;
+  padding: 8px 14px;
+  border-right: 1px solid var(--border-subtle);
 }
 
+.metric:last-child { border-right: none; }
+
 .metric-value {
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 22px;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
   line-height: 1.15;
@@ -572,7 +585,7 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 
 .metric-label {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-faint);
 }
 
@@ -580,7 +593,12 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 18px;
+  margin-top: 20px;
+}
+
+.recent,
+.worktrees {
+  min-width: 0;
 }
 
 .commit {
@@ -588,9 +606,9 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  width: calc(100% + 24px);
-  margin: 0 -12px;
-  padding: 10px 12px;
+  width: calc(100% + 12px);
+  margin: 4px -6px 0;
+  padding: 10px 8px;
   border: none;
   border-radius: var(--radius);
   background: transparent;
@@ -652,11 +670,27 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
-.card-head .eyebrow {
+.card-head h3 {
   margin: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+.card-note {
+  margin: 2px 0 0;
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+
+.card-kicker {
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
 }
 
 .card-actions {
@@ -711,17 +745,13 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 }
 
 .tag {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-muted);
-  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-faint);
 }
 
 .tag.warn {
   color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 
 .wt-ops {
@@ -754,8 +784,25 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 }
 
 @media (max-width: 640px) {
+  .overview { padding: 14px; }
+  .stack { grid-template-columns: 1fr; }
+  .hero {
+    grid-column: auto;
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
   .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-left: none;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 14px;
   }
+
+  .metric:nth-child(2) { border-right: none; }
+}
+
+@media (min-width: 641px) and (max-width: 920px) {
+  .stack { grid-template-columns: 1fr; }
+  .hero { grid-column: auto; }
 }
 </style>

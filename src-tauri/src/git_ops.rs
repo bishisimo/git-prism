@@ -1905,6 +1905,36 @@ pub fn delete_branch(path: &Path, name: &str, force: bool) -> AppResult<()> {
     Ok(())
 }
 
+/// 删除远程真实分支（`git push <remote> --delete <branch>`）。
+/// 远程分支与本地远程跟踪引用是两个边界，调用方必须显式传入 remote 和 branch。
+pub fn delete_remote_branch(path: &Path, remote: &str, branch: &str) -> AppResult<()> {
+    let remote = remote.trim();
+    let branch = branch.trim();
+    validate_remote_branch_delete(remote, branch)?;
+    run_git_network(path, &["push", remote, "--delete", branch]).map_err(|e| {
+        AppError::msg(format!("删除远程分支 {remote}/{branch} 失败：{e}"))
+    })?;
+    // push 通常会同步删除该引用；显式清理可覆盖非标准 remote refspec。
+    let tracking_ref = format!("refs/remotes/{remote}/{branch}");
+    let _ = run_git(path, &["update-ref", "-d", &tracking_ref]);
+    invalidate_status_cache(path);
+    Ok(())
+}
+
+fn validate_remote_branch_delete(remote: &str, branch: &str) -> AppResult<()> {
+    if remote.is_empty() {
+        return Err(AppError::msg("远程名称不能为空"));
+    }
+    if remote.starts_with('-') || remote.contains('/') || remote.chars().any(char::is_whitespace) {
+        return Err(AppError::msg(format!("远程名称非法：{remote}")));
+    }
+    if branch.is_empty() {
+        return Err(AppError::msg("远程分支名不能为空"));
+    }
+    validate_refname(branch)?;
+    Ok(())
+}
+
 /// 在 `target` 创建 worktree：检出已有分支，或基于起点新建分支。
 ///
 /// - `new_branch` 有值：`git worktree add -b <new_branch> <target> [<start_point>]`
@@ -3845,7 +3875,18 @@ fn format_blame_time(ts: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::rebase_done_line_is_message_stop;
+    use super::{rebase_done_line_is_message_stop, validate_remote_branch_delete};
+
+    #[test]
+    fn validates_remote_branch_delete_targets() {
+        assert!(validate_remote_branch_delete("origin", "feature/cleanup").is_ok());
+        assert!(validate_remote_branch_delete("company-mirror", "fix/push-error").is_ok());
+        assert!(validate_remote_branch_delete("", "feature/x").is_err());
+        assert!(validate_remote_branch_delete("origin/team", "feature/x").is_err());
+        assert!(validate_remote_branch_delete("-origin", "feature/x").is_err());
+        assert!(validate_remote_branch_delete("origin", "-delete").is_err());
+        assert!(validate_remote_branch_delete("origin", "feature/../main").is_err());
+    }
 
     #[test]
     fn pick_and_edit_are_not_message_stops() {

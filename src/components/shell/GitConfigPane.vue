@@ -555,18 +555,16 @@ async function removeRule() {
 
 .kicker {
   margin: 0 0 2px;
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--accent-deep);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-faint);
 }
 
 .now {
   padding: 10px 14px;
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--accent-soft) 72%, var(--bg-panel));
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: var(--radius);
+  background: var(--bg-muted);
+  border: 1px solid var(--border);
 }
 
 .now-line {

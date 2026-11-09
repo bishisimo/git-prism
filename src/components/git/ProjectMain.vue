@@ -106,12 +106,9 @@ const viewComp = computed(() => VIEW_COMPONENTS[view.value] ?? ProjectOverviewVi
 }
 
 .pick-mark {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 60%, var(--warn) 140%);
-  opacity: 0.85;
-  box-shadow: var(--shadow-soft);
+  width: 8px;
+  height: 8px;
+  background: var(--text-faint);
 }
 
 .pick p {

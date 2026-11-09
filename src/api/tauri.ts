@@ -142,6 +142,10 @@ export const api = {
   deleteBranch: (path: string, name: string, force = false) =>
     invoke<void>("delete_branch", { path, name, force }),
 
+  /** 删除远端真实分支，并同步清理对应的本地远程跟踪引用。 */
+  deleteRemoteBranch: (path: string, remote: string, branch: string) =>
+    invoke<void>("delete_remote_branch", { path, remote, branch }),
+
   fetch: (path: string) => invoke<string>("git_fetch", { path }),
 
   pull: (path: string) => invoke<string>("git_pull", { path }),

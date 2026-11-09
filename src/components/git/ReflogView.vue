@@ -353,15 +353,14 @@ watch(
 .list {
   height: 100%;
   overflow: auto;
-  margin: 8px 12px 12px;
-  padding: 6px;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-soft);
+  gap: 0;
+  background: var(--bg-editor);
+  border: none;
+  border-radius: 0;
 }
 
 .row {
@@ -374,7 +373,7 @@ watch(
   background: transparent;
   text-align: left;
   padding: 9px 12px;
-  border-radius: var(--radius);
+  border-radius: 0;
   cursor: default;
   color: var(--text);
   font-size: 12.5px;
@@ -385,7 +384,8 @@ watch(
 }
 
 .row.head {
-  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--text-dim);
 }
 
 .sel,
@@ -396,8 +396,8 @@ watch(
 }
 
 .hash {
-  color: var(--accent-deep);
-  font-weight: 600;
+  color: var(--text);
+  font-weight: 400;
 }
 
 .action {

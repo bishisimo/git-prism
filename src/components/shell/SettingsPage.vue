@@ -920,7 +920,6 @@ function close() {
   padding: 0 22px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
-  box-shadow: var(--shadow-soft);
   z-index: 1;
 }
 
@@ -931,16 +930,15 @@ function close() {
 }
 
 .mark {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 60%, #c47a12 130%);
+  width: 8px;
+  height: 8px;
+  background: var(--text-faint);
 }
 
 .bar h1 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 500;
   letter-spacing: -0.01em;
 }
 
@@ -971,7 +969,8 @@ function close() {
 }
 
 .settings-tabs :deep(.n-tabs-tab--active) {
-  background: var(--accent-soft);
+  background: var(--bg-active);
+  color: var(--text);
 }
 
 .pane {
@@ -989,8 +988,8 @@ function close() {
 
 .section-head h2 {
   margin: 0 0 4px;
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 500;
   letter-spacing: -0.01em;
 }
 
@@ -1049,20 +1048,13 @@ function close() {
   display: flex;
   align-items: stretch;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--bg-panel);
-  box-shadow: var(--shadow-soft);
   overflow: hidden;
-  transition:
-    border-color 0.12s ease,
-    box-shadow 0.12s ease;
 }
 
 .recent-card:hover {
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-  box-shadow:
-    var(--shadow-soft),
-    0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: var(--border-strong);
 }
 
 .recent-main {
@@ -1080,13 +1072,11 @@ function close() {
 }
 
 .recent-ico {
-  width: 28px;
-  height: 28px;
+  width: 8px;
+  height: 8px;
   flex-shrink: 0;
-  border-radius: 6px;
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 60%, #c47a12 140%);
-  opacity: 0.9;
-  margin-top: 1px;
+  background: var(--text-faint);
+  margin-top: 6px;
 }
 
 .recent-text {
@@ -1242,9 +1232,8 @@ function close() {
   box-sizing: border-box;
   padding: 14px 16px 16px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--bg-panel);
-  box-shadow: var(--shadow-soft);
 }
 
 .ai-form {

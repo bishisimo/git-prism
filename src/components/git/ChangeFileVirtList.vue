@@ -640,7 +640,7 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
   padding-left: 8px;
   padding-right: 8px;
   box-sizing: border-box;
-  border-radius: var(--radius);
+  border-radius: 0;
   cursor: pointer;
   font-size: 13px;
   min-width: 0;
@@ -651,7 +651,7 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
 }
 
 .row.selected {
-  background: var(--accent-soft);
+  background: var(--bg-active);
 }
 
 .twist-spacer {

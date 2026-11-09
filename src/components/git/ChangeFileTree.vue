@@ -248,7 +248,7 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
   align-items: center;
   gap: 8px;
   padding: 5px 8px 5px 0;
-  border-radius: var(--radius);
+  border-radius: 0;
   cursor: pointer;
   font-size: 13px;
   min-width: 0;
@@ -269,7 +269,7 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
 }
 
 .row.selected {
-  background: var(--accent-soft);
+  background: var(--bg-active);
 }
 
 .path {

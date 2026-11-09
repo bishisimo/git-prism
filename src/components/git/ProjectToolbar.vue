@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { NButton, NDropdown } from "naive-ui";
+import { NButton, NDropdown, NIcon } from "naive-ui";
+import { CloudDownloadOutline, ArrowDownOutline, ArrowUpOutline } from "@vicons/ionicons5";
 import type { DropdownOption } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -320,6 +321,7 @@ function onPushMenu(key: string | number) {
   <div v-if="project" class="chrome">
     <div class="chrome-top">
       <div class="identity">
+        <span class="repo-mark" aria-hidden="true" />
         <span class="name" :title="project.path">{{ project.name }}</span>
         <span class="branch">{{ project.branch || "—" }}</span>
         <span
@@ -340,23 +342,45 @@ function onPushMenu(key: string | number) {
         >
           {{ opResumeLabel }}
         </NButton>
-        <NButton size="small" :loading="isBusy('fetch')" @click="run('fetch')">获取</NButton>
-        <NButton size="small" :loading="isBusy('pull')" @click="run('pull')">拉取</NButton>
+        <NButton
+          size="small"
+          quaternary
+          class="command-btn"
+          :loading="isBusy('fetch')"
+          title="获取远程更新"
+          aria-label="获取远程更新"
+          @click="run('fetch')"
+        >
+          <template #icon><NIcon :component="CloudDownloadOutline" /></template>
+          <span class="action-label">获取</span>
+        </NButton>
+        <NButton
+          size="small"
+          quaternary
+          class="command-btn"
+          :loading="isBusy('pull')"
+          title="拉取当前分支"
+          aria-label="拉取当前分支"
+          @click="run('pull')"
+        >
+          <template #icon><NIcon :component="ArrowDownOutline" /></template>
+          <span class="action-label">拉取</span>
+        </NButton>
         <div class="push-group">
           <NButton
             size="small"
-            type="primary"
+            quaternary
+            class="command-btn"
             :loading="isBusy('push')"
             :disabled="pushDisabled"
-            :class="{ accent: canQuickPush }"
             :title="hasUpstream ? '推送到上游' : '推送到默认远程并设置上游'"
             @click="quickPush"
           >
-            推送
-            <template v-if="summary?.ahead"> ↑{{ summary.ahead }}</template>
+            <template #icon><NIcon :component="ArrowUpOutline" /></template>
+            <span class="action-label">推送</span><template v-if="summary?.ahead"> {{ summary.ahead }}</template>
           </NButton>
           <NDropdown trigger="click" :options="pushMenu" @select="onPushMenu">
-            <NButton size="small" type="primary" secondary class="push-more" aria-label="推送选项">
+            <NButton size="small" quaternary class="push-more" aria-label="推送选项">
               ▾
             </NButton>
           </NDropdown>
@@ -390,24 +414,33 @@ function onPushMenu(key: string | number) {
 }
 
 .chrome-top {
-  height: 40px;
+  min-height: 46px;
   display: flex;
   align-items: center;
-  padding: 0 12px;
-  gap: 12px;
+  padding: 0 14px;
+  gap: 14px;
 }
 
 .identity {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
   flex: 1;
 }
 
+.repo-mark {
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+
 .name {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -416,10 +449,10 @@ function onPushMenu(key: string | number) {
 .branch {
   font-family: var(--mono);
   font-size: 12px;
-  color: var(--accent-deep);
-  background: var(--accent-soft);
+  color: var(--text-dim);
+  background: var(--bg-muted);
+  border-radius: var(--radius-pill);
   padding: 2px 7px;
-  border-radius: var(--radius);
 }
 
 .tracking {
@@ -440,9 +473,26 @@ function onPushMenu(key: string | number) {
 .actions {
   margin-left: auto;
   display: flex;
-  gap: 6px;
+  gap: 2px;
   align-items: center;
   flex-shrink: 0;
+}
+
+.command-btn {
+  min-width: 30px;
+}
+
+@media (max-width: 820px) {
+  .tracking { display: none; }
+  .chrome-top { padding-inline: 10px; }
+  .actions { gap: 0; }
+  .action-label { display: none; }
+  .command-btn { padding-inline: 7px; }
+}
+
+@media (max-width: 600px) {
+  .branch { display: none; }
+  .op-resume { max-width: 132px; overflow: hidden; }
 }
 
 .op-resume {

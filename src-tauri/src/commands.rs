@@ -235,6 +235,20 @@ pub fn delete_branch(path: String, name: String, force: bool) -> Result<(), Stri
 }
 
 #[tauri::command]
+pub async fn delete_remote_branch(
+    path: String,
+    remote: String,
+    branch: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        git_ops::delete_remote_branch(&path_buf(&path), &remote, &branch)
+    })
+    .await
+    .map_err(|e| format!("删除远程分支任务失败：{e}"))?
+    .map_err(String::from)
+}
+
+#[tauri::command]
 pub async fn git_fetch(path: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || git_ops::fetch(&path_buf(&path)))
         .await

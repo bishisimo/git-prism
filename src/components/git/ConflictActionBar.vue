@@ -265,8 +265,8 @@ async function reopenOverview() {
 }
 
 .conflict-bar.ready {
-  background: color-mix(in srgb, var(--accent-soft) 80%, var(--bg-panel));
-  border-top-color: color-mix(in srgb, var(--accent-deep) 28%, var(--border));
+  background: var(--bg-panel);
+  border-top: 2px solid var(--ok);
 }
 
 .next-hint {
@@ -301,11 +301,9 @@ async function reopenOverview() {
 }
 
 .op {
-  font-weight: 650;
-  letter-spacing: 0.02em;
-  color: var(--accent-deep);
-  background: var(--accent-soft);
-  padding: 2px 8px;
+  font-weight: 500;
+  color: var(--text);
+  padding: 0;
   border-radius: 4px;
   flex-shrink: 0;
 }
