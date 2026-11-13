@@ -216,7 +216,7 @@ export const useAppStore = defineStore("app", () => {
       const openWs: OpenWorkspace = {
         ...scan,
         selectedProjectId: scan.projects[0]?.id ?? null,
-        mainView: scan.projects.length ? "project-overview" : "overview",
+        mainView: scan.projects.length ? "changes" : "overview",
         previewPath: null,
         previewTitle: null,
         previewContent: null,
@@ -276,16 +276,18 @@ export const useAppStore = defineStore("app", () => {
     ws.selectedProjectId = projectId;
     ws.previewPath = null;
     ws.previewContent = null;
-    // 切到新项目默认进概览；同项目重复点击保留当前 Tab（避免打断变更浏览）。
+    // 项目间保留当前工作视图；非项目页面进入项目时默认打开变更。
     if (switched) {
-      ws.mainView = "project-overview";
+      if (!["changes", "branches", "files", "reflog"].includes(ws.mainView)) {
+        ws.mainView = "changes";
+      }
       closeChangeSession();
     } else if (
       ws.mainView === "overview" ||
       ws.mainView === "blueprints" ||
       ws.mainView === "file-preview"
     ) {
-      ws.mainView = "project-overview";
+      ws.mainView = "changes";
     }
   }
 
@@ -479,7 +481,7 @@ export const useAppStore = defineStore("app", () => {
     blueprintsPageOpen.value = false;
     const ws = activeWorkspace.value;
     if (ws && ws.mainView === "blueprints") {
-      ws.mainView = ws.projects.length ? "project-overview" : "overview";
+      ws.mainView = ws.projects.length ? "changes" : "overview";
       if (ws.projects.length && !ws.selectedProjectId) {
         ws.selectedProjectId = ws.projects[0]?.id ?? null;
       }
@@ -578,7 +580,7 @@ export const useAppStore = defineStore("app", () => {
       ws.projects.push(project);
       ws.selectedProjectId = project.id;
     }
-    ws.mainView = "project-overview";
+    ws.mainView = "changes";
     ws.previewPath = null;
     ws.previewContent = null;
     // 从 workspace files 中去掉已成为项目的目录

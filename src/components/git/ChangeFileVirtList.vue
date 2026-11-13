@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { NCheckbox, NIcon, NSpin } from "naive-ui";
-import { DocumentOutline, DocumentTextOutline, FolderOutline } from "@vicons/ionicons5";
+import {
+  DocumentOutline,
+  DocumentTextOutline,
+  FolderOutline,
+  PencilOutline,
+} from "@vicons/ionicons5";
 import type { ChangeFile, ChangeFileEntry } from "../../types";
 import {
   buildChangeTree,
@@ -70,6 +75,7 @@ const props = defineProps<{
   selectedPath: string | null;
   selectedStaged: boolean | null;
   canDiscard: boolean;
+  canEdit?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -80,6 +86,7 @@ const emit = defineEmits<{
   toggleFiles: [files: ChangeFile[], checked: boolean];
   discard: [files: ChangeFile[], label: string, scope: "file" | "dir" | "section"];
   openInFiles: [file: ChangeFile];
+  edit: [file: ChangeFile];
   contextmenu: [sectionKey: string, payload: ChangeContextTarget];
 }>();
 
@@ -470,7 +477,16 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
               {{ statusLetter(row.file, row.sectionKey) }}
             </span>
             <button
-              v-if="canOpenInFiles(row.file)"
+              v-if="canEdit && canOpenInFiles(row.file) && !row.file.conflicted"
+              type="button"
+              class="row-action"
+              title="在变更中编辑"
+              @click.stop="emit('edit', row.file)"
+            >
+              <NIcon :component="PencilOutline" :size="13" />
+            </button>
+            <button
+              v-else-if="canOpenInFiles(row.file)"
               type="button"
               class="row-action"
               title="查看当前文件"

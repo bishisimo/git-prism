@@ -12,7 +12,13 @@ import {
 } from "naive-ui";
 import { useNotify } from "../../composables/useNotify";
 import type { DropdownOption } from "naive-ui";
-import { CopyOutline, DocumentTextOutline, OpenOutline, SearchOutline } from "@vicons/ionicons5";
+import {
+  CopyOutline,
+  DocumentTextOutline,
+  OpenOutline,
+  PencilOutline,
+  SearchOutline,
+} from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -26,6 +32,8 @@ const props = defineProps<{
   canStageHunk?: boolean;
   /** workingTree 且已暂存时可 unstage hunk */
   canUnstageHunk?: boolean;
+  /** 当前工作区文件可在变更详情中直接编辑。 */
+  canEdit?: boolean;
   /**
    * 受控「忽略空白」。传入时不读写 changeSession，
    * 供 Files 文件历史等无 ChangeSession 的场景使用。
@@ -35,6 +43,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   staged: [];
+  edit: [];
   "update:ignoreWhitespace": [value: boolean];
 }>();
 
@@ -416,6 +425,16 @@ defineExpose({
             <NIcon :component="CopyOutline" :size="14" />
           </NButton>
         </NDropdown>
+        <NButton
+          v-if="file && canEdit"
+          size="tiny"
+          quaternary
+          class="path-action"
+          title="编辑当前文件"
+          @click="emit('edit')"
+        >
+          <NIcon :component="PencilOutline" :size="14" />
+        </NButton>
         <NButton
           v-if="file"
           size="tiny"

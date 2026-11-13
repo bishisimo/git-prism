@@ -7,6 +7,7 @@ import {
   NInput,
   NRadioButton,
   NRadioGroup,
+  NSpin,
   NSwitch,
   useDialog,
 } from "naive-ui";
@@ -17,15 +18,21 @@ import {
   CopyOutline,
   DocumentTextOutline,
   EyeOffOutline,
+  PencilOutline,
   RemoveOutline,
   TrashOutline,
 } from "@vicons/ionicons5";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
-import type { ChangeFile, ChangeFileEntry } from "../../types";
+import type {
+  ChangeFile,
+  ChangeFileEntry,
+  WorktreeFileFingerprint,
+} from "../../types";
 import DiffPane from "./DiffPane.vue";
 import MergePane from "./MergePane.vue";
+import WorktreeCodeEditor from "./WorktreeCodeEditor.vue";
 import CommitBar from "./CommitBar.vue";
 import ConflictActionBar from "./ConflictActionBar.vue";
 import type { ChangeContextTarget } from "./ChangeFileTree.vue";
@@ -42,6 +49,13 @@ import { useNotify } from "../../composables/useNotify";
 import ErrorBell from "../shell/ErrorBell.vue";
 import type { CommitItem } from "../../types";
 import { deleteUntrackedCopy, discardChangesCopy } from "../../utils/changeActions";
+import {
+  fileStaleMessage,
+  fingerprintOf,
+  fingerprintsEqual,
+  isFileStaleError,
+} from "../../utils/worktreeFile";
+import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 
 /** 右键菜单项语义色：图标必用，高频操作可同时着色文案。 */
 type MenuTone = "accent" | "info" | "ok" | "warn" | "danger" | "dim" | "faint";
@@ -184,6 +198,34 @@ const sectionCollapsed = ref<Record<string, boolean>>({
   ignored: true,
 });
 const loading = ref(false);
+const inlineEditing = ref(false);
+const inlineEditLoading = ref(false);
+const inlineEditSaving = ref(false);
+const inlineEditPath = ref<string | null>(null);
+const inlineEditOriginal = ref("");
+const inlineEditDraft = ref("");
+const inlineEditFingerprint = ref<WorktreeFileFingerprint | null>(null);
+const inlineEditStale = ref(false);
+
+const inlineEditDirty = computed(
+  () => inlineEditDraft.value !== inlineEditOriginal.value,
+);
+
+const canInlineEdit = computed(() => {
+  const entry = selectedEntry.value;
+  return (
+    sourceKind.value === "workingTree" &&
+    !!session.value?.selectedPath &&
+    !!entry &&
+    !entry.isDir &&
+    !entry.conflicted &&
+    entry.status !== "D"
+  );
+});
+
+const canInlineStage = computed(
+  () => canInlineEdit.value && selectedEntry.value?.section !== "ignored",
+);
 
 type MenuSection = "staged" | "unstaged" | "untracked" | "ignored";
 
@@ -387,6 +429,7 @@ const stagedCount = computed(
 );
 
 function selectFile(f: ChangeFileEntry | ChangeFile) {
+  if (!leaveInlineEdit()) return;
   store.selectChangeFile(f.path, "staged" in f ? (f.staged ?? null) : null);
 }
 
@@ -395,7 +438,7 @@ function selectByIndex(i: number) {
   if (!list.length) return;
   const idx = ((i % list.length) + list.length) % list.length;
   const f = list[idx]!;
-  store.selectChangeFile(f.path, f.staged ?? null);
+  selectFile(f);
 }
 
 function goNext(conflictOnly = false) {
@@ -407,7 +450,7 @@ function goNext(conflictOnly = false) {
   let i = list.findIndex((f) => f.path === path);
   if (i < 0) i = -1;
   const next = list[(i + 1) % list.length]!;
-  store.selectChangeFile(next.path, next.staged ?? null);
+  selectFile(next);
 }
 
 function goPrev(conflictOnly = false) {
@@ -419,7 +462,7 @@ function goPrev(conflictOnly = false) {
   let i = list.findIndex((f) => f.path === path);
   if (i < 0) i = 0;
   const prev = list[(i - 1 + list.length) % list.length]!;
-  store.selectChangeFile(prev.path, prev.staged ?? null);
+  selectFile(prev);
 }
 
 function toggleDir(key: string) {
@@ -596,6 +639,17 @@ const menuOptions = computed<DropdownOption[]>(() => {
     opts.push({ type: "divider", key: "d-path" });
   }
   if (!isDir && t.files[0]?.status !== "D") {
+    if (sourceKind.value === "workingTree" && !t.files[0]?.conflicted) {
+      opts.push(
+        menuItem({
+          label: "在变更中编辑",
+          key: "edit-inline",
+          icon: PencilOutline,
+          tone: "accent",
+          colorLabel: true,
+        }),
+      );
+    }
     opts.push(
       menuItem({
         label: "查看当前文件",
@@ -715,6 +769,9 @@ function onMenuSelect(key: string | number) {
     discardFiles(t.files, t.path, actionScope(t.kind));
   } else if (key === "open-files") {
     openFileInFiles(t.path);
+  } else if (key === "edit-inline") {
+    const file = t.files[0];
+    if (file) editFileInline(file);
   } else if (key === "copy-rel") {
     void copyMenuPath(t.path, false);
   } else if (key === "copy-abs") {
@@ -726,7 +783,142 @@ function onMenuSelect(key: string | number) {
 
 function openFileInFiles(rel: string) {
   if (!rel) return;
+  if (!leaveInlineEdit()) return;
   store.openInFilesView(rel);
+}
+
+function resetInlineEdit() {
+  inlineEditing.value = false;
+  inlineEditLoading.value = false;
+  inlineEditSaving.value = false;
+  inlineEditPath.value = null;
+  inlineEditOriginal.value = "";
+  inlineEditDraft.value = "";
+  inlineEditFingerprint.value = null;
+  inlineEditStale.value = false;
+}
+
+function leaveInlineEdit(): boolean {
+  if (!inlineEditing.value) return true;
+  if (
+    inlineEditDirty.value &&
+    !window.confirm("当前文件有未保存的修改，确定离开编辑？")
+  ) {
+    return false;
+  }
+  resetInlineEdit();
+  return true;
+}
+
+async function beginInlineEdit(path = session.value?.selectedPath ?? null) {
+  const project = store.activeProject;
+  if (!project || !path || !canInlineEdit.value || inlineEditLoading.value) return;
+  inlineEditLoading.value = true;
+  inlineEditStale.value = false;
+  try {
+    const read = await api.readFile(project.path, path);
+    if (read.truncated) {
+      message.warning("文件过大，当前仅能查看 diff，无法在变更页编辑");
+      return;
+    }
+    inlineEditPath.value = path;
+    inlineEditOriginal.value = read.content;
+    inlineEditDraft.value = read.content;
+    inlineEditFingerprint.value = fingerprintOf(read);
+    inlineEditing.value = true;
+  } catch (e) {
+    message.error(`无法读取文件：${e}`);
+  } finally {
+    inlineEditLoading.value = false;
+  }
+}
+
+function editFileInline(file: ChangeFile) {
+  if (!leaveInlineEdit()) return;
+  selectFile(file);
+  void nextTick(() => beginInlineEdit(file.path));
+}
+
+async function saveInlineEdit(stage = false) {
+  const project = store.activeProject;
+  const path = inlineEditPath.value;
+  const expected = inlineEditFingerprint.value;
+  if (
+    !project ||
+    !path ||
+    !expected ||
+    !inlineEditDirty.value ||
+    inlineEditSaving.value ||
+    inlineEditStale.value
+  ) return;
+
+  inlineEditSaving.value = true;
+  try {
+    await api.writeWorktreeFile(project.path, path, inlineEditDraft.value, {
+      expected,
+      stage,
+    });
+    resetInlineEdit();
+    store.selectChangeFile(path, stage);
+    message.success(stage ? "已保存并暂存" : "已保存，正在刷新变更");
+    emit("refreshed");
+    void store.refreshActiveProject();
+  } catch (e) {
+    if (isFileStaleError(e)) {
+      inlineEditStale.value = true;
+      message.error(fileStaleMessage(e));
+    } else {
+      message.error(String(e));
+    }
+  } finally {
+    inlineEditSaving.value = false;
+  }
+}
+
+async function checkInlineEditFreshness() {
+  const project = store.activeProject;
+  const path = inlineEditPath.value;
+  const expected = inlineEditFingerprint.value;
+  if (
+    !inlineEditing.value ||
+    !project ||
+    !path ||
+    !expected ||
+    inlineEditSaving.value
+  ) return;
+  try {
+    const live = await api.statWorktreeFile(project.path, path);
+    inlineEditStale.value = !fingerprintsEqual(expected, live);
+  } catch {
+    inlineEditStale.value = true;
+  }
+}
+
+async function reloadInlineEdit() {
+  const project = store.activeProject;
+  const path = inlineEditPath.value;
+  if (!project || !path) return;
+  if (
+    inlineEditDirty.value &&
+    !window.confirm("重新加载会丢弃当前修改，确定继续？")
+  ) return;
+  inlineEditLoading.value = true;
+  try {
+    const read = await api.readFile(project.path, path);
+    if (read.truncated) {
+      message.warning("文件过大，无法继续编辑");
+      resetInlineEdit();
+      return;
+    }
+    inlineEditOriginal.value = read.content;
+    inlineEditDraft.value = read.content;
+    inlineEditFingerprint.value = fingerprintOf(read);
+    inlineEditStale.value = false;
+  } catch (e) {
+    message.error(`重新加载失败：${e}`);
+  } finally {
+    inlineEditLoading.value = false;
+  }
 }
 
 async function copyMenuPath(rel: string, absolute: boolean) {
@@ -873,6 +1065,25 @@ function onKeydown(e: KeyboardEvent) {
       t.tagName === "TEXTAREA" ||
       t.isContentEditable);
 
+  if (
+    inlineEditing.value &&
+    (e.metaKey || e.ctrlKey) &&
+    !e.shiftKey &&
+    (e.key === "s" || e.key === "S")
+  ) {
+    e.preventDefault();
+    void saveInlineEdit();
+    return;
+  }
+
+  if (inlineEditing.value && typing) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      leaveInlineEdit();
+    }
+    return;
+  }
+
   // ⌘/Ctrl+F：文件搜索；⌘/Ctrl+Shift+F：Diff 正文搜索
   if ((e.metaKey || e.ctrlKey) && (e.key === "f" || e.key === "F")) {
     e.preventDefault();
@@ -888,6 +1099,10 @@ function onKeydown(e: KeyboardEvent) {
 
   if (e.key === "Escape") {
     e.preventDefault();
+    if (inlineEditing.value) {
+      leaveInlineEdit();
+      return;
+    }
     if (searchActive.value) {
       clearSearch();
       return;
@@ -991,6 +1206,15 @@ onUnmounted(() => {
 
 watch(showIgnored, () => {
   if (props.workingTreeChrome) emit("refreshed");
+});
+
+watch(
+  () => store.activeProject?.path,
+  () => resetInlineEdit(),
+);
+
+useAutoRefreshOnFocus(checkInlineEditFreshness, {
+  enabled: () => inlineEditing.value,
 });
 
 defineExpose({ showIgnored, loading });
@@ -1134,6 +1358,7 @@ defineExpose({ showIgnored, loading });
           :selected-path="session.selectedPath"
           :selected-staged="session.selectedStaged"
           :can-discard="!!caps?.canDiscard"
+          :can-edit="sourceKind === 'workingTree'"
           @toggle-section="toggleSection"
           @toggle-dir="toggleDir"
           @select="selectFile"
@@ -1141,6 +1366,7 @@ defineExpose({ showIgnored, loading });
           @toggle-files="(files, checked) => applyStage(files, checked)"
           @discard="(files, label, scope) => discardFiles(files, label, scope)"
           @open-in-files="(file) => openFileInFiles(file.path)"
+          @edit="editFileInline"
           @contextmenu="(sectionKey, payload) => openContext(sectionKey as SectionKey, payload)"
         >
           <template #empty>
@@ -1173,8 +1399,60 @@ defineExpose({ showIgnored, loading });
       </aside>
 
       <div class="detail-pane">
+        <div v-if="inlineEditing" class="inline-editor">
+          <div class="inline-editor-head">
+            <div class="inline-editor-title">
+              <NIcon :component="PencilOutline" :size="14" />
+              <strong :title="inlineEditPath ?? undefined">{{ inlineEditPath }}</strong>
+              <span class="edit-state">{{ inlineEditDirty ? "未保存" : "编辑中" }}</span>
+            </div>
+            <div class="inline-editor-actions">
+              <NButton
+                size="tiny"
+                type="primary"
+                :loading="inlineEditSaving"
+                :disabled="!inlineEditDirty || inlineEditStale"
+                title="保存 ⌘S"
+                @click="saveInlineEdit(false)"
+              >
+                保存
+              </NButton>
+              <NButton
+                v-if="canInlineStage"
+                size="tiny"
+                secondary
+                :loading="inlineEditSaving"
+                :disabled="!inlineEditDirty || inlineEditStale"
+                @click="saveInlineEdit(true)"
+              >
+                保存并暂存
+              </NButton>
+              <NButton
+                size="tiny"
+                quaternary
+                :disabled="inlineEditSaving"
+                @click="leaveInlineEdit"
+              >
+                返回 Diff
+              </NButton>
+            </div>
+          </div>
+          <div v-if="inlineEditStale" class="inline-editor-warning">
+            <span>磁盘上的文件已变化，保存已禁用，避免覆盖外部修改。</span>
+            <NButton size="tiny" type="warning" secondary @click="reloadInlineEdit">
+              重新加载
+            </NButton>
+          </div>
+          <NSpin :show="inlineEditLoading" class="inline-editor-body">
+            <WorktreeCodeEditor
+              :model-value="inlineEditDraft"
+              :path="inlineEditPath"
+              @update:model-value="inlineEditDraft = $event"
+            />
+          </NSpin>
+        </div>
         <MergePane
-          v-if="session.selectedPath && sourceKind === 'conflict'"
+          v-else-if="session.selectedPath && sourceKind === 'conflict'"
           ref="mergePaneRef"
           :file="session.selectedPath"
           @resolved="emit('refreshed')"
@@ -1194,7 +1472,9 @@ defineExpose({ showIgnored, loading });
           :side-by-side="store.settings.diffMode === 'side-by-side'"
           :can-stage-hunk="canStageHunk"
           :can-unstage-hunk="canUnstageHunk"
+          :can-edit="canInlineEdit"
           @staged="emit('refreshed')"
+          @edit="beginInlineEdit()"
           @update:ignore-whitespace="emit('refreshed')"
         />
       </div>
@@ -1383,6 +1663,74 @@ defineExpose({ showIgnored, loading });
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.inline-editor {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-editor);
+}
+
+.inline-editor-head {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  flex-shrink: 0;
+}
+
+.inline-editor-title,
+.inline-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.inline-editor-title strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.edit-state {
+  flex-shrink: 0;
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.inline-editor-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg-panel));
+  color: var(--warn);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.inline-editor-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.inline-editor-body :deep(.n-spin-content),
+.inline-editor-body :deep(.n-spin-container) {
+  height: 100%;
+  min-height: 0;
 }
 
 .search-bar {

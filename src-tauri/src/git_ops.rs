@@ -3143,11 +3143,13 @@ fn parse_commit_log_line(line: &str) -> Option<CommitItem> {
 pub fn list_commits(
     path: &Path,
     limit: usize,
+    offset: usize,
     git_ref: Option<&str>,
     extra_refs: &[String],
     ensure_hashes: &[String],
 ) -> AppResult<Vec<CommitItem>> {
     let limit_arg = format!("-n{limit}");
+    let offset_arg = format!("--skip={offset}");
     let format_arg = format!("--format={COMMIT_LOG_FMT}");
 
     let mut owned: Vec<String> = Vec::new();
@@ -3166,9 +3168,9 @@ pub fn list_commits(
     }
 
     let output = if owned.is_empty() {
-        run_git(path, &["log", &limit_arg, &format_arg])?
+        run_git(path, &["log", &limit_arg, &offset_arg, &format_arg])?
     } else {
-        let mut args: Vec<&str> = vec!["log", &limit_arg, &format_arg];
+        let mut args: Vec<&str> = vec!["log", &limit_arg, &offset_arg, &format_arg];
         for r in &owned {
             args.push(r.as_str());
         }
@@ -3875,7 +3877,63 @@ fn format_blame_time(ts: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{rebase_done_line_is_message_stop, validate_remote_branch_delete};
+    use super::{list_commits, rebase_done_line_is_message_stop, validate_remote_branch_delete};
+    use std::path::Path;
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TestRepo(std::path::PathBuf);
+
+    impl Drop for TestRepo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn git(path: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(path)
+            .args(args)
+            .status()
+            .expect("git should start");
+        assert!(status.success(), "git command failed: {args:?}");
+    }
+
+    fn repo_with_commits(count: usize) -> TestRepo {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should be after epoch")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "git-prism-pagination-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).expect("temp repo directory should be created");
+        git(&path, &["init", "-q"]);
+        git(&path, &["config", "user.name", "Git Prism Test"]);
+        git(&path, &["config", "user.email", "git-prism@example.invalid"]);
+        for index in 0..count {
+            git(
+                &path,
+                &["commit", "-q", "--allow-empty", "-m", &format!("commit {index}")],
+            );
+        }
+        TestRepo(path)
+    }
+
+    #[test]
+    fn list_commits_pages_with_offset_without_overlap() {
+        let repo = repo_with_commits(12);
+        let first = list_commits(&repo.0, 5, 0, Some("HEAD"), &[], &[]).unwrap();
+        let second = list_commits(&repo.0, 5, 5, Some("HEAD"), &[], &[]).unwrap();
+
+        assert_eq!(first.len(), 5);
+        assert_eq!(second.len(), 5);
+        assert_eq!(first[0].subject, "commit 11");
+        assert_eq!(first[4].subject, "commit 7");
+        assert_eq!(second[0].subject, "commit 6");
+        assert!(first.iter().all(|a| second.iter().all(|b| a.hash != b.hash)));
+    }
 
     #[test]
     fn validates_remote_branch_delete_targets() {

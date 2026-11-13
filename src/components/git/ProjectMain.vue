@@ -33,10 +33,10 @@ const VIEW_COMPONENTS: Record<string, Component> = {
 const view = computed(() => {
   const v = store.activeWorkspace?.mainView;
   if (v && projectViews.has(v)) return v;
-  return "project-overview";
+  return "changes";
 });
 
-const viewComp = computed(() => VIEW_COMPONENTS[view.value] ?? ProjectOverviewView);
+const viewComp = computed(() => VIEW_COMPONENTS[view.value] ?? ChangesView);
 </script>
 
 <template>
@@ -80,7 +80,7 @@ const viewComp = computed(() => VIEW_COMPONENTS[view.value] ?? ProjectOverviewVi
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg-editor);
+  background: var(--bg-window);
 }
 
 .view-stage > * {

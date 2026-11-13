@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
  * 项目主视图分段导航。
- * 在概览 / 变更 / 分支 / 文件 / 引用日志之间切换；⌘/Ctrl+1–5 与方向键均可操作。
+ * 在项目工作视图间切换；⌘/Ctrl+1–4 与方向键均可操作。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { NIcon } from "naive-ui";
 import {
   FolderOpenOutline,
@@ -17,7 +17,7 @@ import type { MainView } from "../../types";
 
 type ProjectTab = Extract<
   MainView,
-  "project-overview" | "changes" | "branches" | "files" | "reflog"
+  "changes" | "branches" | "files" | "reflog"
 >;
 
 const TABS: {
@@ -26,22 +26,26 @@ const TABS: {
   shortcut: string;
   icon: typeof PulseOutline;
 }[] = [
-  { id: "project-overview", label: "概览", shortcut: "1", icon: PulseOutline },
-  { id: "changes", label: "变更", shortcut: "2", icon: GitCompareOutline },
-  { id: "branches", label: "分支", shortcut: "3", icon: GitBranchOutline },
-  { id: "files", label: "文件", shortcut: "4", icon: FolderOpenOutline },
-  { id: "reflog", label: "引用日志", shortcut: "5", icon: TimeOutline },
+  { id: "changes", label: "变更", shortcut: "1", icon: GitCompareOutline },
+  { id: "branches", label: "分支", shortcut: "2", icon: GitBranchOutline },
+  { id: "files", label: "文件", shortcut: "3", icon: FolderOpenOutline },
+  { id: "reflog", label: "引用日志", shortcut: "4", icon: TimeOutline },
 ];
 
 const store = useAppStore();
 const btnRefs: HTMLButtonElement[] = [];
+const lastProjectView = ref<ProjectTab>("changes");
 
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
-const view = computed<ProjectTab>(() => {
+const view = computed<ProjectTab | null>(() => {
   const v = store.activeWorkspace?.mainView;
   if (v && TABS.some((t) => t.id === v)) return v as ProjectTab;
-  return "project-overview";
+  return null;
+});
+
+watch(view, (next) => {
+  if (next) lastProjectView.value = next;
 });
 
 const changeBadge = computed(() => {
@@ -83,6 +87,14 @@ function onGlobalKeydown(e: KeyboardEvent) {
   select(TABS[n - 1].id);
 }
 
+function openOverview() {
+  if (view.value === null) {
+    store.setMainView(lastProjectView.value);
+    return;
+  }
+  store.setMainView("project-overview");
+}
+
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
 });
@@ -94,7 +106,7 @@ onBeforeUnmount(() => {
 
 <template>
   <nav class="nav" aria-label="项目视图">
-    <div class="track" role="tablist">
+    <div class="track" role="tablist" aria-label="项目工作视图">
       <button
         v-for="(tab, i) in TABS"
         :key="tab.id"
@@ -104,7 +116,7 @@ onBeforeUnmount(() => {
         :class="{ active: view === tab.id }"
         role="tab"
         :aria-selected="view === tab.id"
-        :tabindex="view === tab.id ? 0 : -1"
+        :tabindex="view === tab.id || (view === null && i === 0) ? 0 : -1"
         :title="`${tab.label} (${mod}${tab.shortcut})`"
         @click="select(tab.id)"
         @keydown="onTabKeydown($event, i)"
@@ -118,6 +130,18 @@ onBeforeUnmount(() => {
         >{{ changeBadge.text }}</span>
       </button>
     </div>
+    <span class="nav-divider" aria-hidden="true" />
+    <button
+      type="button"
+      class="item overview-item"
+      :class="{ active: view === null }"
+      :aria-pressed="view === null"
+      :title="view === null ? '返回上一个项目视图' : '查看项目概览'"
+      @click="openOverview"
+    >
+      <NIcon class="icon" :component="PulseOutline" :size="15" />
+      <span class="label">概览</span>
+    </button>
   </nav>
 </template>
 
@@ -126,13 +150,24 @@ onBeforeUnmount(() => {
   container-type: inline-size;
   padding: 0 12px;
   border-top: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-toolbar) 84%, var(--bg-window));
+  background: var(--bg-toolbar);
+  display: flex;
+  align-items: stretch;
 }
 
 .track {
   display: flex;
   align-items: stretch;
   gap: 4px;
+}
+
+.nav-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  align-self: center;
+  background: var(--border);
+  flex-shrink: 0;
 }
 
 .item {
@@ -165,6 +200,10 @@ onBeforeUnmount(() => {
   color: var(--accent-deep);
   font-weight: 650;
   border-bottom-color: var(--accent);
+}
+
+.overview-item {
+  flex-shrink: 0;
 }
 
 .item:focus {

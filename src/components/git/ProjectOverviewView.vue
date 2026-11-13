@@ -448,7 +448,7 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 22px 24px 36px;
+  padding: 18px 20px 32px;
   background: var(--bg-window);
 }
 
@@ -457,16 +457,16 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   margin: 0 auto;
   display: grid;
   grid-template-columns: minmax(260px, 0.78fr) minmax(420px, 1.4fr);
-  gap: 16px;
+  gap: 12px;
 }
 
 .card {
   position: relative;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-soft);
-  padding: 18px;
+  border-radius: 6px;
+  box-shadow: none;
+  padding: 16px;
 }
 
 .hero {
@@ -475,8 +475,8 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
   grid-template-columns: minmax(0, 1fr) minmax(360px, 0.9fr);
   gap: 32px;
   align-items: center;
-  min-height: 184px;
-  padding: 24px 26px 24px 30px;
+  min-height: 164px;
+  padding: 20px 22px 20px 26px;
   overflow: hidden;
 }
 
@@ -804,5 +804,6 @@ useAutoRefreshOnFocus(() => refresh(), { enabled: onOverviewTab });
 @media (min-width: 641px) and (max-width: 920px) {
   .stack { grid-template-columns: 1fr; }
   .hero { grid-column: auto; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 18px; }
 }
 </style>

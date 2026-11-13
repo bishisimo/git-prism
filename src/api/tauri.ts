@@ -244,6 +244,7 @@ export const api = {
     gitRef?: string | null,
     extraRefs?: string[] | null,
     ensureHashes?: string[] | null,
+    offset?: number,
   ) =>
     invoke<CommitItem[]>("list_commits", {
       path,
@@ -251,6 +252,7 @@ export const api = {
       gitRef: gitRef ?? null,
       extraRefs: extraRefs ?? null,
       ensureHashes: ensureHashes ?? null,
+      offset: offset ?? 0,
     }),
 
   compareRefs: (path: string, head: string, refs: string[]) =>

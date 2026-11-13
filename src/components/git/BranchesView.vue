@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, ref, watch, type Component } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import {
   NButton,
   NCheckbox,
@@ -63,6 +63,7 @@ import {
 import { useDragWidth } from "../../composables/useDragWidth";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 import { openCommitSession, openRangeSession, loadWorkingTreeSession } from "../../utils/changeSession";
+import { suggestLocalBranchName } from "../../utils/branchName";
 import { presentConflictPause } from "../../utils/conflictFlow";
 import { splitRemoteBranch } from "../../utils/branchWatch";
 import { normalizePath, pathBasename } from "../../utils/repoPath";
@@ -115,6 +116,9 @@ function menuItem(opts: {
 
 const LANE_W = 16;
 const ROW_H = 36;
+const COMMIT_ROW_H = 32;
+const HISTORY_PAGE_SIZE = 100;
+const HISTORY_OVERSCAN = 12;
 const DOT_R = 4.25;
 const MAX_COMPARE = 5;
 
@@ -123,12 +127,61 @@ const message = useNotify();
 const dialog = useDialog();
 const loading = ref(false);
 const historyLoading = ref(false);
+const historyLoadingMore = ref(false);
+const historyHasMore = ref(false);
+const historyLoadMoreError = ref<string | null>(null);
+const historyScrollEl = ref<HTMLElement | null>(null);
+const historyScrollTop = ref(0);
+const historyViewportH = ref(480);
+const historyOffset = ref(0);
 let historyReqId = 0;
 const branches = ref<BranchInfo[]>([]);
 const branchFilter = ref("");
 const collapsed = ref<Record<string, boolean>>({});
 const selected = ref<BranchInfo | null>(null);
 const commits = ref<CommitItem[]>([]);
+const historyPinnedAnchors = ref<CommitItem[]>([]);
+
+function normalizeCommit(c: CommitItem): CommitItem {
+  const raw = c.parents as unknown;
+  const parents = Array.isArray(raw)
+    ? raw.filter((p): p is string => typeof p === "string" && p.length > 0)
+    : typeof raw === "string"
+      ? raw.split(/\s+/).filter(Boolean)
+      : [];
+  return { ...c, parents };
+}
+
+function measureHistoryViewport() {
+  const el = historyScrollEl.value;
+  if (!el) return;
+  historyViewportH.value = el.clientHeight || 480;
+  historyScrollTop.value = el.scrollTop;
+}
+
+function onHistoryScroll() {
+  const el = historyScrollEl.value;
+  if (!el) return;
+  historyScrollTop.value = el.scrollTop;
+  if (
+    historyHasMore.value &&
+    !historyLoadingMore.value &&
+    el.scrollHeight - el.scrollTop - el.clientHeight < COMMIT_ROW_H * 6
+  ) {
+    void loadMoreHistory();
+  }
+}
+
+let historyResizeObserver: ResizeObserver | null = null;
+
+onMounted(() => {
+  historyResizeObserver = new ResizeObserver(measureHistoryViewport);
+});
+
+onBeforeUnmount(() => {
+  historyResizeObserver?.disconnect();
+  historyResizeObserver = null;
+});
 
 const createShow = ref(false);
 const createName = ref("");
@@ -470,6 +523,25 @@ const commitRows = computed(() => {
       })),
     };
   });
+});
+
+const virtualCommitWindow = computed(() => {
+  const total = commitRows.value.length;
+  if (!total) {
+    return { padTop: 0, padBottom: 0, rows: [] };
+  }
+  const visibleStart = Math.floor(historyScrollTop.value / COMMIT_ROW_H);
+  const visibleCount = Math.ceil(historyViewportH.value / COMMIT_ROW_H);
+  const start = Math.max(0, visibleStart - HISTORY_OVERSCAN);
+  const end = Math.min(total, visibleStart + visibleCount + HISTORY_OVERSCAN);
+  return {
+    padTop: start * COMMIT_ROW_H,
+    padBottom: (total - end) * COMMIT_ROW_H,
+    rows: commitRows.value.slice(start, end).map((row, i) => ({
+      ...row,
+      index: start + i,
+    })),
+  };
 });
 
 const graphWidth = computed(() => {
@@ -1025,6 +1097,11 @@ async function loadHistory(branchName: string) {
   if (!project) return;
   const seq = ++historyReqId;
   historyLoading.value = true;
+  historyLoadingMore.value = false;
+  historyHasMore.value = false;
+  historyLoadMoreError.value = null;
+  historyOffset.value = 0;
+  historyPinnedAnchors.value = [];
   closeInspector();
   const extras = store
     .getCompareBranches(project.repoKey)
@@ -1059,21 +1136,24 @@ async function loadHistory(branchName: string) {
 
     // 仅轻量 log，不预拉 show/patch；超时避免一直转圈
     const rows = await Promise.race([
-      api.listCommits(project.path, 80, branchName, extras, ensureHashes),
+      api.listCommits(
+        project.path,
+        HISTORY_PAGE_SIZE,
+        branchName,
+        extras,
+        ensureHashes,
+        0,
+      ),
       new Promise<never>((_, reject) => {
         window.setTimeout(() => reject(new Error("加载提交超时，请重试")), 20_000);
       }),
     ]);
     if (seq !== historyReqId) return;
-    commits.value = rows.map((c) => {
-      const raw = c.parents as unknown;
-      const parents = Array.isArray(raw)
-        ? raw.filter((p): p is string => typeof p === "string" && p.length > 0)
-        : typeof raw === "string"
-          ? raw.split(/\s+/).filter(Boolean)
-          : [];
-      return { ...c, parents };
-    });
+    const normalizedRows = rows.map(normalizeCommit);
+    historyPinnedAnchors.value = normalizedRows.slice(HISTORY_PAGE_SIZE);
+    commits.value = normalizedRows;
+    historyOffset.value = HISTORY_PAGE_SIZE;
+    historyHasMore.value = rows.length >= HISTORY_PAGE_SIZE;
 
     // 无对比时仍解析主线 tip，供 tip 标签使用
     if (!extras.length) {
@@ -1092,7 +1172,62 @@ async function loadHistory(branchName: string) {
     compareInfos.value = [];
     message.error(String(e));
   } finally {
-    if (seq === historyReqId) historyLoading.value = false;
+    if (seq === historyReqId) {
+      historyLoading.value = false;
+      await nextTick();
+      const el = historyScrollEl.value;
+      if (el) {
+        el.scrollTop = 0;
+        historyResizeObserver?.disconnect();
+        historyResizeObserver?.observe(el);
+        measureHistoryViewport();
+      }
+    }
+  }
+}
+
+async function loadMoreHistory() {
+  const project = store.activeProject;
+  const branchName = selected.value?.name;
+  if (
+    !project ||
+    !branchName ||
+    historyLoading.value ||
+    historyLoadingMore.value ||
+    !historyHasMore.value
+  ) return;
+
+  const seq = historyReqId;
+  historyLoadingMore.value = true;
+  historyLoadMoreError.value = null;
+  try {
+    const extras = compareInfos.value.map((r) => r.name).slice(0, MAX_COMPARE);
+    const rows = await api.listCommits(
+      project.path,
+      HISTORY_PAGE_SIZE,
+      branchName,
+      extras,
+      null,
+      historyOffset.value,
+    );
+    if (seq !== historyReqId) return;
+
+    historyOffset.value += HISTORY_PAGE_SIZE;
+    historyHasMore.value = rows.length >= HISTORY_PAGE_SIZE;
+    const pinnedHashes = new Set(historyPinnedAnchors.value.map((c) => c.hash));
+    const loaded = commits.value.filter((c) => !pinnedHashes.has(c.hash));
+    const seen = new Set(loaded.map((c) => c.hash));
+    const additions = rows.map(normalizeCommit).filter((c) => !seen.has(c.hash));
+    const additionHashes = new Set(additions.map((c) => c.hash));
+    historyPinnedAnchors.value = historyPinnedAnchors.value.filter(
+      (c) => !additionHashes.has(c.hash),
+    );
+    commits.value = [...loaded, ...additions, ...historyPinnedAnchors.value];
+  } catch (e) {
+    if (seq !== historyReqId) return;
+    historyLoadMoreError.value = String(e);
+  } finally {
+    if (seq === historyReqId) historyLoadingMore.value = false;
   }
 }
 
@@ -1651,7 +1786,12 @@ function openCreate(base?: string) {
     null;
   createBase.value = from;
   const q = branchFilter.value.trim();
-  createName.value = q && !branches.value.some((b) => b.name === q) ? q : "";
+  if (q && !branches.value.some((b) => b.name === q)) {
+    createName.value = q;
+  } else {
+    const source = branches.value.find((b) => b.name === from);
+    createName.value = suggestLocalBranchName(source, branches.value);
+  }
   createCheckout.value = false;
   createShow.value = true;
 }
@@ -2005,9 +2145,20 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
       </div>
       <div class="history-body">
         <div v-if="historyLoading" class="history-loading">加载提交…</div>
-        <div v-else class="commit-list">
+        <div
+          v-else
+          ref="historyScrollEl"
+          class="commit-list"
+          @scroll="onHistoryScroll"
+        >
+            <div
+              v-if="virtualCommitWindow.padTop"
+              class="commit-virtual-space"
+              :style="{ height: `${virtualCommitWindow.padTop}px` }"
+              aria-hidden="true"
+            />
             <button
-              v-for="({ commit: c, graph, side, sideTone, nodeTone, edges }, index) in commitRows"
+              v-for="({ commit: c, graph, side, sideTone, nodeTone, edges, index }) in virtualCommitWindow.rows"
               :key="c.hash"
               type="button"
               class="commit-row"
@@ -2119,7 +2270,29 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
               <span class="subject">{{ c.subject }}</span>
               <span class="meta">{{ c.author }} · {{ c.relativeTime }}</span>
             </button>
+            <div
+              v-if="virtualCommitWindow.padBottom"
+              class="commit-virtual-space"
+              :style="{ height: `${virtualCommitWindow.padBottom}px` }"
+              aria-hidden="true"
+            />
             <div v-if="!commits.length" class="empty">暂无提交</div>
+            <div v-else class="history-page-status">
+              <span v-if="historyLoadingMore">正在加载更多提交…</span>
+              <template v-else-if="historyLoadMoreError">
+                <span class="history-page-error" :title="historyLoadMoreError">加载失败</span>
+                <NButton size="tiny" quaternary @click="loadMoreHistory">重试</NButton>
+              </template>
+              <NButton
+                v-else-if="historyHasMore"
+                size="tiny"
+                quaternary
+                @click="loadMoreHistory"
+              >
+                加载更多
+              </NButton>
+              <span v-else>已加载全部 · {{ commits.length }} 条</span>
+            </div>
         </div>
       </div>
     </section>
@@ -2209,7 +2382,7 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
           <span class="field-label">新分支名</span>
           <NInput
             v-model:value="createName"
-            placeholder="如 feature/login"
+            placeholder="如 feature/login；选择远程分支时自动建议"
             @keyup.enter="confirmCreate"
           />
         </label>
@@ -2676,6 +2849,25 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
   padding: 0;
   min-height: 0;
   box-sizing: border-box;
+}
+
+.commit-virtual-space {
+  width: 1px;
+  pointer-events: none;
+}
+
+.history-page-status {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.history-page-error {
+  color: var(--danger);
 }
 
 .commit-row {

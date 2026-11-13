@@ -436,6 +436,7 @@ pub fn list_reflog(
 pub fn list_commits(
     path: String,
     limit: Option<usize>,
+    offset: Option<usize>,
     git_ref: Option<String>,
     extra_refs: Option<Vec<String>>,
     ensure_hashes: Option<Vec<String>>,
@@ -445,6 +446,7 @@ pub fn list_commits(
     git_ops::list_commits(
         &path_buf(&path),
         limit.unwrap_or(50),
+        offset.unwrap_or(0),
         git_ref.as_deref(),
         &extras,
         &ensure,
