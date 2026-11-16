@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContextMenu from "../common/ContextMenu.vue";
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import {
   NButton,
@@ -37,6 +38,7 @@ import {
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
 import type { BranchInfo, CommitItem, CompareRefInfo } from "../../types";
+import { writeClipboard } from "../../utils/clipboard";
 import BranchTree from "./BranchTree.vue";
 import CommitDetailView from "./CommitDetailView.vue";
 import RemotesModal from "./RemotesModal.vue";
@@ -138,6 +140,7 @@ let historyReqId = 0;
 const branches = ref<BranchInfo[]>([]);
 const branchFilter = ref("");
 const collapsed = ref<Record<string, boolean>>({});
+const menuFolder = ref<BranchNode | null>(null);
 const selected = ref<BranchInfo | null>(null);
 const commits = ref<CommitItem[]>([]);
 const historyPinnedAnchors = ref<CommitItem[]>([]);
@@ -860,9 +863,17 @@ async function runRebase(upstream: string) {
 }
 
 const menuOptions = computed<DropdownOption[]>(() => {
+  const folder = menuFolder.value;
+  if (folder) return [
+    { key: 'folder-toggle', label: collapsed.value[folder.key] ? '展开目录' : '折叠目录' },
+    { key: 'folder-expand', label: '展开所有子目录' },
+    { key: 'folder-collapse', label: '折叠所有子目录' },
+    { type: 'divider', key: 'folder-copy-divider' },
+    { key: 'folder-copy', label: '复制分组名称' },
+  ];
   const branch = menuBranch.value;
   if (!branch) return [];
-  const opts: DropdownOption[] = [];
+  const opts: DropdownOption[] = [{ key: 'copy-name', label: '复制分支名称' }];
   const fav = store.activeProject
     ? store.isBranchFavorite(store.activeProject.repoKey, branch.name)
     : false;
@@ -1340,7 +1351,16 @@ async function openRangeAgainst(base: string) {
   }
 }
 
+function onFolderContext({ event, node }: { event: MouseEvent; node: BranchNode }) {
+  menuFolder.value = node;
+  menuBranch.value = null;
+  menuX.value = event.clientX;
+  menuY.value = event.clientY;
+  menuShow.value = true;
+}
+
 function onBranchContext({ event, branch }: { event: MouseEvent; branch: BranchInfo }) {
+  menuFolder.value = null;
   menuBranch.value = branch;
   menuX.value = event.clientX;
   menuY.value = event.clientY;
@@ -1432,6 +1452,21 @@ async function onToggleWatchBaseline(branch: BranchInfo) {
 }
 
 function onMenuSelect(key: string | number) {
+  const folder = menuFolder.value;
+  if (folder) {
+    menuShow.value = false;
+    if (key === 'folder-copy') void writeClipboard(folder.key).catch(e => message.error(String(e)));
+    else if (key === 'folder-toggle') toggle(folder.key);
+    else {
+      const next = { ...collapsed.value };
+      const walk = (node: BranchNode) => { if (!node.branch) next[node.key] = key === 'folder-collapse'; node.children.forEach(walk); };
+      walk(folder);
+      if (key === 'folder-collapse') next[folder.key] = false;
+      collapsed.value = next;
+    }
+    return;
+  }
+  if (key === 'copy-name' && menuBranch.value) void writeClipboard(menuBranch.value.name).catch(e => message.error(String(e)));
   const branch = menuBranch.value;
   menuShow.value = false;
   if (!branch) return;
@@ -2008,7 +2043,6 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
       <div class="list-actions">
         <NButton size="tiny" quaternary @click="remotesShow = true">管理远程仓库…</NButton>
       </div>
-      <p class="hint">筛选分支 · 新建基于选定分支 · 右键可重命名 / 从此创建</p>
       <div class="tree-scroll">
         <NSpin :show="loading">
           <template v-if="favoriteTree.length">
@@ -2023,6 +2057,7 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
               @toggle="toggle"
               @select="selectBranch"
               @contextmenu="onBranchContext"
+            @folder-context="onFolderContext"
               @toggle-favorite="onToggleFavorite"
               @update="runUpdateBranch"
             />
@@ -2038,6 +2073,7 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
             @toggle="toggle"
             @select="selectBranch"
             @contextmenu="onBranchContext"
+            @folder-context="onFolderContext"
             @toggle-favorite="onToggleFavorite"
             @update="runUpdateBranch"
           />
@@ -2052,6 +2088,7 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
             @toggle="toggle"
             @select="selectBranch"
             @contextmenu="onBranchContext"
+            @folder-context="onFolderContext"
             @toggle-favorite="onToggleFavorite"
             @update="runUpdateBranch"
           />
@@ -2088,7 +2125,6 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
               清除
             </NButton>
           </div>
-          <span v-else class="head-hint">单击查看详情 · 右键查看变更 · ⌘/Ctrl 多选 · Shift 范围</span>
         </div>
         <div v-if="selected" class="compare-row">
           <span class="compare-label">对比</span>
@@ -2315,28 +2351,20 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
       </NDrawerContent>
     </NDrawer>
 
-    <NDropdown
-      placement="bottom-start"
-      trigger="manual"
+    <ContextMenu
       :x="menuX"
       :y="menuY"
-      :show="menuShow"
+      v-model:show="menuShow"
       :options="menuOptions"
       @select="onMenuSelect"
-      @clickoutside="menuShow = false"
-      @update:show="(v: boolean) => (menuShow = v)"
     />
 
-    <NDropdown
-      placement="bottom-start"
-      trigger="manual"
+    <ContextMenu
       :x="commitMenuX"
       :y="commitMenuY"
-      :show="commitMenuShow"
+      v-model:show="commitMenuShow"
       :options="commitMenuOptions"
       @select="onCommitMenuSelect"
-      @clickoutside="commitMenuShow = false"
-      @update:show="(v: boolean) => (commitMenuShow = v)"
     />
 
     <RemotesModal v-model:show="remotesShow" @changed="reload" />

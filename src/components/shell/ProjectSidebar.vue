@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContextMenu from "../common/ContextMenu.vue";
 import { computed, ref, watch } from "vue";
 import { useAppStore } from "../../stores/app";
 import { NDropdown, NIcon, NInput, useDialog } from "naive-ui";
@@ -8,6 +9,8 @@ import {
   ChevronForwardOutline,
   EllipsisHorizontalOutline,
   GitBranchOutline,
+  FolderOutline,
+  GridOutline,
   RefreshOutline,
   SearchOutline,
 } from "@vicons/ionicons5";
@@ -31,6 +34,8 @@ type ProjectGroup = {
   totalProjects: number;
 };
 
+import { writeClipboard } from "../../utils/clipboard";
+import { keyboardContextMenu } from "../../utils/contextMenu";
 const store = useAppStore();
 const message = useNotify();
 const dialog = useDialog();
@@ -249,7 +254,11 @@ const menuOptions = computed<DropdownOption[]>(() => {
   const p = menuProject.value;
   if (!p) return [];
   const opts: DropdownOption[] = [
-    { label: "打开", key: "open" },
+    { label: "查看变更", key: "changes" },
+    { label: "浏览分支", key: "branches" },
+    { label: "浏览文件", key: "files" },
+    { type: "divider", key: "project-copy" },
+    { label: "复制项目路径", key: "copy-path" },
     { label: "创建 Worktree…", key: "add-wt" },
   ];
   if (p.isWorktree) {
@@ -265,8 +274,10 @@ function onMenuSelect(key: string | number) {
   const p = menuProject.value;
   menuShow.value = false;
   if (!p) return;
-  if (key === "open") {
+  if (key === "copy-path") { void writeClipboard(p.path).then(() => message.success("已复制路径")).catch(e => message.error(String(e))); return; }
+  if (key === "changes" || key === "branches" || key === "files") {
     store.selectProject(p.id);
+    store.setMainView(key);
     return;
   }
   if (key === "add-wt") {
@@ -366,17 +377,24 @@ watch(
     class="sidebar"
     :style="{ width: `${sidebarWidth}px` }"
   >
+    <nav class="workspace-nav" aria-label="工作区导航">
+      <span class="workspace-label">工作区</span>
+      <button class="workspace-overview" :class="{ active: store.activeWorkspace.mainView === 'overview' }" :aria-current="store.activeWorkspace.mainView === 'overview' ? 'page' : undefined" @click="store.showOverview()">
+        <NIcon :component="GridOutline" :size="17" />工作区总览
+        <span>{{ store.activeWorkspace.projects.length }}</span>
+      </button>
+    </nav>
     <div class="section">
       <div class="section-head">
         <div class="section-title">
-          <span>项目</span>
+          <span>项目与工作树</span>
           <span class="total-count">{{ store.activeWorkspace.projects.length }}</span>
           <span v-if="hasProjectFilter" class="filtered-count">
             显示 {{ filteredProjectCount }}
           </span>
         </div>
         <div class="head-actions">
-          <button type="button" class="icon-btn primary" title="添加项目" @click="openAdd">
+          <button type="button" class="icon-btn primary" title="添加项目" aria-label="添加项目" @click="openAdd">
             <NIcon :component="AddOutline" :size="15" />
           </button>
           <button
@@ -421,12 +439,6 @@ watch(
           <span>{{ filter.label }}</span>
           <span class="status-filter-count">{{ filter.count }}</span>
         </button>
-      </div>
-      <div v-if="!hasProjectFilter && store.activeWorkspace.projects.length" class="project-summary">
-        <span class="summary-mark" aria-hidden="true" />
-        <span>{{ projectGroups.length }} 个仓库</span>
-        <span class="summary-separator">·</span>
-        <span>{{ store.activeWorkspace.projects.filter((p) => p.isWorktree).length }} 个 worktree</span>
       </div>
       <div class="project-list">
         <template v-for="g in filteredProjectGroups" :key="g.repoKey">
@@ -478,19 +490,15 @@ watch(
               :aria-current="store.activeWorkspace.selectedProjectId === p.id ? 'page' : undefined"
               :aria-label="`${p.name}, ${p.branch || '无分支'}${statusText(p) ? `, ${statusText(p)}` : ''}`"
               @click="store.selectProject(p.id)"
-              @keydown="onProjectKeydown($event, p)"
+              @keydown="onProjectKeydown($event, p); keyboardContextMenu($event, e => openContext(e, p))"
             >
               <span class="project-mark" :class="{ worktree: p.isWorktree }" aria-hidden="true">
-                <NIcon :component="GitBranchOutline" :size="14" />
+                <NIcon :component="p.isWorktree ? GitBranchOutline : FolderOutline" :size="17" />
               </span>
               <span class="project-main">
                 <span class="p-name" :title="p.name">{{ p.name }}</span>
                 <span class="p-branch" :title="p.branch || '未检出分支'">{{ p.branch || "未检出分支" }}</span>
-                <span class="p-meta">
-                  <span v-if="p.isWorktree" class="tag">worktree</span>
-                  <span v-if="p.summary.remoteShort" class="tag dim">{{ p.summary.remoteShort }}</span>
-                  <span v-else-if="!p.summary.upstream" class="tag warn">无上游</span>
-                </span>
+
               </span>
               <span
                 v-if="statusText(p)"
@@ -499,9 +507,9 @@ watch(
                 :title="statusText(p)"
               >
                 <span class="status-dot" aria-hidden="true" />
-                <span>{{ statusText(p) }}</span>
+
               </span>
-              <span v-else class="p-status clean"><span class="status-dot" aria-hidden="true" /><span>干净</span></span>
+              <span v-else class="p-status clean"><span class="status-dot" aria-hidden="true" /></span>
             </button>
             <button
               type="button"
@@ -529,7 +537,7 @@ watch(
       </div>
     </div>
 
-    <div class="section files">
+    <div v-if="store.activeWorkspace.workspaceFiles.length" class="section files">
       <div class="section-head"><span>工作区文件</span></div>
       <div v-if="!store.activeWorkspace.workspaceFiles.length" class="empty faint">
         （无额外工作区文件）
@@ -550,24 +558,29 @@ watch(
     />
 
     <AddProjectModal v-model:show="store.addProjectShow" />
-    <NDropdown
-      :show="menuShow"
+    <ContextMenu
+      v-model:show="menuShow"
       :x="menuX"
       :y="menuY"
       :options="menuOptions"
-      placement="bottom-start"
-      trigger="manual"
-      @clickoutside="menuShow = false"
       @select="onMenuSelect"
     />
   </aside>
 </template>
 
 <style scoped>
+.workspace-nav { padding: 14px 10px 4px; display: grid; gap: 12px; }
+.workspace-label { padding: 0 10px; font-size: 10px; color: var(--text-dim); letter-spacing: 1.7px; }
+.workspace-overview { display: flex; align-items: center; gap: 11px; padding: 11px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-dim); cursor: pointer; font: inherit; }
+.workspace-overview span { margin-left: auto; font: 11px var(--mono); }
+.workspace-overview.active { background: var(--accent-soft); border-color: var(--selected-border); color: var(--accent-deep); }
+.workspace-overview:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.p-status.clean { color: var(--ok); }
+
 .sidebar {
   position: relative;
   height: 100%;
-  background: var(--bg-toolbar);
+  background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -729,7 +742,8 @@ watch(
 
 .icon-btn.primary {
   color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--selected-border);
 }
 
 .icon-btn:disabled {
@@ -861,6 +875,7 @@ watch(
   min-width: 0;
   margin: 0 2px;
   border-radius: 6px;
+  border: 1px solid transparent;
 }
 
 .project-row.nested {
@@ -868,6 +883,7 @@ watch(
 }
 
 .project-row.active {
+  border-color: var(--selected-border);
   background: var(--accent-soft);
 }
 
@@ -877,7 +893,7 @@ watch(
   left: 0;
   top: 8px;
   bottom: 8px;
-  width: 2px;
+  width: 3px;
   border-radius: 0 2px 2px 0;
   background: var(--accent);
 }
@@ -891,10 +907,10 @@ watch(
   min-width: 0;
   min-height: 58px;
   display: grid;
-  grid-template-columns: 25px minmax(0, 1fr) auto;
+  grid-template-columns: 17px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 7px;
-  padding: 7px 5px 7px 8px;
+  gap: 9px;
+  padding: 10px 5px 10px 10px;
   border: none;
   border-radius: 6px;
   color: var(--text);
@@ -912,16 +928,7 @@ watch(
   outline-offset: -2px;
 }
 
-.project-mark {
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--text-faint);
-  background: var(--bg-panel);
-}
+.project-mark { align-self: start; padding-top: 2px; color: var(--text-dim); }
 
 .project-mark.worktree {
   color: var(--info);
@@ -940,12 +947,12 @@ watch(
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
 }
 
 .p-branch {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-dim);
   min-width: 0;
   max-width: 100%;
@@ -981,6 +988,8 @@ watch(
 }
 
 .p-status {
+  align-self: start;
+  padding-top: 7px;
   max-width: 94px;
   display: inline-flex;
   align-items: center;

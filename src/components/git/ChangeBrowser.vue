@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContextMenu from "../common/ContextMenu.vue";
 import { computed, h, nextTick, onMounted, onUnmounted, ref, watch, type Component } from "vue";
 import {
   NButton,
@@ -675,7 +676,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
       tone: "dim",
     }),
   );
-  if (t.section !== "untracked") {
+  if (t.section !== "untracked" && caps.value?.canDiscard) {
     opts.push({ type: "divider", key: "d-del" });
     opts.push(
       menuItem({
@@ -687,6 +688,12 @@ const menuOptions = computed<DropdownOption[]>(() => {
       }),
     );
   }
+  if (t.kind === 'dir') opts.push(
+    { type: 'divider', key: 'dir-disclosure' },
+    { key: 'dir-toggle', label: collapsed.value[t.path] ? '展开目录' : '折叠目录' },
+    { key: 'dir-expand', label: '展开所有子目录' },
+    { key: 'dir-collapse', label: '折叠所有子目录' },
+  );
   return opts;
 });
 
@@ -759,6 +766,23 @@ function onMenuSelect(key: string | number) {
   const t = menuTarget.value;
   menuShow.value = false;
   if (!t) return;
+  if (String(key).startsWith('dir-')) {
+    const next = { ...collapsed.value };
+    if (key === 'dir-toggle') next[t.path] = !next[t.path];
+    else {
+      for (const file of t.files) {
+        const parts = file.path.split('/');
+        for (let i = 1; i < parts.length; i++) {
+          const path = parts.slice(0, i).join('/');
+          if (path.startsWith(t.path + '/')) next[path] = key === 'dir-collapse';
+        }
+      }
+      next[t.path] = false;
+    }
+    collapsed.value = next;
+    return;
+  }
+
   if (key === "gitignore") {
     void addToGitignore(t.path, t.kind === "dir" || t.isDir);
   } else if (key === "stage") {
@@ -1227,7 +1251,7 @@ defineExpose({ showIgnored, loading });
     :class="{ focus: isFocus }"
     :style="{ '--list-w': `${listWidth}px` }"
   >
-    <header class="chrome">
+    <header v-if="isFocus || sourceKind !== 'workingTree'" class="chrome">
       <div class="chrome-left">
         <span class="badge">{{ badgeLabel }}</span>
         <div class="titles">
@@ -1333,6 +1357,7 @@ defineExpose({ showIgnored, loading });
           </span>
         </div>
         <div v-if="workingTreeChrome || sourceKind === 'workingTree' || sourceKind === 'conflict'" class="pane-toolbar">
+          <NButton v-if="!isFocus && sourceKind === 'workingTree'" size="tiny" quaternary :title="focusActionTitle" @click="onFocusActionClick">专注</NButton>
           <label v-if="workingTreeChrome" class="ignored-toggle">
             <span>显示已忽略</span>
             <NSwitch v-model:value="showIgnored" size="small" />
@@ -1492,16 +1517,12 @@ defineExpose({ showIgnored, loading });
   </div>
   <div v-else class="empty-session">未打开变更浏览</div>
 
-  <NDropdown
-    placement="bottom-start"
-    trigger="manual"
+  <ContextMenu
     :x="menuX"
     :y="menuY"
-    :show="menuShow"
+    v-model:show="menuShow"
     :options="menuOptions"
-    :on-select="onMenuSelect"
-    @clickoutside="menuShow = false"
-    @update:show="(v: boolean) => (menuShow = v)"
+    @select="onMenuSelect"
   />
 </template>
 

@@ -321,17 +321,11 @@ function onPushMenu(key: string | number) {
   <div v-if="project" class="chrome">
     <div class="chrome-top">
       <div class="identity">
-        <span class="repo-mark" aria-hidden="true" />
+
         <span class="name" :title="project.path">{{ project.name }}</span>
-        <span class="branch">{{ project.branch || "—" }}</span>
-        <span
-          class="tracking"
-          :class="{ missing: !hasUpstream }"
-          :title="trackingLabel"
-        >
-          {{ trackingLabel }}
-        </span>
+        <span class="branch" :title="trackingLabel">{{ project.branch || "—" }}</span>
       </div>
+      <ProjectViewNav />
       <div class="actions">
         <NButton
           v-if="opInProgress"
@@ -387,7 +381,6 @@ function onPushMenu(key: string | number) {
         </div>
       </div>
     </div>
-    <ProjectViewNav />
 
     <PushModal
       v-model:show="pushShow"
@@ -414,19 +407,19 @@ function onPushMenu(key: string | number) {
 }
 
 .chrome-top {
-  min-height: 46px;
+  min-height: 44px;
   display: flex;
   align-items: center;
-  padding: 0 14px;
-  gap: 14px;
+  padding: 0 10px;
+  gap: 10px;
 }
 
 .identity {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 9px;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 300px;
 }
 
 .repo-mark {
@@ -439,7 +432,7 @@ function onPushMenu(key: string | number) {
 }
 
 .name {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -451,8 +444,12 @@ function onPushMenu(key: string | number) {
   font-size: 12px;
   color: var(--text-dim);
   background: var(--bg-muted);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius);
   padding: 2px 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
 }
 
 .tracking {
@@ -482,7 +479,7 @@ function onPushMenu(key: string | number) {
   min-width: 30px;
 }
 
-@media (max-width: 820px) {
+@media (max-width: 1180px) {
   .tracking { display: none; }
   .chrome-top { padding-inline: 10px; }
   .actions { gap: 0; }
@@ -490,7 +487,10 @@ function onPushMenu(key: string | number) {
   .command-btn { padding-inline: 7px; }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 760px) {
+  .chrome-top { flex-wrap: wrap; padding-block: 5px; }
+  .chrome-top :deep(.nav) { order: 3; width: 100%; }
+  .identity { flex: 1; }
   .branch { display: none; }
   .op-resume { max-width: 132px; overflow: hidden; }
 }

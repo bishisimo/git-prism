@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
   NButton,
   NCheckbox,
@@ -7,12 +7,14 @@ import {
   NIcon,
   NInput,
   NSelect,
+  NPopover,
   type DropdownOption,
   type SelectOption,
 } from "naive-ui";
 import { useNotify } from "../../composables/useNotify";
-import { TimeOutline } from "@vicons/ionicons5";
+import { TimeOutline, OptionsOutline, ChevronUpOutline, ChevronDownOutline } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
+import { commitDrafts as drafts, generatingCommitPaths as generatingPaths, committingPaths, commitGenerateSequences as generateSeqByPath } from "../../stores/commitDrafts";
 import { api } from "../../api/tauri";
 
 const props = defineProps<{ stagedCount: number }>();
@@ -22,17 +24,13 @@ const store = useAppStore();
 const message = useNotify();
 const messageText = ref("");
 const amend = ref(false);
-const committing = ref(false);
-const generating = ref(false);
+const expanded = ref(false);
+const optionsShow = ref(false);
+const committing = computed(() => committingPaths.has(store.activeProject?.path ?? ""));
+const generating = computed(() => generatingPaths.has(store.activeProject?.path ?? ""));
 const historyLoading = ref(false);
 /** Full messages for the history picker (newest first). */
 const historyMessages = ref<string[]>([]);
-/** Per-project draft so switching away does not lose typed / generated text. */
-const drafts = new Map<string, { message: string; amend: boolean }>();
-/** Paths with an in-flight AI generate request. */
-const generatingPaths = new Set<string>();
-/** Latest generate seq per project path; only matching seq may write that draft. */
-const generateSeqByPath = new Map<string, number>();
 /** Bumped on project switch; stale history/amend/commit UI writes are ignored. */
 let projectEpoch = 0;
 
@@ -51,15 +49,16 @@ const verbosityOptions: SelectOption[] = [
   { label: "详细", value: "detailed" },
 ];
 
-const canCommit = computed(() => props.stagedCount > 0 && messageText.value.trim().length > 0);
+const canCommit = computed(() => props.stagedCount > 0 && messageText.value.trim().length > 0 && !committing.value && !store.activeProject?.summary.conflicted);
 
 const commitLabel = computed(() => {
   const n = props.stagedCount;
   if (amend.value) return `修正提交 · ${n} 个文件`;
-  return `提交 · ${n} 个文件`;
+  return `提交已暂存 (${n})`;
 });
 
 const commitTitle = computed(() => {
+  if (store.activeProject?.summary.conflicted) return "请先解决冲突";
   if (!props.stagedCount) return "请先暂存文件";
   if (!messageText.value.trim()) return "请填写提交说明";
   return amend.value ? "修正上次提交（Amend）" : "创建新提交";
@@ -93,23 +92,29 @@ watch(
     if (prev) {
       drafts.set(prev, { message: messageText.value, amend: amend.value });
     }
+    expanded.value = false;
+    optionsShow.value = false;
     projectEpoch += 1;
     historyMessages.value = [];
     historyLoading.value = false;
-    committing.value = false;
 
     if (next) {
       const draft = drafts.get(next);
       messageText.value = draft?.message ?? "";
       amend.value = draft?.amend ?? false;
-      generating.value = generatingPaths.has(next);
     } else {
       messageText.value = "";
       amend.value = false;
-      generating.value = false;
     }
   },
+  { immediate: true, flush: "sync" },
 );
+
+onBeforeUnmount(() => { projectEpoch += 1; });
+watch(() => drafts.get(store.activeProject?.path ?? ""), draft => {
+  messageText.value = draft?.message ?? "";
+  amend.value = draft?.amend ?? false;
+});
 
 function saveActiveDraft() {
   const path = store.activeProject?.path;
@@ -177,7 +182,7 @@ async function commit() {
   const body = messageText.value.trim();
   const doAmend = amend.value;
   const epoch = projectEpoch;
-  committing.value = true;
+  committingPaths.add(path);
   try {
     await api.commit(path, body, doAmend);
     clearDraft(path);
@@ -186,6 +191,7 @@ async function commit() {
       return;
     }
     messageText.value = "";
+    expanded.value = false;
     amend.value = false;
     historyMessages.value = [];
     message.success("已提交");
@@ -194,7 +200,7 @@ async function commit() {
     if (epoch !== projectEpoch) return;
     message.error(String(e));
   } finally {
-    if (epoch === projectEpoch) committing.value = false;
+    committingPaths.delete(path);
   }
 }
 
@@ -215,7 +221,6 @@ async function generate() {
   const seq = (generateSeqByPath.get(path) ?? 0) + 1;
   generateSeqByPath.set(path, seq);
   generatingPaths.add(path);
-  generating.value = true;
   try {
     const text = await api.generateCommitMessage(path, {
       language: genLanguage.value,
@@ -241,99 +246,69 @@ async function generate() {
   } finally {
     if (generateSeqByPath.get(path) === seq) {
       generatingPaths.delete(path);
-      if (store.activeProject?.path === path) generating.value = false;
     }
   }
 }
+function onMessageKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.key !== "Enter") return;
+  if (event.metaKey || event.ctrlKey) {
+    event.preventDefault();
+    void commit();
+  } else {
+    expanded.value = true;
+  }
+}
+
 </script>
 
 <template>
-  <div class="commit-bar">
-    <div class="msg-col">
-      <div class="msg-tools">
-        <NDropdown
-          trigger="click"
-          placement="top-start"
-          :options="historyOptions"
-          :disabled="!store.activeProject"
-          @select="onHistorySelect"
-          @update:show="(show: boolean) => show && onHistoryShow()"
-        >
-          <NButton
-            size="tiny"
-            quaternary
-            :disabled="!store.activeProject"
-            :loading="historyLoading"
-            title="选择历史提交消息"
-          >
-            <template #icon>
-              <NIcon :component="TimeOutline" :size="14" />
-            </template>
-            历史消息
-          </NButton>
-        </NDropdown>
-        <NCheckbox
-          size="small"
-          :checked="amend"
-          :disabled="!stagedCount"
-          @update:checked="onAmendChange"
-        >
-          修正提交
-        </NCheckbox>
-        <div
-          class="gen-group"
-          :class="{ disabled: !stagedCount, busy: generating }"
-          title="仅影响本次生成；默认值请在设置中修改"
-        >
-          <NSelect
-            v-model:value="genLanguage"
-            size="tiny"
-            :options="languageOptions"
-            :consistent-menu-width="false"
-            class="gen-select gen-lang"
-            :disabled="generating || !stagedCount"
-          />
-          <span class="gen-sep" aria-hidden="true" />
-          <NSelect
-            v-model:value="genVerbosity"
-            size="tiny"
-            :options="verbosityOptions"
-            :consistent-menu-width="false"
-            class="gen-select gen-verb"
-            :disabled="generating || !stagedCount"
-          />
-          <span class="gen-sep" aria-hidden="true" />
-          <NButton
-            size="tiny"
-            class="gen-action"
-            :loading="generating"
-            :disabled="!stagedCount"
-            @click="generate"
-          >
-            生成消息
-          </NButton>
-        </div>
-      </div>
+  <div class="commit-bar" :class="{ expanded }">
+    <div class="message-field">
       <NInput
         v-model:value="messageText"
         type="textarea"
-        :autosize="{ minRows: 1, maxRows: 8 }"
-        placeholder="提交说明 — 描述本次变更…"
-        :disabled="!stagedCount"
+        :rows="expanded ? 5 : 1"
+        :resizable="false"
+        placeholder="提交消息…"
+        :input-props="{ 'aria-label': '提交消息' }"
+        :disabled="committing"
         @update:value="saveActiveDraft"
+        @keydown="onMessageKeydown"
       />
-    </div>
-    <div class="side">
-      <NButton
-        class="commit-btn"
-        type="primary"
-        :loading="committing"
-        :disabled="!canCommit"
-        :title="commitTitle"
-        @click="commit"
-      >
-        {{ commitLabel }}
+      <NButton class="expand-message" quaternary size="tiny"
+        :aria-label="expanded ? '收起消息' : '展开消息'"
+        :title="expanded ? '收起消息' : '展开消息'"
+        :aria-expanded="expanded" @click="expanded = !expanded">
+        <template #icon><NIcon :component="expanded ? ChevronDownOutline : ChevronUpOutline" :size="14" /></template>
       </NButton>
+    </div>
+    <div class="commit-actions">
+      <NDropdown trigger="click" placement="top-end" :options="historyOptions"
+        :disabled="!store.activeProject || committing"
+        @select="onHistorySelect" @update:show="(show: boolean) => show && onHistoryShow()">
+        <NButton quaternary :disabled="!store.activeProject || committing" :loading="historyLoading"
+          title="历史消息" aria-label="历史消息">
+          <template #icon><NIcon :component="TimeOutline" :size="16" /></template>
+        </NButton>
+      </NDropdown>
+      <NPopover v-model:show="optionsShow" trigger="click" placement="top-end">
+        <template #trigger>
+          <NButton quaternary :type="amend ? 'warning' : 'default'" :disabled="committing"
+            :title="amend ? '提交选项 · 修正上次提交已启用' : '提交选项'" aria-label="提交选项">
+            <template #icon><NIcon :component="OptionsOutline" :size="16" /></template>
+          </NButton>
+        </template>
+        <div class="commit-options">
+          <NCheckbox :checked="amend" :disabled="committing" @update:checked="onAmendChange">修正上次提交</NCheckbox>
+          <div class="generate-options">
+            <label>消息语言<NSelect v-model:value="genLanguage" :options="languageOptions" size="small" :disabled="generating" /></label>
+            <label>详细程度<NSelect v-model:value="genVerbosity" :options="verbosityOptions" size="small" :disabled="generating" /></label>
+          </div>
+          <NButton :loading="generating" :disabled="!stagedCount || committing" @click="generate">生成提交消息</NButton>
+        </div>
+      </NPopover>
+      <NButton class="commit-btn" type="primary" :loading="committing"
+        :disabled="!canCommit" :title="commitTitle" @click="commit">{{ commitLabel }}</NButton>
     </div>
   </div>
 </template>
@@ -341,157 +316,25 @@ async function generate() {
 <style scoped>
 .commit-bar {
   background: var(--bg-toolbar);
-  border-top: 1px solid var(--border);
-  padding: 12px 14px;
+  border-top: 1px solid var(--border-strong);
+  padding: 10px 14px;
   display: flex;
-  gap: 12px;
-  align-items: stretch;
-  flex-shrink: 0;
-}
-
-.msg-col {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.msg-tools {
-  display: flex;
+  gap: 10px;
   align-items: center;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.gen-group {
-  display: inline-flex;
-  align-items: stretch;
-  height: 24px;
-  margin-left: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-panel);
-  overflow: hidden;
-}
-
-.gen-group:hover:not(.disabled) {
-  border-color: var(--border-strong);
-}
-
-.gen-group.busy {
-  border-color: var(--border-strong);
-}
-
-.gen-group.disabled {
-  opacity: 0.55;
-}
-
-.gen-sep {
-  width: 1px;
-  align-self: stretch;
-  background: var(--border);
   flex-shrink: 0;
 }
-
-.gen-select {
-  min-width: 0;
-}
-
-.gen-lang {
-  width: 78px;
-}
-
-.gen-verb {
-  width: 64px;
-}
-
-.gen-action {
-  flex-shrink: 0;
-  border: none !important;
-  border-radius: 0 !important;
-  height: 100% !important;
-  padding: 0 10px !important;
-  font-weight: 500;
-  color: var(--text) !important;
-  background: transparent !important;
-}
-
-.gen-action:hover:not(:disabled) {
-  background: var(--bg-hover) !important;
-  color: var(--text) !important;
-}
-
-.gen-action:disabled {
-  opacity: 0.7;
-}
-
-.side {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: stretch;
-  min-width: 156px;
-  padding-top: 26px; /* 对齐 msg-tools 行高，与输入框齐平 */
-}
-
-.commit-btn {
-  flex: 1;
-  min-height: 34px; /* 对齐单行 textarea，随 body 增高一起拉长 */
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.commit-bar :deep(.commit-btn.n-button) {
-  height: 100%;
-}
-
-.commit-bar :deep(.commit-btn .n-button__content) {
-  white-space: nowrap;
-}
-
-.commit-bar :deep(.n-input) {
-  flex: 1;
-}
-
-/* 单行时紧凑；有 body 时由 autosize 增高，超出 maxRows 再滚动 */
-.commit-bar :deep(.n-input .n-input__textarea-el) {
-  line-height: 1.45;
-  resize: none;
-}
-
-.commit-bar :deep(.n-dropdown-option-body__label) {
-  max-width: 420px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 选择器融入分组：去边框、统一高度 */
-.commit-bar :deep(.gen-select .n-base-selection) {
-  --n-height: 22px;
-  --n-border: transparent;
-  --n-border-hover: transparent;
-  --n-border-active: transparent;
-  --n-border-focus: transparent;
-  --n-box-shadow-active: none;
-  --n-box-shadow-focus: none;
-  --n-color: transparent;
-  --n-color-active: transparent;
-  --n-border-radius: 0;
-  font-size: 12px;
-}
-
-.commit-bar :deep(.gen-select .n-base-selection-label) {
-  padding: 0 6px 0 8px;
-}
-
-.commit-bar :deep(.gen-action.n-button) {
-  --n-border: transparent;
-  --n-border-hover: transparent;
-  --n-border-pressed: transparent;
-  --n-border-disabled: transparent;
-  --n-ripple-color: transparent;
+.message-field { position: relative; flex: 1; min-width: 0; }
+.message-field :deep(.n-input__textarea-el),
+.message-field :deep(.n-input__textarea-mirror) { padding-right: 28px; line-height: 20px; }
+.expand-message { position: absolute; right: 5px; top: 5px; }
+.commit-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.commit-btn { min-width: 150px; height: 36px; font-weight: 600; }
+.commit-options { display: flex; flex-direction: column; gap: 14px; width: 260px; padding: 4px; }
+.generate-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.generate-options label { display: flex; flex-direction: column; gap: 6px; color: var(--text-dim); font-size: 12px; }
+@media (max-width: 760px) {
+  .commit-bar { flex-wrap: wrap; padding: 8px; }
+  .message-field { flex-basis: 100%; }
+  .commit-actions { margin-left: auto; }
 }
 </style>

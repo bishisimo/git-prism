@@ -1,22 +1,31 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { NButton } from "naive-ui";
+import { computed, ref } from "vue";
+import { NButton, NDropdown, NIcon, NInput } from "naive-ui";
 import { useAppStore } from "../../stores/app";
 import type { ProjectRef } from "../../types";
 import SaveBlueprintModal from "../shell/SaveBlueprintModal.vue";
 import BlueprintWizardModal from "../shell/BlueprintWizardModal.vue";
 
+import { FolderOutline, GitBranchOutline } from "@vicons/ionicons5";
+import { projectMatchesStatus, type ProjectStatusFilter } from "../../utils/projectStatusFilter";
+const query = ref("");
+const status = ref<ProjectStatusFilter>("all");
 const store = useAppStore();
+const filters: { key: ProjectStatusFilter; label: string }[] = [{key:'all',label:'全部'},{key:'changed',label:'变更'},{key:'sync',label:'同步'},{key:'conflict',label:'操作'}];
+const projects = computed(() => (store.activeWorkspace?.projects ?? []).filter(p => projectMatchesStatus(p,status.value) && `${p.name} ${p.branch} ${p.path}`.toLowerCase().includes(query.value.toLowerCase())));
+const blueprintOptions = [{key:'manage',label:'管理蓝图'},{key:'save',label:'保存为蓝图'},{key:'create',label:'从蓝图创建'}];
+function onBlueprint(key: string) { if(key==='manage') openBlueprints(); if(key==='save') saveShow.value=true; if(key==='create') wizardShow.value=true; }
+
 const saveShow = ref(false);
 const wizardShow = ref(false);
 
 function statusLabel(p: ProjectRef) {
   const s = p.summary;
-  if (s.conflicted) return s.op && s.op !== "none" ? `conflict · ${s.op}` : "conflict";
+  if (s.conflicted) return s.op && s.op !== "none" ? `冲突 · ${s.op}` : "有冲突";
   if (s.op && s.op !== "none") return s.op;
-  if (!s.dirty && !s.ahead && !s.behind) return "clean";
+  if (!s.dirty && !s.ahead && !s.behind) return "工作区干净";
   const parts: string[] = [];
-  if (s.dirty) parts.push(`dirty ${s.stagedCount + s.unstagedCount}`);
+  if (s.dirty) parts.push(`${s.stagedCount + s.unstagedCount} 个变更`);
   if (s.ahead) parts.push(`↑${s.ahead}`);
   if (s.behind) parts.push(`↓${s.behind}`);
   return parts.join(" ");
@@ -49,53 +58,30 @@ function openBlueprints() {
   <div v-if="store.activeWorkspace" class="overview">
     <header class="head">
       <div class="titles">
-        <h2>Workspace 总览 · {{ store.activeWorkspace.name }}</h2>
+        <h2>{{ store.activeWorkspace.name }}</h2>
         <p class="sub">{{ store.activeWorkspace.rootPath }}</p>
       </div>
       <div class="head-actions">
-        <NButton size="small" @click="openBlueprints">管理蓝图</NButton>
-        <NButton
-          type="primary"
-          size="small"
-          :disabled="!store.activeWorkspace.projects.length"
-          @click="saveShow = true"
-        >
-          保存为蓝图
-        </NButton>
-        <NButton size="small" @click="wizardShow = true">从蓝图创建</NButton>
+        <NDropdown trigger="click" :options="blueprintOptions" @select="onBlueprint"><NButton size="small">蓝图 ▾</NButton></NDropdown>
+        <NButton size="small" type="primary" @click="store.openAddProject()">＋ 添加项目</NButton>
       </div>
     </header>
-    <table>
-      <thead>
-        <tr>
-          <th>Project</th>
-          <th>Branch</th>
-          <th>Status</th>
-          <th>Path</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr
-          v-for="p in store.activeWorkspace.projects"
-          :key="p.id"
-          @click="openProject(p.id)"
-        >
-          <td><strong>{{ p.name }}</strong></td>
-          <td class="mono">{{ p.branch || "—" }}</td>
-          <td>
-            <span class="pill" :class="statusClass(p)">
-              {{ statusLabel(p) }}
-            </span>
-          </td>
-          <td class="mono dim">{{ p.path }}</td>
-        </tr>
-        <tr v-if="!store.activeWorkspace.projects.length">
-          <td colspan="4" class="empty-hint">
-            还没有项目。可在左侧「添加」挂载 worktree，或用「从蓝图创建」批量填充。
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div class="filters">
+      <div class="filter-buttons"><button v-for="f in filters" :key="f.key" :aria-pressed="status === f.key" @click="status = f.key">{{ f.label }} <span>{{ store.activeWorkspace.projects.filter(p => projectMatchesStatus(p, f.key)).length }}</span></button></div>
+      <NInput v-model:value="query" clearable size="small" placeholder="搜索项目或分支…" :input-props="{ 'aria-label': '搜索项目或分支' }" />
+    </div>
+    <div class="project-grid">
+      <button v-for="p in projects" :key="p.id" class="project-card" :title="p.path" @click="openProject(p.id)">
+        <span class="card-identity"><span class="repo-icon"><NIcon :component="FolderOutline" :size="17" /></span><span class="card-name"><strong>{{ p.name }}</strong><small>{{ p.isWorktree ? '关联工作树' : '本地仓库' }}</small></span></span>
+        <span class="card-branch"><NIcon :component="GitBranchOutline" :size="15" />{{ p.branch || '未检出分支' }}</span>
+        <span class="card-status" :class="statusClass(p)"><i />{{ statusLabel(p) }}</span>
+      </button>
+    </div>
+    <div v-if="!projects.length" class="empty-hint">
+      <p>{{ store.activeWorkspace.projects.length ? '没有匹配的项目' : '工作区暂无项目' }}</p>
+      <NButton v-if="!store.activeWorkspace.projects.length" @click="store.openAddProject()">添加项目</NButton>
+      <NButton v-else @click="query = ''; status = 'all'">清除筛选</NButton>
+    </div>
 
     <SaveBlueprintModal v-model:show="saveShow" />
     <BlueprintWizardModal v-model:show="wizardShow" />
@@ -103,129 +89,28 @@ function openBlueprints() {
 </template>
 
 <style scoped>
-.overview {
-  flex: 1;
-  overflow: auto;
-  padding: 28px 32px 40px;
-  background: var(--bg-window);
-}
-
-.head {
-  margin-bottom: 18px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px 16px;
-}
-
-.titles {
-  min-width: 0;
-  flex: 1 1 240px;
-}
-
-.head-actions {
-  display: flex;
-  gap: 8px;
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-h2 {
-  margin: 0 0 6px;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-
-.sub {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: 13px;
-  font-family: var(--mono);
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  background: var(--bg-panel);
-  box-shadow: var(--shadow-soft);
-}
-
-th {
-  text-align: left;
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  font-weight: 600;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-muted);
-}
-
-td {
-  padding: 11px 12px;
-  border-bottom: 1px solid var(--border);
-  cursor: pointer;
-}
-
-tbody tr:last-child td {
-  border-bottom: none;
-}
-
-tr:hover td {
-  background: var(--bg-hover);
-}
-
-.empty-hint {
-  cursor: default;
-  color: var(--text-dim);
-  text-align: center;
-  padding: 28px 16px;
-  line-height: 1.5;
-}
-
-.mono {
-  font-family: var(--mono);
-  font-size: 12px;
-}
-
-.dim {
-  color: var(--text-faint);
-}
-
-.pill {
-  display: inline-flex;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
-.pill.ok {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-
-.pill.warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
-.pill.danger {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.pill.sync {
-  background: var(--bg-muted);
-  color: var(--text-dim);
-}
+.overview { flex: 1; overflow: auto; padding: 24px; background: var(--bg-window); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+.titles { min-width: 0; } h2 { margin: 0 0 6px; font-size: 22px; } .sub { margin: 0; color: var(--text-dim); font: 12px var(--mono); overflow-wrap: anywhere; }
+.head-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.filters { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.filters :deep(.n-input) { width: 240px; }
+.filter-buttons { display: flex; gap: 4px; }
+.filter-buttons button { padding: 6px 10px; background: transparent; color: var(--text-dim); border: 1px solid transparent; border-radius: var(--radius); cursor: pointer; white-space: nowrap; }
+.filter-buttons button[aria-pressed=true] { color: var(--text); border-color: var(--border-strong); background: var(--bg-muted); }
+.filter-buttons span { margin-left: 6px; color: var(--text-faint); }
+.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 350px)); gap: 14px; }
+.project-card { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 15px; text-align: left; color: var(--text); background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.project-card:hover { border-color: var(--selected-border); background: var(--bg-active); }
+.card-identity,.card-branch { display: flex; gap: 9px; align-items: center; min-width: 0; }
+.card-identity strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.card-identity small { display: block; margin-top: 5px; color: var(--text-faint); font-size: 10px; }
+.card-branch { color: var(--text-dim); font: 12px var(--mono); overflow-wrap: anywhere; }
+.card-name { flex: 1; min-width: 0; }
+.repo-icon { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--bg-muted); color: var(--text-dim); flex-shrink: 0; }
+.card-status i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.card-status { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--border); padding-top: 12px; font-size: 12px; }
+.ok { color: var(--ok); }.warn { color: var(--warn); }.danger { color: var(--danger); }.sync { color: var(--info); }
+.empty-hint { padding: 32px; text-align: center; color: var(--text-dim); }
+@media(max-width:760px) { .overview { padding: 16px; }.head,.filters { flex-wrap: wrap; }.filters :deep(.n-input) { width: 100%; } }
 </style>

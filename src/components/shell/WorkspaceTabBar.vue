@@ -3,7 +3,7 @@ import { useAppStore } from "../../stores/app";
 import { NButton, NDropdown } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
 import { computed, nextTick, ref } from "vue";
-import { AddOutline, SettingsOutline, GridOutline, ChevronDownOutline } from "@vicons/ionicons5";
+import { AddOutline, SettingsOutline, ChevronDownOutline } from "@vicons/ionicons5";
 import { NIcon } from "naive-ui";
 import BlueprintWizardModal from "./BlueprintWizardModal.vue";
 import NewWorkspaceModal from "./NewWorkspaceModal.vue";
@@ -12,7 +12,44 @@ import ErrorBell from "./ErrorBell.vue";
 import { useBranchWatchPoller } from "../../composables/useBranchWatchPoller";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 
+import ContextMenu from "../common/ContextMenu.vue";
+import { keyboardContextMenu } from "../../utils/contextMenu";
+import { writeClipboard } from "../../utils/clipboard";
+import { useNotify } from "../../composables/useNotify";
+
 const store = useAppStore();
+const message = useNotify();
+const menuShow = ref(false);
+const menuX = ref(0);
+const menuY = ref(0);
+const menuId = ref<string | null>(null);
+const menuOptions = computed<DropdownOption[]>(() => [
+  { key: 'overview', label: '工作区总览' },
+  { key: 'add-project', label: '添加项目…' },
+  { key: 'copy-path', label: '复制工作区路径' },
+  { type: 'divider', key: 'workspace-actions' },
+  { key: 'close', label: '关闭工作区' },
+]);
+function openContext(event: MouseEvent, id: string) {
+  event.preventDefault();
+  menuId.value = id;
+  menuX.value = event.clientX;
+  menuY.value = event.clientY;
+  menuShow.value = true;
+}
+async function onMenuSelect(key: string | number) {
+  const workspace = store.workspaces.find(w => w.id === menuId.value);
+  if (!workspace) return;
+  try {
+    if (key === 'copy-path') { await writeClipboard(workspace.rootPath); message.success('已复制路径'); }
+    if (key === 'close') await store.closeWorkspace(workspace.id);
+    if (key === 'overview' || key === 'add-project') {
+      store.selectWorkspace(workspace.id);
+      if (key === 'overview') store.showOverview();
+      else store.openAddProject();
+    }
+  } catch (error) { message.error(String(error)); }
+}
 const wizardShow = ref(false);
 const newWsShow = ref(false);
 const tabRefs: HTMLButtonElement[] = [];
@@ -26,26 +63,29 @@ useAutoRefreshOnFocus(() => {
   if (watchEnabled.value) void probeNow();
 }, { debounceMs: 400 });
 
-const recentOptions = computed<DropdownOption[]>(() =>
-  store.settings.recentWorkspaces.map((p) => ({
-    label: p.split(/[/\\]/).pop() || p,
-    key: p,
-  })),
-);
+const recentOptions = computed<DropdownOption[]>(() => [
+  ...store.workspaces.map(w => ({ label: `${w.name}${w.id === store.activeWorkspaceId ? ' · 当前' : ''}`, key: `active:${w.id}` })),
+  { type: 'divider', key: 'recent-divider' },
+  ...store.settings.recentWorkspaces.filter(path => !store.workspaces.some(w => w.rootPath === path))
+    .map(path => ({ label: path.split(/[/\\]/).pop() || path, key: `recent:${path}` })),
+  { key: 'open-other', label: '打开其他工作区…' },
+]);
 
 function recentMenuProps() {
   return { style: "max-height: 360px; overflow-y: auto;" };
 }
 
 const addOptions = computed<DropdownOption[]>(() => [
-  { label: "打开 Workspace…", key: "open" },
-  { label: "新建 Workspace…", key: "new" },
+  { label: "打开工作区…", key: "open" },
+  { label: "新建工作区…", key: "new" },
   { label: "从蓝图创建…", key: "blueprint" },
   { label: "管理蓝图…", key: "manage" },
 ]);
 
 function onRecentSelect(key: string) {
-  void store.openWorkspacePath(key);
+  if (key === 'open-other') void store.pickAndOpenWorkspace();
+  else if (key.startsWith('active:')) store.selectWorkspace(key.slice(7));
+  else if (key.startsWith('recent:')) void store.openWorkspacePath(key.slice(7));
 }
 
 function onAddSelect(key: string) {
@@ -99,11 +139,11 @@ function closeWorkspace(id: string, index: number) {
 <template>
   <div class="ws-tabs">
     <div class="brand-lockup" aria-label="Git Prism">
-      <span class="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 18H2Z" /><path d="m12 2 2 18M2 20l12-7 8 7" /></svg>
       <span class="brand-name">PRISM</span>
     </div>
 
-    <div class="tab-strip" role="tablist" aria-label="Workspace">
+    <div class="tab-strip" role="tablist" aria-label="工作区">
       <div
         v-for="(ws, index) in store.workspaces"
         :key="ws.id"
@@ -119,55 +159,45 @@ function closeWorkspace(id: string, index: number) {
           :tabindex="ws.id === store.activeWorkspaceId ? 0 : -1"
           @click="store.selectWorkspace(ws.id)"
           @click.middle.prevent="closeWorkspace(ws.id, index)"
-          @keydown="onTabKeydown($event, index)"
+          @keydown="onTabKeydown($event, index); keyboardContextMenu($event, e => openContext(e, ws.id))"
+          @contextmenu="openContext($event, ws.id)"
         >
           <span class="dot" :class="{ dirty: workspaceDirty(ws.id) }" />
-          <span class="name">{{ ws.name }}</span>
+          <span class="name" :title="ws.rootPath">{{ ws.name }}</span>
+          <span v-if="ws.id === store.activeWorkspaceId" class="current-label">当前</span>
         </button>
         <button
           type="button"
           class="close"
-          :aria-label="`关闭 Workspace ${ws.name}`"
-          title="关闭 Workspace"
+          :aria-label="`关闭工作区 ${ws.name}`"
+          title="关闭工作区"
           @click="closeWorkspace(ws.id, index)"
         >×</button>
       </div>
 
-      <NDropdown trigger="click" :options="addOptions" @select="onAddSelect">
-        <button type="button" class="ws-add" title="打开 / 新建 / 从蓝图创建">
-          <NIcon :component="AddOutline" :size="15" />
+    </div>
+    <div class="workspace-controls">
+      <NDropdown trigger="click" :options="recentOptions" :menu-props="recentMenuProps" @select="onRecentSelect">
+        <button type="button" class="ws-add" title="切换或打开工作区" aria-label="切换或打开工作区">
+          <NIcon :component="ChevronDownOutline" :size="15" />
         </button>
       </NDropdown>
-      <NDropdown
-        v-if="recentOptions.length"
-        trigger="click"
-        :options="recentOptions"
-        :menu-props="recentMenuProps"
-        @select="onRecentSelect"
-      >
-        <button type="button" class="ws-add" title="最近打开">
-          <NIcon :component="ChevronDownOutline" :size="14" />
+      <NDropdown trigger="click" :options="addOptions" @select="onAddSelect">
+        <button type="button" class="ws-add" title="添加工作区" aria-label="添加工作区">
+          <NIcon :component="AddOutline" :size="16" />
         </button>
       </NDropdown>
     </div>
 
     <div class="actions">
-      <NButton
-        quaternary
-        size="tiny"
-        :disabled="!store.activeWorkspace"
-        @click="store.showOverview()"
-      >
-        <template #icon><NIcon :component="GridOutline" /></template>
-        总览
-      </NButton>
       <ErrorBell />
       <WatchBell :probing="probing" @probe="probeNow" />
-      <NButton quaternary size="tiny" @click="store.openSettings()">
+      <NButton quaternary size="tiny" aria-label="设置" @click="store.openSettings()">
         <template #icon><NIcon :component="SettingsOutline" /></template>
       </NButton>
     </div>
 
+    <ContextMenu v-model:show="menuShow" :x="menuX" :y="menuY" :options="menuOptions" @select="onMenuSelect" />
     <BlueprintWizardModal v-model:show="wizardShow" />
     <NewWorkspaceModal v-model:show="newWsShow" />
   </div>
@@ -175,9 +205,9 @@ function closeWorkspace(id: string, index: number) {
 
 <style scoped>
 .ws-tabs {
-  height: 44px;
+  height: 48px;
   background: var(--bg-chrome);
-  border-bottom: 1px solid color-mix(in srgb, var(--bg-chrome) 82%, white);
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   padding: 0 10px;
@@ -186,9 +216,8 @@ function closeWorkspace(id: string, index: number) {
 }
 
 .brand-lockup {
-  height: 28px;
-  padding-right: 12px;
-  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  height: 32px;
+  padding-right: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -196,31 +225,8 @@ function closeWorkspace(id: string, index: number) {
   color: var(--text-on-chrome);
 }
 
-.brand-mark {
-  width: 18px;
-  height: 18px;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 2px;
-  transform: rotate(45deg) scale(0.8);
-}
-
-.brand-mark i {
-  display: block;
-  border-radius: 1px;
-}
-
-.brand-mark i:nth-child(1) { background: #51cf66; }
-.brand-mark i:nth-child(2) { background: #4dabf7; }
-.brand-mark i:nth-child(3) { background: #ffd43b; }
-.brand-mark i:nth-child(4) { background: #ff6b6b; }
-
-.brand-name {
-  font-size: 11px;
-  line-height: 1;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-}
+.brand-mark { width: 25px; height: 25px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.brand-name { font-size: 13px; font-weight: 750; letter-spacing: 3px; }
 
 .tab-strip {
   min-width: 0;
@@ -237,8 +243,10 @@ function closeWorkspace(id: string, index: number) {
   position: relative;
   display: flex;
   align-items: center;
-  height: 28px;
-  max-width: 180px;
+  height: 32px;
+  max-width: 220px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius);
   color: var(--text-on-chrome-dim);
 }
@@ -248,7 +256,7 @@ function closeWorkspace(id: string, index: number) {
   align-items: center;
   gap: 7px;
   min-width: 0;
-  height: 28px;
+  height: 32px;
   padding: 0 30px 0 10px;
   border: none;
   border-radius: inherit;
@@ -260,25 +268,19 @@ function closeWorkspace(id: string, index: number) {
 }
 
 .ws-tab-wrap:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-hover);
   color: var(--text-on-chrome);
 }
 
 .ws-tab-wrap.active {
-  background: rgba(255, 255, 255, 0.13);
-  color: var(--text-on-chrome);
+  background: var(--chrome-selected-bg);
+  border-color: var(--selected-border);
+  box-shadow: inset 0 2px var(--chrome-selected-edge);
+  color: var(--chrome-selected-text);
 }
 
-.ws-tab-wrap.active::after {
-  content: "";
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -5px;
-  height: 2px;
-  background: var(--accent);
-  border-radius: 2px 2px 0 0;
-}
+.workspace-controls { display: flex; gap: 2px; flex-shrink: 0; }
+.current-label { color: var(--chrome-selected-text); font-size: 10px; white-space: nowrap; }
 
 .dot {
   width: 6px;
@@ -304,7 +306,7 @@ function closeWorkspace(id: string, index: number) {
 .close {
   position: absolute;
   right: 6px;
-  top: 6px;
+  top: 8px;
   opacity: 0;
   width: 16px;
   height: 16px;
@@ -327,13 +329,13 @@ function closeWorkspace(id: string, index: number) {
 }
 
 .close:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--bg-hover);
   color: var(--text-on-chrome);
 }
 
 .ws-add {
   width: 28px;
-  height: 28px;
+  height: 32px;
   margin: 0 0 0 2px;
   border: none;
   background: transparent;
@@ -345,7 +347,7 @@ function closeWorkspace(id: string, index: number) {
 }
 
 .ws-add:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-hover);
   color: var(--text-on-chrome);
 }
 
@@ -364,7 +366,7 @@ function closeWorkspace(id: string, index: number) {
 
 .actions :deep(.n-button:hover) {
   color: var(--text-on-chrome);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-hover);
 }
 
 @media (max-width: 760px) {

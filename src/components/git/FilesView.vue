@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { writeClipboard } from "../../utils/clipboard";
+import ContextMenu from "../common/ContextMenu.vue";
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import {
   NButton,
@@ -154,7 +156,11 @@ const menuOptions = computed<DropdownOption[]>(() => {
       tone: "dim",
     }),
   ];
+  if (node.isDir) {
+    opts.unshift({ key: 'toggle-dir', label: expanded.value[node.path] ? '折叠目录' : '展开目录' });
+  }
   if (!node.isDir) {
+    opts.unshift({ key: 'open', label: '打开文件' }, { key: 'edit', label: '编辑文件' });
     opts.push({ type: "divider", key: "d-file" });
     opts.push(
       menuItem({
@@ -636,7 +642,7 @@ async function copyNodePath(node: TreeNode, absolute: boolean) {
       : node.path
     : node.path;
   try {
-    await navigator.clipboard.writeText(text);
+    await writeClipboard(text);
     message.success(absolute ? "已复制绝对路径" : "已复制相对路径");
   } catch {
     message.error("复制失败");
@@ -668,6 +674,9 @@ function onMenuSelect(key: string | number) {
   const node = menuNode.value;
   menuShow.value = false;
   if (!node) return;
+  if (key === 'toggle-dir') void toggleDir(node);
+  if (key === 'open') void openPath(node.path);
+  if (key === 'edit') void openPath(node.path).then(() => { if (previewPath.value === node.path) enterEdit(); });
   if (key === "copy-rel") void copyNodePath(node, false);
   if (key === "copy-abs") void copyNodePath(node, true);
   if (key === "history") void openNodeHistory(node);
@@ -1141,16 +1150,12 @@ watch(
     </div>
   </div>
 
-  <NDropdown
-    placement="bottom-start"
-    trigger="manual"
+  <ContextMenu
     :x="menuX"
     :y="menuY"
-    :show="menuShow"
+    v-model:show="menuShow"
     :options="menuOptions"
     @select="onMenuSelect"
-    @clickoutside="menuShow = false"
-    @update:show="(v: boolean) => (menuShow = v)"
   />
 </template>
 

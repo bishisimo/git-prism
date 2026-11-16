@@ -221,7 +221,7 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
 }
 
 .ico.folder {
-  color: var(--text-dim);
+  color: var(--folder);
 }
 
 .ico.file {
@@ -270,6 +270,8 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
 
 .row.selected {
   background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--selected-border);
+  border-radius: var(--radius);
 }
 
 .path {
@@ -281,41 +283,6 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
   color: var(--text);
   flex: 1;
   min-width: 0;
-}
-
-.section-unstaged .path {
-  color: var(--info);
-}
-
-.section-unstaged .ico.file {
-  color: color-mix(in srgb, var(--info) 55%, var(--text-faint));
-}
-
-.section-unstaged .dir-name,
-.section-unstaged .ico.folder {
-  color: color-mix(in srgb, var(--info) 45%, var(--text-dim));
-}
-
-.section-untracked .path {
-  color: var(--danger);
-}
-
-.section-untracked .ico.file {
-  color: color-mix(in srgb, var(--danger) 50%, var(--text-faint));
-}
-
-.section-untracked .dir-name,
-.section-untracked .ico.folder {
-  color: color-mix(in srgb, var(--danger) 40%, var(--text-dim));
-}
-
-.section-staged .path {
-  color: color-mix(in srgb, var(--ok) 35%, var(--text));
-}
-
-.section-staged .dir-name,
-.section-staged .ico.folder {
-  color: color-mix(in srgb, var(--ok) 25%, var(--text-dim));
 }
 
 .section-ignored .path,
@@ -366,7 +333,8 @@ function onFileContext(e: MouseEvent, file: ChangeFile) {
   height: 18px;
 }
 
-.row:hover .row-action {
+.row:hover .row-action,
+.row:focus-within .row-action {
   opacity: 1;
 }
 

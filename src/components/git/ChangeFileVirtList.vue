@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { keyboardContextMenu } from "../../utils/contextMenu";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { NCheckbox, NIcon, NSpin } from "naive-ui";
 import {
@@ -386,6 +387,8 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
           <div
             v-if="row.kind === 'section'"
             class="section-title"
+            tabindex="0"
+            @keydown="keyboardContextMenu($event, e => onSectionContext(e, row.sectionKey))"
             :class="`section-${row.sectionKey}`"
             :style="{ height: `${row.height}px` }"
             @contextmenu="onSectionContext($event, row.sectionKey)"
@@ -417,6 +420,8 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
           <div
             v-else-if="row.kind === 'dir'"
             class="dir-row"
+            tabindex="0"
+            @keydown="keyboardContextMenu($event, e => onDirContext(e, row.sectionKey, row.node))"
             :class="`section-${row.sectionKey}`"
             :style="{
               height: `${row.height}px`,
@@ -440,6 +445,7 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
             <button
               type="button"
               class="dir-btn"
+              :aria-expanded="!row.collapsed"
               @click="emit('toggleDir', row.node.key)"
             >
               <NIcon class="ico folder" :component="FolderOutline" :size="14" />
@@ -451,7 +457,10 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
           <!-- file -->
           <div
             v-else
-            class="row"
+            class="row" role="button" tabindex="0"
+            @keydown="keyboardContextMenu($event, e => onFileContext(e, row.sectionKey, row.file))"
+            @keydown.enter.self.prevent="emit('select', row.file)"
+            @keydown.space.self.prevent="emit('select', row.file)"
             :class="[
               `section-${row.sectionKey}`,
               { selected: isSelected(row.file), conflict: row.file.conflicted },
@@ -627,7 +636,7 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
 }
 
 .ico.folder {
-  color: var(--text-dim);
+  color: var(--folder);
 }
 
 .ico.file {
@@ -668,6 +677,8 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
 
 .row.selected {
   background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--selected-border);
+  border-radius: var(--radius);
 }
 
 .twist-spacer {
@@ -689,41 +700,6 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
   color: var(--text);
   flex: 1;
   min-width: 0;
-}
-
-.section-unstaged .path {
-  color: var(--info);
-}
-
-.section-unstaged .ico.file {
-  color: color-mix(in srgb, var(--info) 55%, var(--text-faint));
-}
-
-.section-unstaged .dir-name,
-.section-unstaged .ico.folder {
-  color: color-mix(in srgb, var(--info) 45%, var(--text-dim));
-}
-
-.section-untracked .path {
-  color: var(--danger);
-}
-
-.section-untracked .ico.file {
-  color: color-mix(in srgb, var(--danger) 50%, var(--text-faint));
-}
-
-.section-untracked .dir-name,
-.section-untracked .ico.folder {
-  color: color-mix(in srgb, var(--danger) 40%, var(--text-dim));
-}
-
-.section-staged .path {
-  color: color-mix(in srgb, var(--ok) 35%, var(--text));
-}
-
-.section-staged .dir-name,
-.section-staged .ico.folder {
-  color: color-mix(in srgb, var(--ok) 25%, var(--text-dim));
 }
 
 .section-ignored .path,
@@ -794,7 +770,8 @@ function onSectionContext(e: MouseEvent, sectionKey: string) {
   height: 18px;
 }
 
-.row:hover .row-action {
+.row:hover .row-action,
+.row:focus-within .row-action {
   opacity: 1;
 }
 

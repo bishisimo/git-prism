@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { keyboardContextMenu } from "../../utils/contextMenu";
 import { NIcon } from "naive-ui";
 import {
   CloudDownloadOutline,
   FolderOutline,
+  GitBranchOutline,
   Star,
   StarOutline,
   SyncOutline,
@@ -26,6 +28,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   toggle: [key: string];
+  folderContext: [payload: { event: MouseEvent; node: BranchNode }];
   select: [branch: BranchInfo];
   contextmenu: [payload: { event: MouseEvent; branch: BranchInfo }];
   toggleFavorite: [branch: BranchInfo];
@@ -89,6 +92,9 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
           class="folder"
           :style="padStyle()"
           @click="emit('toggle', node.key)"
+          :aria-expanded="!collapsed[node.key]"
+          @contextmenu.prevent="emit('folderContext', { event: $event, node })"
+          @keydown="keyboardContextMenu($event, event => emit('folderContext', { event, node }))"
         >
           <span class="twist">{{ collapsed[node.key] ? "▸" : "▾" }}</span>
           <NIcon class="folder-ico" :component="FolderOutline" :size="14" />
@@ -103,9 +109,11 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
           :favorites="favorites"
           :updating-name="updatingName"
           :depth="depth + 1"
+          :current-path="currentPath"
           @toggle="emit('toggle', $event)"
           @select="emit('select', $event)"
           @contextmenu="emit('contextmenu', $event)"
+          @folder-context="emit('folderContext', $event)"
           @toggle-favorite="emit('toggleFavorite', $event)"
           @update="emit('update', $event)"
         />
@@ -122,12 +130,12 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
         }"
         :style="padStyle()"
         @click="emit('select', node.branch)"
-        @keydown="onRowKeydown($event, node.branch)"
+        @keydown="onRowKeydown($event, node.branch); keyboardContextMenu($event, event => emit('contextmenu', { event, branch: node.branch! }))"
         @contextmenu.prevent="emit('contextmenu', { event: $event, branch: node.branch })"
       >
         <span class="twist spacer" aria-hidden="true" />
         <span class="mark-slot">
-          <span class="mark" />
+          <NIcon :component="GitBranchOutline" :size="14" />
         </span>
         <span class="name">{{ node.label }}</span>
         <span
@@ -157,7 +165,7 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
         <span v-if="occupyLabel(node.branch)" class="meta occupy" :title="node.branch.checkedOutPath ?? ''">
           @{{ occupyLabel(node.branch) }}
         </span>
-        <span v-if="node.branch.isCurrent" class="meta">current</span>
+        <span v-if="node.branch.isCurrent" class="meta">当前</span>
         <button
           type="button"
           class="star"
@@ -229,7 +237,7 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
 .folder-ico {
   flex-shrink: 0;
   width: 14px;
-  color: var(--text-dim);
+  color: var(--folder);
 }
 
 .folder-name {
@@ -264,6 +272,8 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
 
 .row.selected {
   background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--selected-border);
+  border-radius: var(--radius);
 }
 
 .row.current {
@@ -273,7 +283,7 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
 
 .row.current.selected {
   background: var(--bg-active);
-  box-shadow: inset 2px 0 0 var(--text-dim);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .mark-slot {

@@ -12,11 +12,11 @@ const FONT_STACKS: Record<UiFontPreference, string> = {
 const ALLOWED_SIZES = new Set<number>([12, 13, 14, 15, 16]);
 
 /** 当前已解析并应用到 DOM 的主题（含 system → light/dark）。 */
-export const resolvedTheme = ref<ResolvedTheme>("light");
+export const resolvedTheme = ref<ResolvedTheme>("dark");
 
 /** 当前已应用的外观偏好（供 Naive overrides 等消费）。 */
 export const appliedAppearance = ref<AppearanceSettings>({
-  theme: "system",
+  theme: "dark",
   uiFont: "source-sans",
   fontSize: 13,
 });

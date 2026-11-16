@@ -415,7 +415,7 @@ pub struct AppearanceSettings {
 }
 
 fn default_theme() -> String {
-    "system".into()
+    "dark".into()
 }
 
 fn default_ui_font() -> String {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { keyboardContextMenu } from "../../utils/contextMenu";
 import { NIcon } from "naive-ui";
 import {
   ChevronForwardOutline,
@@ -32,6 +33,8 @@ const emit = defineEmits<{
         class="node"
         :class="{ selected: !node.isDir && selectedPath === node.path }"
         @click="emit('open', node)"
+        :aria-expanded="node.isDir ? !!expanded[node.path] : undefined"
+        @keydown="keyboardContextMenu($event, event => emit('contextmenu', { event, node }))"
         @contextmenu.prevent="emit('contextmenu', { event: $event, node })"
       >
         <NIcon
@@ -92,12 +95,13 @@ const emit = defineEmits<{
 }
 
 .node.selected {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--selected-border);
+  background: var(--bg-active);
   color: var(--accent-deep);
 }
 
 .node.selected:hover {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: var(--bg-active);
 }
 
 .node.selected .ico.file {
@@ -124,7 +128,7 @@ const emit = defineEmits<{
 }
 
 .ico.folder {
-  color: var(--text-dim);
+  color: var(--folder);
 }
 
 .ico.file {

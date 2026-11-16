@@ -624,6 +624,7 @@ defineExpose({
 
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -637,7 +638,8 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  max-width: 100%;
+  margin-left: auto;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
@@ -684,6 +686,7 @@ defineExpose({
 
 .title {
   display: flex;
+  flex: 1 1 240px;
   align-items: center;
   gap: 6px;
   min-width: 0;

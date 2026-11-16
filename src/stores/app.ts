@@ -35,7 +35,7 @@ const MAX_OP_ERRORS = 50;
 
 function emptyAppearance(): AppearanceSettings {
   return {
-    theme: "system",
+    theme: "dark",
     uiFont: "source-sans",
     fontSize: 13,
   };

@@ -1,4 +1,6 @@
 :root {
+  --selected-border: #5385bd;
+  --folder: #946d29;
   /*
    * 浅色 · Primer / JetBrains 高对比方案
    * 原则：正文 ≥ WCAG AA；chrome 与 editor 明度差清晰；边框对白底可见
@@ -6,7 +8,10 @@
    */
   --bg-app: #dfe4ea;
   --bg-window: #f3f5f7;
-  --bg-chrome: #20262e;
+  --bg-chrome: #f8f9fb;
+  --chrome-selected-bg: #e4edfc;
+  --chrome-selected-text: #244f86;
+  --chrome-selected-edge: #5385bd;
   --bg-sidebar: #e9edf1;
   --bg-toolbar: #f8f9fb;
   --bg-panel: #ffffff;
@@ -23,8 +28,8 @@
   --text: #20252b;
   --text-dim: #525c68;
   --text-faint: #77818c;
-  --text-on-chrome: #f4f7fa;
-  --text-on-chrome-dim: #aeb8c4;
+  --text-on-chrome: #20252b;
+  --text-on-chrome-dim: #525c68;
   --accent: #087f5b;
   --accent-soft: #d4eee5;
   --accent-deep: #056448;
@@ -100,48 +105,53 @@
    * 深色 · JetBrains New UI / Darcula 气质
    * 深灰 chrome · 更深编辑区 · 亮语义色
    */
-  --bg-app: #101317;
-  --bg-window: #1c2025;
-  --bg-chrome: #111419;
-  --bg-sidebar: #181c21;
-  --bg-toolbar: #20252b;
-  --bg-panel: #252a31;
-  --bg-elevated: #2b3139;
-  --bg-editor: #171b20;
-  --bg-input: #171b20;
-  --bg-muted: #2d333b;
-  --bg-hover: #323941;
-  --bg-active: #243c35;
-  --border: #3a424c;
-  --border-strong: #59636f;
-  --border-subtle: #2e353d;
-  --text: #e4e8ed;
-  --text-dim: #a7b0bb;
-  --text-faint: #7d8792;
-  --text-on-chrome: #f4f7fa;
-  --text-on-chrome-dim: #96a1ad;
-  --accent: #3fc18e;
-  --accent-soft: #203f34;
-  --accent-deep: #6bd7aa;
-  --warn: #e2a336;
+  --selected-border: #7096cf;
+  --folder: #c5a574;
+  --bg-app: #0c0d0f;
+  --bg-window: #101215;
+  --bg-chrome: #101113;
+  --chrome-selected-bg: #1a2841;
+  --chrome-selected-text: #e7efff;
+  --chrome-selected-edge: #a0c2ff;
+  --bg-sidebar: #111315;
+  --bg-toolbar: #16191e;
+  --bg-panel: #16181c;
+  --bg-elevated: #1b2028;
+  --bg-editor: #101215;
+  --bg-input: #101317;
+  --bg-muted: #24282e;
+  --bg-hover: #252a32;
+  --bg-active: #1a2841;
+  --border: #292d33;
+  --border-strong: #485366;
+  --border-subtle: #242931;
+  --text: #eceef2;
+  --text-dim: #a4adbb;
+  --text-faint: #8993a3;
+  --text-on-chrome: #e7efff;
+  --text-on-chrome-dim: #a4adbb;
+  --accent: #8cb4ff;
+  --accent-soft: #1a2841;
+  --accent-deep: #b2cdff;
+  --warn: #e5bd78;
   --warn-soft: #3d3118;
-  --danger: #e05454;
+  --danger: #ee969e;
   --danger-soft: #3d1f1f;
-  --ok: #5aad6a;
+  --ok: #8ad0aa;
   --ok-soft: #1c3324;
-  --info: #589df6;
+  --info: #8cb4ff;
   --info-soft: #1a2c42;
-  --diff-del-bg: #402424;
-  --diff-add-bg: #1e3326;
-  --diff-hunk-bg: #2a2c30;
-  --diff-del-fg: #f09595;
-  --diff-add-fg: #8fd49a;
+  --diff-del-bg: #341e26;
+  --diff-add-bg: #173025;
+  --diff-hunk-bg: #192131;
+  --diff-del-fg: #edacb9;
+  --diff-add-fg: #a4dabc;
   --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.2), 0 5px 16px rgba(0, 0, 0, 0.14);
   --shadow-elevated: 0 14px 36px rgba(0, 0, 0, 0.5);
-  --focus-ring: 0 0 0 2px rgba(63, 193, 142, 0.28);
-  --selection: rgba(63, 193, 142, 0.25);
-  --splitter: #43454a;
-  --splitter-active: #3dccb8;
+  --focus-ring: 0 0 0 2px rgba(140, 180, 255, 0.3);
+  --selection: rgba(140, 180, 255, 0.25);
+  --splitter: #343c49;
+  --splitter-active: #8cb4ff;
   --bg-wash-a: transparent;
   --bg-wash-b: transparent;
   --scrollbar-thumb: #4e5158;
