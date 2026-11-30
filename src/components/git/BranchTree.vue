@@ -91,6 +91,7 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
           type="button"
           class="folder"
           :style="padStyle()"
+          :title="node.path"
           @click="emit('toggle', node.key)"
           :aria-expanded="!collapsed[node.key]"
           @contextmenu.prevent="emit('folderContext', { event: $event, node })"
@@ -129,6 +130,7 @@ function onRowKeydown(e: KeyboardEvent, branch: BranchInfo) {
           favorited: isFav(node.branch.name),
         }"
         :style="padStyle()"
+        :title="node.branch.name"
         @click="emit('select', node.branch)"
         @keydown="onRowKeydown($event, node.branch); keyboardContextMenu($event, event => emit('contextmenu', { event, branch: node.branch! }))"
         @contextmenu.prevent="emit('contextmenu', { event: $event, branch: node.branch })"

@@ -32,12 +32,20 @@ export async function mockDesktop(page: Page) {
           case 'unstage_files': files.forEach(f => { if(args.files.includes(f.path)) f.staged = false; }); return;
           case 'recent_commit_messages': return ['统一工作区选中状态', '修复目录导航'];
           case 'commit': for(let i=files.length-1;i>=0;i--) if(files[i].staged)files.splice(i,1); return 'abc123';
-          case 'list_branches': return ['main','feat/tree/compact','feat/tree/keyboard','fix/navigation','origin/main'].map(name => ({ name, isCurrent: name==='main', isRemote:name.startsWith('origin/'), upstream:'origin/main',ahead:0,behind:0 }));
+          case 'list_branches': return ['main','feat/tree/compact','feat/tree/keyboard','fix/navigation','origin/main','origin/release','origin/release/1.1'].map(name => ({ name, isCurrent: name==='main', isRemote:name.startsWith('origin/'), upstream:'origin/main',ahead:0,behind:0 }));
           case 'list_commits': return ['优化工作区导航','统一黑色主题','完善文件浏览'].map((subject,i) => ({hash: String(i+1).repeat(40),shortHash:String(i+1).repeat(7),subject,author:'Aiden',relativeTime:'2 小时前',parents:i<2?[String(i+2).repeat(40)]:[]}));
           case 'compare_refs': return {headTip:'1'.repeat(40),refs:[]};
           case 'list_tree': return !args.rel ? [{name:'src',path:'src',isDir:true},{name:'README.md',path:'README.md',isDir:false}] : [{name:'app.ts',path:'src/app.ts',isDir:false}];
           case 'list_project_files': return ['src/app.ts','README.md'];
           case 'read_file': return {content:'export const theme = "obsidian";\n',truncated:false,size:32,mtimeMs:1};
+          case 'git_fetch':
+            if ((window as any).__holdFetch) {
+              await new Promise((resolve) => {
+                const waiters = ((window as any).__fetchWaiters ??= []);
+                waiters.push(resolve);
+              });
+            }
+            return 'ok';
           case 'list_remotes': return [{name:'origin',fetchUrl:'https://example.test/repo.git',pushUrl:null}];
           case 'list_worktrees': return [];
           case 'list_file_history': return [];

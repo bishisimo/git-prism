@@ -27,6 +27,7 @@ import { applyAppearance } from "../theme/appearance";
 import { capabilitiesFor } from "../utils/changeCapabilities";
 import { watchTipKey, pruneNonLatestWatchEvents, latestWatchEventIds } from "../utils/branchWatch";
 import { isUnderRoot, normalizePath } from "../utils/repoPath";
+import { runWorkspaceFetch, type WorkspaceFetchItem } from "../utils/workspaceFetch";
 
 const { message } = createDiscreteApi(["message"]);
 
@@ -117,6 +118,13 @@ export const useAppStore = defineStore("app", () => {
    * BranchesView 等订阅方据此重读分支列表，避免仍展示旧快照。
    */
   const refsRevision = ref(0);
+
+  /** 工作区「获取全部」的进度。成功后清空；有失败时保留到用户关闭或再次获取。 */
+  const workspaceFetch = ref<{
+    workspaceId: string;
+    running: boolean;
+    items: WorkspaceFetchItem[];
+  } | null>(null);
 
   /** 会话期内操作错误，关应用清空。 */
   const opErrors = ref<OpError[]>([]);
@@ -539,6 +547,66 @@ export const useAppStore = defineStore("app", () => {
     } catch {
       // 文件列表失败不阻断项目摘要刷新
     }
+  }
+
+  /**
+   * 获取当前工作区全部项目的远程更新。
+   * 同一仓库只 fetch 一次，最多 4 路并行，并按项目更新进度。不改工作区文件。
+   */
+  async function fetchWorkspaceRemotes() {
+    const ws = activeWorkspace.value;
+    if (!ws || workspaceFetch.value?.running || !ws.projects.length) return;
+    const workspaceId = ws.id;
+    const targets = ws.projects.map((project) => ({
+      id: project.id,
+      name: project.name,
+      path: project.path,
+      repoKey: project.repoKey || project.path,
+    }));
+    workspaceFetch.value = {
+      workspaceId,
+      running: true,
+      items: targets.map((project) => ({ ...project, status: "pending" })),
+    };
+    try {
+      const items = await runWorkspaceFetch(
+        targets,
+        (path) => api.fetch(path),
+        (next) => {
+          if (workspaceFetch.value?.workspaceId !== workspaceId) return;
+          workspaceFetch.value = { workspaceId, running: true, items: next };
+        },
+        {
+          onGroupSettled: async (group) => {
+            if (activeWorkspace.value?.id !== workspaceId) return;
+            await Promise.all(group.map((project) => refreshProject(project.path).catch(() => undefined)));
+          },
+        },
+      );
+      const failed = items.filter((item) => item.status === "failed");
+      if (activeWorkspace.value?.id === workspaceId) bumpRefsRevision();
+      if (workspaceFetch.value?.workspaceId === workspaceId) {
+        workspaceFetch.value = failed.length
+          ? { workspaceId, running: false, items }
+          : null;
+      }
+      if (!failed.length) {
+        message.success(`已获取 ${items.length} 个项目的远程更新`);
+      } else if (failed.length === items.length) {
+        message.error(failed[0]?.error || "获取远程更新失败", { duration: 5000, closable: true });
+      } else {
+        message.warning(`已获取 ${items.length - failed.length} 个项目，${failed.length} 个失败`);
+      }
+    } finally {
+      if (workspaceFetch.value?.workspaceId === workspaceId && workspaceFetch.value.running) {
+        workspaceFetch.value = { ...workspaceFetch.value, running: false };
+      }
+    }
+  }
+
+  function dismissWorkspaceFetch() {
+    if (workspaceFetch.value?.running) return;
+    workspaceFetch.value = null;
   }
 
   /** 重新扫描当前 Workspace，保留已选项目（按路径对齐 id）。 */
@@ -1154,6 +1222,9 @@ export const useAppStore = defineStore("app", () => {
     refreshWorkspaceFiles,
     refsRevision,
     bumpRefsRevision,
+    workspaceFetch,
+    fetchWorkspaceRemotes,
+    dismissWorkspaceFetch,
     rescanActiveWorkspace,
     upsertProject,
     addWorktreeToWorkspace,

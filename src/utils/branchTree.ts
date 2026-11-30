@@ -3,10 +3,21 @@ import type { BranchInfo } from "../types";
 export interface BranchNode {
   key: string;
   label: string;
+  /** 分支全名，或文件夹对应的路径前缀。 */
+  path: string;
   branch?: BranchInfo;
   children: BranchNode[];
 }
 
+/** 文件夹 key 与分支 ref 区分开。同名分支和子目录可以同时点开。 */
+function folderKey(path: string) {
+  return `folder:${path}`;
+}
+
+/**
+ * 按 `/` 把分支收成目录。
+ * `origin/release` 与 `origin/release/1.1` 会同时留下同名分支和同名目录，两者都可以点开。
+ */
 export function buildBranchTree(
   list: BranchInfo[],
   opts?: { pinCurrent?: boolean },
@@ -16,7 +27,7 @@ export function buildBranchTree(
   for (const b of list) {
     const parts = b.name.split("/").filter(Boolean);
     if (parts.length === 1) {
-      root.push({ key: b.name, label: b.name, branch: b, children: [] });
+      root.push({ key: b.name, path: b.name, label: b.name, branch: b, children: [] });
       continue;
     }
     let nodes = root;
@@ -26,11 +37,11 @@ export function buildBranchTree(
       path = path ? `${path}/${part}` : part;
       const isLeaf = i === parts.length - 1;
       if (isLeaf) {
-        nodes.push({ key: b.name, label: part, branch: b, children: [] });
+        nodes.push({ key: b.name, path: b.name, label: part, branch: b, children: [] });
       } else {
-        let folder = nodes.find((n) => n.key === path && !n.branch);
+        let folder = nodes.find((n) => !n.branch && n.path === path);
         if (!folder) {
-          folder = { key: path, label: part, children: [] };
+          folder = { key: folderKey(path), path, label: part, children: [] };
           nodes.push(folder);
         }
         nodes = folder.children;
@@ -98,6 +109,7 @@ export function countBranchLeaves(node: BranchNode): number {
 export function flatBranchNodes(list: BranchInfo[]): BranchNode[] {
   return list.map((b) => ({
     key: `flat:${b.name}`,
+    path: b.name,
     label: b.name,
     branch: b,
     children: [],

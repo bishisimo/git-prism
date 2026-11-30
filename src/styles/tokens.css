@@ -1,4 +1,7 @@
 :root {
+  --status-changed: #9a6700;
+  --status-outgoing: #0969da;
+  --status-incoming: #8250df;
   --selected-border: #5385bd;
   --folder: #946d29;
   /*
@@ -101,6 +104,9 @@
 }
 
 [data-theme="dark"] {
+  --status-changed: #e5bd78;
+  --status-outgoing: #8cb4ff;
+  --status-incoming: #c4a2f5;
   /*
    * 深色 · JetBrains New UI / Darcula 气质
    * 深灰 chrome · 更深编辑区 · 亮语义色

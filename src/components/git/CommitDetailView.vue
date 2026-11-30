@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import CommitFileStatsTree from "./CommitFileStatsTree.vue";
+import { extractCommitFileStats, buildCommitFileTree } from "../../utils/commitFileStats";
 
 const props = defineProps<{
-  /** `git show --stat --format=fuller` 原文（不含 patch） */
+  /** `git show --numstat -z --shortstat --format=fuller` 原文（不含 patch） */
   text: string;
 }>();
 
@@ -212,7 +214,9 @@ function parseShow(raw: string): ParsedDetail {
   };
 }
 
-const detail = computed(() => parseShow(props.text));
+const extracted = computed(() => extractCommitFileStats(props.text));
+const fileTree = computed(() => buildCommitFileTree(extracted.value.files));
+const detail = computed(() => parseShow(extracted.value.text));
 
 const shortHash = (h: string) => (h.length > 12 ? h.slice(0, 12) : h);
 
@@ -249,6 +253,16 @@ const showCommitter = computed(() => {
             deletions
           </span>
         </div>
+      </div>
+    </section>
+
+    <section v-if="fileTree.length" class="card">
+      <header class="card-head">
+        变更文件
+        <span class="card-head-meta">{{ extracted.files.length }} 个文件 · 新增 / 删除</span>
+      </header>
+      <div class="file-tree-body">
+        <CommitFileStatsTree :key="detail.commit ?? text" :nodes="fileTree" />
       </div>
     </section>
 
@@ -503,6 +517,11 @@ const showCommitter = computed(() => {
 
 .msg-line.blank {
   height: 0.65em;
+}
+
+.file-tree-body {
+  padding: 6px 4px;
+  overflow-x: auto;
 }
 
 .file-list {

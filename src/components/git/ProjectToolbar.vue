@@ -352,6 +352,7 @@ function onPushMenu(key: string | number) {
           size="small"
           quaternary
           class="command-btn"
+          :class="{ 'has-incoming': summary?.behind }"
           :loading="isBusy('pull')"
           title="拉取当前分支"
           aria-label="拉取当前分支"
@@ -365,6 +366,7 @@ function onPushMenu(key: string | number) {
             size="small"
             quaternary
             class="command-btn"
+            :class="{ 'has-outgoing': summary?.ahead }"
             :loading="isBusy('push')"
             :disabled="pushDisabled"
             :title="hasUpstream ? '推送到上游' : '推送到默认远程并设置上游'"
@@ -398,6 +400,8 @@ function onPushMenu(key: string | number) {
 </template>
 
 <style scoped>
+.command-btn.has-outgoing { color: var(--status-outgoing); }
+.command-btn.has-incoming { color: var(--status-incoming); }
 .chrome {
   background: var(--bg-toolbar);
   border-bottom: 1px solid var(--border);

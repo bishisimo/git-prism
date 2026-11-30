@@ -222,7 +222,8 @@ pub fn preview_instantiate(
     Ok(out)
 }
 
-/// 将蓝图中的源分支名解析为可作为 worktree 起点的 ref（本地优先，否则 origin/xxx）。
+/// 将蓝图中的源分支短名解析为 worktree 起点。
+/// 优先 `origin/<名>`，这样获取远程之后新分支落在远程尖端；没有该远程跟踪引用时再用本地同名分支。
 fn resolve_start_ref(source: &Path, branch: &str) -> String {
     let b = branch.trim();
     if b.is_empty() {
@@ -231,13 +232,13 @@ fn resolve_start_ref(source: &Path, branch: &str) -> String {
     if b.contains('/') {
         return b.to_string();
     }
-    let local_ref = format!("refs/heads/{b}");
-    if run_git(source, &["show-ref", "--verify", "--quiet", &local_ref]).is_ok() {
-        return b.to_string();
-    }
     let remote_ref = format!("refs/remotes/origin/{b}");
     if run_git(source, &["show-ref", "--verify", "--quiet", &remote_ref]).is_ok() {
         return format!("origin/{b}");
+    }
+    let local_ref = format!("refs/heads/{b}");
+    if run_git(source, &["show-ref", "--verify", "--quiet", &local_ref]).is_ok() {
+        return b.to_string();
     }
     b.to_string()
 }

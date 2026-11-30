@@ -3357,7 +3357,19 @@ pub fn show_commit_diff(path: &Path, hash: &str, include_patch: bool) -> AppResu
         run_git(path, &["show", "--stat", "--patch", "--format=fuller", hash])
     } else {
         // 摘要：元信息 + 文件统计，不含逐行 patch，适合列表旁抽屉懒加载
-        run_git(path, &["show", "--stat", "--format=fuller", hash])
+        run_git(
+            path,
+            &[
+                "show",
+                "--numstat",
+                "-z",
+                "--shortstat",
+                "--diff-merges=first-parent",
+                "--format=fuller",
+                hash,
+                "--",
+            ],
+        )
     }
 }
 

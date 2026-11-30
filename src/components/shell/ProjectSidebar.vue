@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectStatus from "../common/ProjectStatus.vue";
 import ContextMenu from "../common/ContextMenu.vue";
 import { computed, ref, watch } from "vue";
 import { useAppStore } from "../../stores/app";
@@ -77,14 +78,6 @@ function operationLabel(op: string) {
     "cherry-pick": "摘取中",
   };
   return labels[op] ?? op;
-}
-
-function statusClass(p: ProjectRef) {
-  if (p.summary.conflicted) return "danger";
-  if (p.summary.op && p.summary.op !== "none") return "warn";
-  if (p.summary.dirty || p.summary.ahead) return "warn";
-  if (p.summary.behind) return "sync";
-  return "clean";
 }
 
 const projectGroups = computed<ProjectGroup[]>(() => {
@@ -500,16 +493,7 @@ watch(
                 <span class="p-branch" :title="p.branch || '未检出分支'">{{ p.branch || "未检出分支" }}</span>
 
               </span>
-              <span
-                v-if="statusText(p)"
-                class="p-status"
-                :class="statusClass(p)"
-                :title="statusText(p)"
-              >
-                <span class="status-dot" aria-hidden="true" />
-
-              </span>
-              <span v-else class="p-status clean"><span class="status-dot" aria-hidden="true" /></span>
+              <ProjectStatus :summary="p.summary" compact />
             </button>
             <button
               type="button"

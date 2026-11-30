@@ -25,6 +25,20 @@ test('compact chrome, bottom composer, drafts and directory staging', async ({ p
   await expect(page.getByText('修正上次提交',{exact:true})).toBeVisible();
   await expect(page.getByText('生成提交消息',{exact:true})).toBeVisible();
 });
+test('same-named remote branch and folder can both be opened', async ({ page }) => {
+  await page.getByRole('tab', { name: '分支', exact: true }).click();
+  await page.locator('.folder').filter({ has: page.locator('.folder-name', { hasText: /^origin$/ }) }).click();
+  const releaseFolder = page.locator('.folder').filter({ has: page.locator('.folder-name', { hasText: /^release$/ }) });
+  const releaseBranch = page.locator('.row').filter({ has: page.locator('.name', { hasText: /^release$/ }) });
+  await expect(releaseFolder).toBeVisible();
+  await expect(releaseBranch).toBeVisible();
+  await releaseFolder.click();
+  await page.locator('.row').filter({ has: page.locator('.name', { hasText: /^1\.1$/ }) }).click();
+  await expect(page.locator('.history-pane .ref')).toContainText('origin/release/1.1');
+  await releaseBranch.click();
+  await expect(page.locator('.history-pane .ref')).toContainText('origin/release');
+});
+
 test('workspace menu, branch folder menu and file tree',async({page})=>{
   await page.getByRole('tab',{name:/开发工作区/}).click({button:'right'});
   await expect(page.getByText('复制工作区路径',{exact:true})).toBeVisible();
@@ -42,6 +56,31 @@ test('workspace menu, branch folder menu and file tree',async({page})=>{
   await expect(page.locator('.n-spin-body')).toHaveCount(0);
   await page.screenshot({animations:'disabled',path:'test-results/files.png'});
   for(const width of [1024,760]){await page.setViewportSize({width,height:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);}
+});
+
+test('overview fetches every project and shows progress', async ({ page }) => {
+  await page.getByRole('button', { name: '工作区总览 2', exact: true }).click();
+  await page.evaluate(() => { (window as any).__holdFetch = true; });
+  await page.getByRole('button', { name: '获取全部', exact: true }).click();
+  const progress = page.getByRole('status');
+  await expect(progress).toContainText('正在获取远程');
+  await expect(progress).toContainText('0/2');
+  await expect(progress.getByText('git-prism', { exact: true })).toBeVisible();
+  await expect(progress.getByText('api-service', { exact: true })).toBeVisible();
+  await expect(progress.getByText('获取中', { exact: true })).toHaveCount(2);
+  for (const width of [1440, 760]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ animations: 'disabled', path: 'test-results/overview-fetch.png' });
+  await page.evaluate(() => {
+    (window as any).__holdFetch = false;
+    for (const release of (window as any).__fetchWaiters ?? []) release();
+  });
+  await expect.poll(async () => page.evaluate(() => (window as any).__calls.filter((c: any) => c.cmd === 'git_fetch').map((c: any) => c.args.path).sort())).toEqual(['/work/dev/api-service', '/work/dev/git-prism']);
+  await expect(progress).toHaveCount(0);
+  await expect(page.getByText('已获取 2 个项目的远程更新')).toBeVisible();
 });
 
 test('overview cards filter and retain project navigation',async({page})=>{
