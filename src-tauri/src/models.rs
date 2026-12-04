@@ -399,13 +399,16 @@ pub struct BlamePayload {
     pub ranges: Vec<BlameRange>,
 }
 
-/// 外观偏好：主题 / UI 字体 / 字号。
+/// 外观偏好：主题 / 配色 / UI 字体 / 字号。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppearanceSettings {
     /// light | dark | system
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// sky | vermilion | bamboo
+    #[serde(default = "default_color_scheme")]
+    pub color_scheme: String,
     /// source-sans | jetbrains-mono | system
     #[serde(default = "default_ui_font")]
     pub ui_font: String,
@@ -416,6 +419,10 @@ pub struct AppearanceSettings {
 
 fn default_theme() -> String {
     "dark".into()
+}
+
+fn default_color_scheme() -> String {
+    "sky".into()
 }
 
 fn default_ui_font() -> String {
@@ -430,6 +437,7 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme: default_theme(),
+            color_scheme: default_color_scheme(),
             ui_font: default_ui_font(),
             font_size: default_font_size(),
         }

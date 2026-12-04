@@ -17,6 +17,7 @@ export const resolvedTheme = ref<ResolvedTheme>("dark");
 /** 当前已应用的外观偏好（供 Naive overrides 等消费）。 */
 export const appliedAppearance = ref<AppearanceSettings>({
   theme: "dark",
+  colorScheme: "sky",
   uiFont: "source-sans",
   fontSize: 13,
 });
@@ -74,6 +75,7 @@ function attachSystemListener(appearance: AppearanceSettings) {
 export function applyAppearance(appearance: AppearanceSettings) {
   const next: AppearanceSettings = {
     theme: appearance.theme,
+    colorScheme: appearance.colorScheme ?? "sky",
     uiFont: appearance.uiFont,
     fontSize: normalizeFontSize(appearance.fontSize as number | string),
   };
@@ -83,6 +85,7 @@ export function applyAppearance(appearance: AppearanceSettings) {
 
   const root = document.documentElement;
   root.dataset.theme = theme;
+  root.dataset.colorScheme = next.colorScheme;
   root.style.setProperty("--sans", uiFontStack(next.uiFont));
   root.style.setProperty("--app-font-size", `${next.fontSize}px`);
 

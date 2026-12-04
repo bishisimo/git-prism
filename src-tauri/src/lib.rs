@@ -8,6 +8,7 @@ mod git_ops;
 mod models;
 mod settings;
 mod workspace;
+mod project_watch;
 
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::Emitter;
@@ -69,6 +70,7 @@ fn install_app_menu(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(project_watch::ProjectWatch::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -86,6 +88,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            project_watch::watch_projects,
             commands::scan_workspace,
             commands::create_workspace,
             commands::refresh_project,
@@ -105,6 +108,8 @@ pub fn run() {
             commands::discard_files,
             commands::delete_paths,
             commands::commit,
+            commands::head_commit_message,
+            commands::reword_head_commit,
             commands::recent_commit_messages,
             commands::list_branches,
             commands::checkout_branch,

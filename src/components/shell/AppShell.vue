@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
+import { useProjectStatusWatch } from "../../composables/useProjectStatusWatch";
 import { useAppStore } from "../../stores/app";
 import WorkspaceTabBar from "./WorkspaceTabBar.vue";
 import ProjectSidebar from "./ProjectSidebar.vue";
@@ -13,6 +14,7 @@ import { loadWorkingTreeSession } from "../../utils/changeSession";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
 
 const store = useAppStore();
+useProjectStatusWatch();
 
 const appFocus = computed(
   () => !!store.changeSession && store.changeBrowserMode === "focus",

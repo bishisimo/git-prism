@@ -301,10 +301,10 @@ function onMessageKeydown(event: KeyboardEvent) {
         <div class="commit-options">
           <NCheckbox :checked="amend" :disabled="committing" @update:checked="onAmendChange">修正上次提交</NCheckbox>
           <div class="generate-options">
-            <label>消息语言<NSelect v-model:value="genLanguage" :options="languageOptions" size="small" :disabled="generating" /></label>
-            <label>详细程度<NSelect v-model:value="genVerbosity" :options="verbosityOptions" size="small" :disabled="generating" /></label>
+            <label>消息语言<NSelect v-model:value="genLanguage" aria-label="消息语言" :options="languageOptions" size="small" :disabled="generating" /></label>
+            <label>详细程度<NSelect v-model:value="genVerbosity" aria-label="详细程度" :options="verbosityOptions" size="small" :disabled="generating" /></label>
           </div>
-          <NButton :loading="generating" :disabled="!stagedCount || committing" @click="generate">生成提交消息</NButton>
+          <NButton type="primary" :loading="generating" :disabled="!stagedCount || committing" @click="generate">生成提交消息</NButton>
         </div>
       </NPopover>
       <NButton class="commit-btn" type="primary" :loading="committing"
@@ -329,9 +329,9 @@ function onMessageKeydown(event: KeyboardEvent) {
 .expand-message { position: absolute; right: 5px; top: 5px; }
 .commit-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .commit-btn { min-width: 150px; height: 36px; font-weight: 600; }
-.commit-options { display: flex; flex-direction: column; gap: 14px; width: 260px; padding: 4px; }
+.commit-options { display: flex; flex-direction: column; gap: 14px; width: min(280px, calc(100vw - 48px)); padding: 4px; }
 .generate-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.generate-options label { display: flex; flex-direction: column; gap: 6px; color: var(--text-dim); font-size: 12px; }
+.generate-options label { min-width: 0; display: flex; flex-direction: column; gap: 6px; color: var(--text-dim); font-size: 12px; }
 @media (max-width: 760px) {
   .commit-bar { flex-wrap: wrap; padding: 8px; }
   .message-field { flex-basis: 100%; }

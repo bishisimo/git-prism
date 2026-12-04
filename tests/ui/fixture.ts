@@ -10,7 +10,7 @@ export async function mockDesktop(page: Page) {
     ];
     const summary = () => ({ dirty: files.length > 0, stagedCount: files.filter(f => f.staged).length, unstagedCount: files.filter(f => !f.staged).length, conflicted: false, ahead: 1, behind: 0, upstream: 'origin/main', remoteShort: 'origin', op: 'none' });
     const projects = ['git-prism', 'api-service'].map(name => ({ id: name, name, path: '/work/dev/'+name, repoKey: name, branch: 'main', isWorktree: false, summary: summary() }));
-    const settings = { restoreSession: true, openWorkspaces: ['/work/dev'], recentWorkspaces: ['/work/dev'], scanDepth: 1, diffMode: 'unified', appearance: { theme: 'dark', uiFont: 'system', fontSize: 13 }, git: {}, ai: {}, favoriteBranches: {}, compareBranches: {}, watchedBaselines: [] };
+    const settings = { restoreSession: true, openWorkspaces: ['/work/dev'], recentWorkspaces: ['/work/dev'], scanDepth: 1, diffMode: 'unified', appearance: { theme: 'dark', colorScheme: 'sky', uiFont: 'system', fontSize: 13 }, git: {}, ai: {}, favoriteBranches: {}, compareBranches: {}, watchedBaselines: [] };
     const calls: { cmd: string; args: any }[] = [];
     Object.assign(window, { __calls: calls, __TAURI_INTERNALS__: {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
@@ -19,6 +19,7 @@ export async function mockDesktop(page: Page) {
         calls.push({ cmd, args });
         if (cmd.startsWith('plugin:')) return cmd.endsWith('listen') ? 1 : null;
         switch(cmd) {
+          case 'watch_projects': return;
           case 'get_settings': return settings;
           case 'save_settings': Object.assign(settings, args.settings); return;
           case 'set_open_workspaces': settings.openWorkspaces = args.paths; return settings;
@@ -30,6 +31,10 @@ export async function mockDesktop(page: Page) {
           case 'get_diff': return 'diff --git a/'+args.file+' b/'+args.file+'\n--- a/'+args.file+'\n+++ b/'+args.file+'\n@@ -1,2 +1,3 @@\n export const theme = {\n-  accent: "green"\n+  accent: "blue",\n+  surface: "black"\n';
           case 'stage_files': files.forEach(f => { if(args.files.includes(f.path)) f.staged = true; }); return;
           case 'unstage_files': files.forEach(f => { if(args.files.includes(f.path)) f.staged = false; }); return;
+          case 'head_commit_message': return '优化工作区导航\n\n保留完整的提交正文\n第二行正文\n';
+          case 'reword_head_commit':
+            if ((window as any).__rewordError) throw new Error('当前分支或最新提交已变化，请刷新后重新打开编辑');
+            return '说明已更新';
           case 'recent_commit_messages': return ['统一工作区选中状态', '修复目录导航'];
           case 'commit': for(let i=files.length-1;i>=0;i--) if(files[i].staged)files.splice(i,1); return 'abc123';
           case 'list_branches': return ['main','feat/tree/compact','feat/tree/keyboard','fix/navigation','origin/main','origin/release','origin/release/1.1'].map(name => ({ name, isCurrent: name==='main', isRemote:name.startsWith('origin/'), upstream:'origin/main',ahead:0,behind:0 }));

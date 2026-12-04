@@ -1413,7 +1413,15 @@ pub fn unstage_files(path: &Path, files: &[String]) -> AppResult<()> {
     if files.is_empty() {
         return Ok(());
     }
-    let mut args = vec!["restore", "--staged", "--"];
+    // An unborn branch has no commit for `restore --staged` to restore from.
+    // In that case all staged paths are additions, so remove them from the
+    // index while leaving their working-tree contents untouched.
+    let has_head = run_git(path, &["rev-parse", "--verify", "HEAD"]).is_ok();
+    let mut args = if has_head {
+        vec!["restore", "--staged", "--"]
+    } else {
+        vec!["rm", "--cached", "-f", "--"]
+    };
     let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
     args.extend(refs);
     run_git(path, &args)?;
@@ -1571,6 +1579,37 @@ pub fn commit(path: &Path, message: &str, amend: bool) -> AppResult<String> {
         vec!["commit", "-m", message]
     };
     let out = run_git(path, &args)?;
+    invalidate_status_cache(path);
+    Ok(out)
+}
+
+/// Restrict message edits to the checked-out branch tip captured by the editor.
+fn validate_reword_target(path: &Path, expected_head: &str, branch: &str) -> AppResult<()> {
+    let current = run_git(path, &["symbolic-ref", "--quiet", "HEAD"])?;
+    let head = run_git(path, &["rev-parse", "HEAD"])?;
+    if current.trim() != format!("refs/heads/{branch}") || head.trim() != expected_head {
+        return Err(AppError::msg("当前分支或最新提交已变化，请刷新后重新打开编辑"));
+    }
+    if repo_op_state(path)?.op != "none" {
+        return Err(AppError::msg("合并、变基或拣选进行中，暂不能修改提交说明"));
+    }
+    Ok(())
+}
+
+pub fn head_commit_message(path: &Path, expected_head: &str, branch: &str) -> AppResult<String> {
+    validate_reword_target(path, expected_head, branch)?;
+    run_git(path, &["log", "-1", "--format=%B", expected_head])
+}
+
+pub fn reword_head_commit(
+    path: &Path, expected_head: &str, branch: &str, message: &str,
+) -> AppResult<String> {
+    if message.trim().is_empty() {
+        return Err(AppError::msg("提交说明不能为空"));
+    }
+    validate_reword_target(path, expected_head, branch)?;
+    // --only with --amend and no paths reuses HEAD's tree, even with staged changes.
+    let out = run_git(path, &["commit", "--amend", "--only", "--allow-empty", "--cleanup=verbatim", "-m", message])?;
     invalidate_status_cache(path);
     Ok(out)
 }
@@ -3931,6 +3970,77 @@ mod tests {
             );
         }
         TestRepo(path)
+    }
+
+    #[test]
+    fn reword_preserves_tree_index_worktree_and_full_message() {
+        let repo = repo_with_commits(2);
+        let read = |args: &[&str]| crate::git_cli::run_git(&repo.0, args).unwrap();
+        let head = read(&["rev-parse", "HEAD"]).trim().to_string();
+        let branch = read(&["symbolic-ref", "--short", "HEAD"]).trim().to_string();
+        let tree = read(&["rev-parse", "HEAD^{tree}"]);
+        let metadata = read(&["log", "-1", "--format=%P%n%an%n%ae%n%aI"]);
+        std::fs::write(repo.0.join("file.txt"), "staged content").unwrap();
+        git(&repo.0, &["add", "file.txt"]);
+        std::fs::write(repo.0.join("file.txt"), "unstaged content").unwrap();
+        let index = read(&["ls-files", "--stage"]);
+        let status = read(&["status", "--porcelain=v1"]);
+        let message = "新的标题\n\n完整正文\n第二行";
+        super::reword_head_commit(&repo.0, &head, &branch, message).unwrap();
+        let new_head = read(&["rev-parse", "HEAD"]).trim().to_string();
+        assert_ne!(head, new_head);
+        assert_eq!(read(&["rev-parse", "HEAD^{tree}"]), tree);
+        assert_eq!(read(&["log", "-1", "--format=%P%n%an%n%ae%n%aI"]), metadata);
+        assert_eq!(read(&["ls-files", "--stage"]), index);
+        assert_eq!(read(&["status", "--porcelain=v1"]), status);
+        assert_eq!(std::fs::read_to_string(repo.0.join("file.txt")).unwrap(), "unstaged content");
+        assert_eq!(super::head_commit_message(&repo.0, &new_head, &branch).unwrap().trim_end(), message);
+    }
+
+    #[test]
+    fn unstage_files_without_head_keeps_worktree_files() {
+        let repo = repo_with_commits(0);
+        std::fs::write(repo.0.join("file.txt"), "staged content").unwrap();
+        git(&repo.0, &["add", "file.txt"]);
+
+        super::unstage_files(&repo.0, &["file.txt".into()]).unwrap();
+
+        let status = crate::git_cli::run_git(&repo.0, &["status", "--porcelain=v1"]).unwrap();
+        assert_eq!(status.trim(), "?? file.txt");
+        assert_eq!(
+            std::fs::read_to_string(repo.0.join("file.txt")).unwrap(),
+            "staged content"
+        );
+        assert!(crate::git_cli::run_git(
+            &repo.0,
+            &["ls-files", "--error-unmatch", "file.txt"]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn reword_rejects_empty_message_stale_head_and_changed_branch() {
+        let repo = repo_with_commits(1);
+        let head = crate::git_cli::run_git(&repo.0, &["rev-parse", "HEAD"]).unwrap();
+        let branch = crate::git_cli::run_git(&repo.0, &["symbolic-ref", "--short", "HEAD"]).unwrap();
+        assert!(super::reword_head_commit(&repo.0, head.trim(), branch.trim(), " \n ").is_err());
+        git(&repo.0, &["checkout", "-q", "-b", "other"]);
+        assert!(super::reword_head_commit(&repo.0, head.trim(), branch.trim(), "wrong branch").is_err());
+        git(&repo.0, &["commit", "-q", "--allow-empty", "-m", "new tip"]);
+        assert!(super::reword_head_commit(&repo.0, head.trim(), "other", "stale").is_err());
+        assert_eq!(crate::git_cli::run_git(&repo.0, &["log", "-1", "--format=%s"]).unwrap().trim(), "new tip");
+    }
+
+    #[test]
+    fn reword_rejects_detached_head_and_in_progress_merge() {
+        let repo = repo_with_commits(1);
+        let head = crate::git_cli::run_git(&repo.0, &["rev-parse", "HEAD"]).unwrap();
+        let branch = crate::git_cli::run_git(&repo.0, &["symbolic-ref", "--short", "HEAD"]).unwrap();
+        std::fs::write(repo.0.join(".git/MERGE_HEAD"), &head).unwrap();
+        assert!(super::reword_head_commit(&repo.0, head.trim(), branch.trim(), "merge").is_err());
+        std::fs::remove_file(repo.0.join(".git/MERGE_HEAD")).unwrap();
+        git(&repo.0, &["checkout", "-q", "--detach"]);
+        assert!(super::head_commit_message(&repo.0, head.trim(), branch.trim()).is_err());
     }
 
     #[test]

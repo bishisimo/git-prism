@@ -113,6 +113,10 @@ export const api = {
   deletePaths: (path: string, paths: string[]) =>
     invoke<void>("delete_paths", { path, paths }),
 
+  headCommitMessage: (path: string, expectedHead: string, branch: string) =>
+    invoke<string>("head_commit_message", { path, expectedHead, branch }),
+  rewordHeadCommit: (path: string, expectedHead: string, branch: string, message: string) =>
+    invoke<string>("reword_head_commit", { path, expectedHead, branch, message }),
   commit: (path: string, message: string, amend: boolean) =>
     invoke<string>("commit", { path, message, amend }),
 

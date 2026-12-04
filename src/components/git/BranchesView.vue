@@ -596,6 +596,67 @@ const currentBranchName = computed(
   () => store.activeProject?.branch || branches.value.find((b) => b.isCurrent)?.name || "HEAD",
 );
 
+const rewordShow = ref(false);
+const rewordLoading = ref(false);
+const rewordSaving = ref(false);
+const rewordText = ref("");
+const rewordOriginal = ref("");
+const rewordTarget = ref<{ path: string; hash: string; branch: string } | null>(null);
+let rewordRequest = 0;
+
+const canRewordCommit = computed(() =>
+  !!menuCommit.value && selected.value?.isCurrent && !selected.value.isRemote &&
+  menuCommit.value.hash === headTip.value && store.activeProject?.summary.op === "none",
+);
+
+async function openRewordEditor() {
+  const project = store.activeProject;
+  const commit = menuCommit.value;
+  const branch = selected.value;
+  if (!project || !commit || !branch || !canRewordCommit.value || rewordSaving.value) return;
+  const request = ++rewordRequest;
+  rewordTarget.value = { path: project.path, hash: commit.hash, branch: branch.name };
+  rewordText.value = "";
+  rewordOriginal.value = "";
+  rewordLoading.value = true;
+  rewordShow.value = true;
+  try {
+    const text = await api.headCommitMessage(project.path, commit.hash, branch.name);
+    if (request !== rewordRequest || !rewordShow.value) return;
+    rewordOriginal.value = text.trimEnd();
+    rewordText.value = rewordOriginal.value;
+  } catch (e) {
+    if (request !== rewordRequest) return;
+    message.error(String(e));
+    rewordShow.value = false;
+  } finally {
+    if (request === rewordRequest) rewordLoading.value = false;
+  }
+}
+
+async function saveReword() {
+  const target = rewordTarget.value;
+  if (!target || rewordLoading.value || rewordSaving.value || !rewordText.value.trim()) return false;
+  rewordSaving.value = true;
+  try {
+    await api.rewordHeadCommit(target.path, target.hash, target.branch, rewordText.value);
+    rewordShow.value = false;
+    message.success("提交说明已修改");
+    if (store.activeProject?.path === target.path) {
+      clearPicked();
+      menuCommit.value = null;
+      closeInspector();
+      await softRefreshBranches();
+      await store.refreshProject(target.path);
+    }
+  } catch (e) {
+    message.error(String(e));
+  } finally {
+    rewordSaving.value = false;
+  }
+  return false;
+}
+
 const commitMenuOptions = computed<DropdownOption[]>(() => {
   const n = pickedCount.value;
   const target = menuCommit.value;
@@ -612,6 +673,14 @@ const commitMenuOptions = computed<DropdownOption[]>(() => {
         colorLabel: true,
       }),
     );
+  }
+  if (canRewordCommit.value) {
+    opts.push(menuItem({
+      label: "修改提交说明…",
+      key: "reword",
+      icon: PencilOutline,
+      disabled: rewordSaving.value || picking.value || resetting.value,
+    }));
   }
   if (n > 0) {
     opts.push(
@@ -728,6 +797,7 @@ function onCommitMenuSelect(key: string | number) {
   if (key === "inspect" && menuCommit.value) {
     void openCommitInspect(menuCommit.value);
   }
+  if (key === "reword") void openRewordEditor();
   if (key === "cherry-pick") confirmCherryPick();
   if (key === "clear-pick") clearPicked();
   if (key === "reset-soft") confirmReset("soft");
@@ -1990,6 +2060,9 @@ async function confirmRename(): Promise<boolean> {
 watch(
   () => store.activeProject?.path,
   () => {
+    ++rewordRequest;
+    rewordShow.value = false;
+    rewordTarget.value = null;
     selected.value = null;
     branchFilter.value = "";
     headTip.value = null;
@@ -2367,6 +2440,33 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
       @select="onCommitMenuSelect"
     />
 
+    <NModal
+      v-model:show="rewordShow"
+      preset="dialog"
+      title="修改提交说明"
+      style="width: min(600px, calc(100vw - 32px))"
+      positive-text="保存说明"
+      negative-text="取消"
+      :mask-closable="!rewordSaving"
+      :close-on-esc="!rewordSaving"
+      :closable="!rewordSaving"
+      :negative-button-props="{ disabled: rewordSaving }"
+      :positive-button-props="{ loading: rewordSaving, disabled: rewordLoading || rewordSaving || !rewordText.trim() || rewordText === rewordOriginal }"
+      @positive-click="saveReword"
+    >
+      <p>修改 {{ rewordTarget?.branch }} 的最新提交 {{ rewordTarget?.hash.slice(0, 7) }}，保留暂存区与工作区改动。</p>
+      <NSpin :show="rewordLoading">
+        <NInput
+          v-model:value="rewordText"
+          type="textarea"
+          :input-props="{ 'aria-label': '提交说明' }"
+          placeholder="提交标题，可换行填写正文"
+          :autosize="{ minRows: 6, maxRows: 14 }"
+          :disabled="rewordLoading || rewordSaving"
+        />
+      </NSpin>
+      <p class="reword-warning">保存后提交哈希会变化。若该提交已推送，再次推送通常需要 --force-with-lease，请先与协作者确认。</p>
+    </NModal>
     <RemotesModal v-model:show="remotesShow" @changed="reload" />
     <NModal
       v-model:show="occupyShow"
@@ -2559,6 +2659,8 @@ useAutoRefreshOnFocus(() => softRefreshBranches(), { enabled: onBranchesTab });
 </template>
 
 <style scoped>
+.reword-warning { color: var(--warn); font-size: 12px; line-height: 1.6; }
+
 .branches {
   flex: 1 1 auto;
   min-height: 0;

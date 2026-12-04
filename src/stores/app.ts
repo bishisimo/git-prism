@@ -37,6 +37,7 @@ const MAX_OP_ERRORS = 50;
 function emptyAppearance(): AppearanceSettings {
   return {
     theme: "dark",
+    colorScheme: "sky",
     uiFont: "source-sans",
     fontSize: 13,
   };
@@ -526,6 +527,27 @@ export const useAppStore = defineStore("app", () => {
     }
     const excludePaths = ws.projects.map((p) => p.path);
     ws.workspaceFiles = await api.listWorkspaceEntries(ws.rootPath, null, excludePaths);
+  }
+
+  /** 后台只更新 Git 摘要，不重扫目录或替换项目身份。 */
+  async function refreshProjectSummaries(paths?: string[]) {
+    const ws = activeWorkspace.value;
+    if (!ws) return;
+    // 顺序读取避免大型工作区同时启动大量 git 进程。
+    for (const project of [...ws.projects]) {
+      if (paths && !paths.includes(project.path)) continue;
+      if (activeWorkspace.value !== ws) return;
+      try {
+        const previousSummary = project.summary;
+        const summary = await api.projectSummary(project.path);
+        // 操作刷新或移除项目后，不让较旧的后台请求覆盖新数据。
+        if (ws.projects.includes(project) && project.summary === previousSummary) {
+          project.summary = summary;
+        }
+      } catch {
+        // 暂时无法读取时保留最后状态，下一轮重试，不能伪装成干净。
+      }
+    }
   }
 
   async function refreshAllProjects() {
@@ -1219,6 +1241,7 @@ export const useAppStore = defineStore("app", () => {
     refreshProject,
     refreshActiveProject,
     refreshAllProjects,
+    refreshProjectSummaries,
     refreshWorkspaceFiles,
     refsRevision,
     bumpRefsRevision,

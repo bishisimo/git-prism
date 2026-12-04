@@ -119,7 +119,7 @@ fn build_project(path: &Path, name: &str) -> AppResult<ProjectRef> {
 }
 
 pub fn summarize_git(path: &Path) -> AppResult<ProjectGitSummary> {
-    let porcelain = run_git(path, &["status", "--porcelain=v1", "-b"])?;
+    let porcelain = run_git(path, &["--no-optional-locks", "status", "--porcelain=v1", "-b"])?;
     let mut summary = ProjectGitSummary::default();
     let mut staged = 0u32;
     let mut unstaged = 0u32;
@@ -413,7 +413,34 @@ pub fn create_workspace(parent_dir: &Path, name: &str) -> AppResult<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::count_status_xy;
+    use super::{count_status_xy, summarize_git};
+
+    #[test]
+    fn summary_rereads_external_changes() {
+        struct Repo(std::path::PathBuf);
+        impl Drop for Repo {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let repo = Repo(std::env::temp_dir().join(format!("prism-summary-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&repo.0).unwrap();
+        let git = |args: &[&str]| crate::git_cli::run_git(&repo.0, args).unwrap();
+        git(&["init"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        std::fs::write(repo.0.join("tracked.txt"), "before\n").unwrap();
+        git(&["add", "."]);
+        git(&["-c", "commit.gpgsign=false", "commit", "-m", "initial"]);
+        assert!(!summarize_git(&repo.0).unwrap().dirty);
+        std::fs::write(repo.0.join("tracked.txt"), "after\n").unwrap();
+        let changed = summarize_git(&repo.0).unwrap();
+        assert!(changed.dirty);
+        assert_eq!(changed.unstaged_count, 1);
+        git(&["add", "."]);
+        assert_eq!(summarize_git(&repo.0).unwrap().staged_count, 1);
+        git(&["-c", "commit.gpgsign=false", "commit", "-m", "change"]);
+        assert!(!summarize_git(&repo.0).unwrap().dirty);
+    }
+
 
     #[test]
     fn untracked_counts_once_as_unstaged() {

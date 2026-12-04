@@ -5,7 +5,8 @@ import { NDropdown, type DropdownOption } from "naive-ui";
 const props = defineProps<{ show: boolean; x: number; y: number; options: DropdownOption[] }>();
 const emit = defineEmits<{ 'update:show': [value: boolean]; select: [key: string | number] }>();
 let anchor: HTMLElement | null = null;
-function menuProps() { return { style: 'max-height: calc(100vh - 16px); max-width: min(360px, calc(100vw - 16px)); overflow: auto;' }; }
+// Use the built-in scroll container so submenus are teleported outside its clipping area.
+function menuProps() { return { style: 'max-height: calc(100vh - 16px); max-width: min(360px, calc(100vw - 16px));' }; }
 function close() { emit('update:show', false); }
 function keydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return;
@@ -31,6 +32,7 @@ function select(key: string | number) { close(); emit('select', key); }
 </script>
 <template>
   <NDropdown :show="show" :x="x" :y="y" :options="options" trigger="manual" placement="bottom-start"
+    scrollable
     :menu-props="menuProps"
     @clickoutside="close" @update:show="emit('update:show', $event)" @select="select" />
 </template>

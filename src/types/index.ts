@@ -465,12 +465,14 @@ export interface GitLocalIdentity {
 }
 
 export type ThemePreference = "light" | "dark" | "system";
+export type ColorSchemePreference = "sky" | "vermilion" | "bamboo";
 export type UiFontPreference = "source-sans" | "jetbrains-mono" | "system";
 export type UiFontSize = 12 | 13 | 14 | 15 | 16;
 
-/** 外观：主题 / UI 字体 / 字号。 */
+/** 外观：主题 / 强调色 / UI 字体 / 字号。 */
 export interface AppearanceSettings {
   theme: ThemePreference;
+  colorScheme: ColorSchemePreference;
   uiFont: UiFontPreference;
   fontSize: UiFontSize;
 }

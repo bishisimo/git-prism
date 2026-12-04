@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasUncommittedChanges } from "../../utils/projectStatus";
 import ProjectStatus from "../common/ProjectStatus.vue";
 import ContextMenu from "../common/ContextMenu.vue";
 import { computed, ref, watch } from "vue";
@@ -62,7 +63,7 @@ function statusText(p: ProjectRef) {
   if (s.conflicted) return op ? `冲突 · ${op}` : "有冲突";
   if (op) return operationLabel(op);
   const parts: string[] = [];
-  if (s.dirty) {
+  if (hasUncommittedChanges(s)) {
     const n = s.stagedCount + s.unstagedCount;
     parts.push(n ? `${n} 个变更` : "有未提交改动");
   }
@@ -473,7 +474,7 @@ watch(
             v-show="!groupIsCollapsed(g.repoKey) || hasProjectFilter"
             :key="p.id"
             class="project-row"
-            :class="{ active: store.activeWorkspace.selectedProjectId === p.id, nested: g.totalProjects > 1 && p.isWorktree }"
+            :class="{ changed: hasUncommittedChanges(p.summary), conflicted: p.summary.conflicted, active: store.activeWorkspace.selectedProjectId === p.id, nested: g.totalProjects > 1 && p.isWorktree }"
             @contextmenu="openContext($event, p)"
           >
             <button
@@ -491,9 +492,8 @@ watch(
               <span class="project-main">
                 <span class="p-name" :title="p.name">{{ p.name }}</span>
                 <span class="p-branch" :title="p.branch || '未检出分支'">{{ p.branch || "未检出分支" }}</span>
-
+                <ProjectStatus :summary="p.summary" compact />
               </span>
-              <ProjectStatus :summary="p.summary" compact />
             </button>
             <button
               type="button"
@@ -868,7 +868,7 @@ watch(
 
 .project-row.active {
   border-color: var(--selected-border);
-  background: var(--accent-soft);
+  background: var(--bg-hover);
 }
 
 .project-row.active::before {
@@ -882,6 +882,22 @@ watch(
   background: var(--accent);
 }
 
+.project-row.changed::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--status-changed);
+}
+
+.project-row.changed .project-mark { color: var(--status-changed); }
+.project-row.conflicted::before { background: var(--danger); }
+.project-row.conflicted .project-mark { color: var(--danger); }
+.project-main :deep(.project-statuses) { justify-content: flex-start; margin-top: 3px; }
+
 .project-row:hover:not(.active) {
   background: var(--bg-hover);
 }
@@ -891,7 +907,7 @@ watch(
   min-width: 0;
   min-height: 58px;
   display: grid;
-  grid-template-columns: 17px minmax(0, 1fr) auto;
+  grid-template-columns: 17px minmax(0, 1fr);
   align-items: center;
   gap: 9px;
   padding: 10px 5px 10px 10px;
@@ -931,7 +947,7 @@ watch(
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .p-branch {

@@ -15,7 +15,7 @@ import {
   NTooltip,
 } from "naive-ui";
 import { useNotify } from "../../composables/useNotify";
-import { InformationCircleOutline } from "@vicons/ionicons5";
+import { Checkmark, InformationCircleOutline } from "@vicons/ionicons5";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/app";
 import { api } from "../../api/tauri";
@@ -63,6 +63,7 @@ function cloneSettings(s: AppSettings): AppSettings {
     },
     appearance: {
       theme: "system",
+      colorScheme: "sky",
       uiFont: "source-sans",
       fontSize: 13,
     },
@@ -101,6 +102,7 @@ watch(
 watch(
   () => ({
     theme: draft.appearance.theme,
+    colorScheme: draft.appearance.colorScheme,
     uiFont: draft.appearance.uiFont,
     fontSize: draft.appearance.fontSize,
   }),
@@ -115,6 +117,27 @@ const themeOptions = [
   { label: "深色", value: "dark" },
   { label: "跟随系统", value: "system" },
 ];
+
+const colorSchemes = [
+  {
+    value: "sky",
+    name: "天青月白",
+    description: "清透青蓝，安静耐看",
+    colors: ["#eaf1f2", "#f8faf9", "#356b78", "#92b9bf", "#263b42"],
+  },
+  {
+    value: "vermilion",
+    name: "朱砂宣纸",
+    description: "暖白底色，朱砂点睛",
+    colors: ["#f0ebe1", "#fff9ef", "#a34739", "#c6a064", "#3f332f"],
+  },
+  {
+    value: "bamboo",
+    name: "竹绿米白",
+    description: "柔和竹绿，清新自然",
+    colors: ["#edf0e5", "#fafbf4", "#486c4e", "#a5b47e", "#303b32"],
+  },
+] as const;
 
 const uiFontOptions = [
   { label: "Source Sans 3", value: "source-sans" },
@@ -573,19 +596,74 @@ function close() {
         </NTabPane>
 
         <NTabPane name="appearance" tab="外观">
-          <div class="pane">
-            <NForm label-placement="left" label-width="140">
-              <NFormItem label="主题">
-                <NSelect v-model:value="draft.appearance.theme" :options="themeOptions" />
-              </NFormItem>
-              <NFormItem label="UI 字体">
-                <NSelect v-model:value="draft.appearance.uiFont" :options="uiFontOptions" />
-              </NFormItem>
-              <NFormItem label="字号">
-                <NSelect v-model:value="draft.appearance.fontSize" :options="fontSizeOptions" />
-              </NFormItem>
-            </NForm>
-            <p class="hint">更改会即时预览；点「保存」后持久化，点「返回」未保存则还原。</p>
+          <div class="pane pane-wide appearance-pane">
+            <section class="appearance-section">
+              <div class="appearance-heading">
+                <div>
+                  <h2>外观配色</h2>
+                  <p>选择后立即预览，保存后应用到整个工作区</p>
+                </div>
+                <div class="theme-segment" role="group" aria-label="显示主题">
+                  <button
+                    v-for="option in themeOptions"
+                    :key="option.value"
+                    type="button"
+                    :aria-pressed="draft.appearance.theme === option.value"
+                    :class="{ selected: draft.appearance.theme === option.value }"
+                    @click="draft.appearance.theme = option.value as AppSettings['appearance']['theme']"
+                  >{{ option.label }}</button>
+                </div>
+              </div>
+
+              <div class="scheme-grid">
+                <button
+                  v-for="scheme in colorSchemes"
+                  :key="scheme.value"
+                  type="button"
+                  class="scheme-card"
+                  :class="{ selected: draft.appearance.colorScheme === scheme.value }"
+                  :aria-pressed="draft.appearance.colorScheme === scheme.value"
+                  @click="draft.appearance.colorScheme = scheme.value"
+                >
+                  <span class="scheme-check" aria-hidden="true">
+                    <NIcon v-if="draft.appearance.colorScheme === scheme.value" :component="Checkmark" :size="14" />
+                  </span>
+                  <span class="scheme-preview" :style="{ '--preview-accent': scheme.colors[2], '--preview-bg': scheme.colors[0], '--preview-panel': scheme.colors[1], '--preview-text': scheme.colors[4], '--preview-soft': scheme.colors[3] }">
+                    <span class="preview-sidebar" />
+                    <span class="preview-window">
+                      <span class="preview-line" />
+                      <span class="preview-line short" />
+                      <span class="preview-block" />
+                    </span>
+                  </span>
+                  <span class="scheme-copy">
+                    <span class="scheme-name">{{ scheme.name }}</span>
+                    <span class="scheme-description">{{ scheme.description }}</span>
+                  </span>
+                  <span class="scheme-swatches" aria-hidden="true">
+                    <i v-for="color in scheme.colors" :key="color" :style="{ background: color }" />
+                  </span>
+                </button>
+              </div>
+            </section>
+
+            <section class="appearance-section typography-section">
+              <div class="appearance-heading">
+                <div>
+                  <h2>界面文字</h2>
+                  <p>调整工作区的字体与阅读尺寸</p>
+                </div>
+              </div>
+              <NForm label-placement="top" class="appearance-form">
+                <NFormItem label="UI 字体">
+                  <NSelect v-model:value="draft.appearance.uiFont" :options="uiFontOptions" />
+                </NFormItem>
+                <NFormItem label="界面字号">
+                  <NSelect v-model:value="draft.appearance.fontSize" :options="fontSizeOptions" />
+                </NFormItem>
+              </NForm>
+            </section>
+            <p class="hint appearance-hint">未保存的调整会即时预览；点「返回」将还原，点「保存」后保留。</p>
           </div>
         </NTabPane>
 
@@ -955,7 +1033,7 @@ function close() {
 }
 
 .settings-tabs {
-  max-width: 1080px;
+  max-width: 1240px;
   min-height: 100%;
 }
 
@@ -979,7 +1057,230 @@ function close() {
 }
 
 .pane-wide {
-  max-width: 920px;
+  max-width: 1040px;
+}
+
+.appearance-pane {
+  padding-top: 10px;
+}
+
+.appearance-section {
+  padding: 18px 20px 20px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-panel);
+}
+
+.appearance-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+
+.appearance-heading h2 {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.appearance-heading p {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.theme-segment {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-muted);
+}
+
+.theme-segment button {
+  min-height: 28px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.theme-segment button:hover {
+  color: var(--text);
+}
+
+.theme-segment button.selected {
+  border-color: var(--border);
+  background: var(--bg-panel);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.scheme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.scheme-card {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.scheme-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-window);
+}
+
+.scheme-card.selected {
+  border: 2px solid var(--accent);
+  padding: 9px;
+  background: color-mix(in srgb, var(--accent-soft) 20%, var(--bg-panel));
+}
+
+.scheme-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.scheme-check {
+  position: absolute;
+  z-index: 1;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--preview-accent) 35%, transparent);
+  border-radius: 50%;
+  background: var(--preview-panel);
+  color: var(--preview-accent);
+}
+
+.scheme-preview {
+  display: flex;
+  gap: 8px;
+  height: 92px;
+  padding: 10px;
+  border-radius: 5px;
+  background: var(--preview-bg);
+}
+
+.preview-sidebar {
+  width: 22px;
+  flex: 0 0 22px;
+  border-radius: 3px;
+  background: var(--preview-accent);
+}
+
+.preview-window {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--preview-accent) 25%, var(--preview-bg));
+  border-radius: 4px;
+  background: var(--preview-panel);
+}
+
+.preview-line {
+  width: 88%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--preview-text);
+}
+
+.preview-line.short {
+  width: 52%;
+  opacity: 0.7;
+}
+
+.preview-block {
+  width: 100%;
+  height: 19px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--preview-soft) 35%, var(--preview-panel));
+}
+
+.scheme-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 1px 10px;
+}
+
+.scheme-name {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.scheme-description {
+  color: var(--text-dim);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.scheme-swatches {
+  display: flex;
+  gap: 5px;
+  margin-top: auto;
+}
+
+.scheme-swatches i {
+  display: block;
+  height: 8px;
+  min-width: 0;
+  flex: 1;
+  border-radius: 2px;
+}
+
+.typography-section {
+  margin-top: 12px;
+}
+
+.appearance-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.appearance-form :deep(.n-form-item) {
+  margin-bottom: 0;
+}
+
+.appearance-form :deep(.n-form-item-label) {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.appearance-hint {
+  margin: 10px 2px 0;
 }
 
 .section-head {
@@ -1297,6 +1598,72 @@ function close() {
 @media (max-width: 900px) {
   .ai-split {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 780px) {
+  .appearance-heading {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .scheme-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .scheme-card {
+    display: grid;
+    grid-template-columns: minmax(110px, 0.75fr) minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .scheme-preview {
+    grid-row: span 2;
+    height: auto;
+    min-height: 94px;
+  }
+
+  .scheme-copy {
+    padding: 4px 0 6px;
+  }
+
+  .scheme-swatches {
+    align-self: end;
+  }
+
+  .scheme-check {
+    top: 15px;
+    left: 15px;
+    right: auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .content {
+    padding: 12px 10px 20px;
+  }
+
+  .pane {
+    padding: 2px 0 10px;
+  }
+
+  .appearance-section {
+    padding: 14px 12px;
+  }
+
+  .theme-segment {
+    width: 100%;
+  }
+
+  .theme-segment button {
+    min-width: 0;
+    flex: 1;
+    padding: 0 5px;
+  }
+
+  .appearance-form {
+    grid-template-columns: 1fr;
+    gap: 0;
   }
 }
 </style>

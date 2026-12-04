@@ -17,6 +17,16 @@ use crate::workspace;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+// Focus refreshes run Git subprocesses and filesystem reads. Keep this blocking
+// work off both the window event loop and the async runtime worker threads.
+async fn run_refresh_query<T: Send + 'static>(
+    query: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(query)
+        .await
+        .map_err(|error| format!("Refresh query task failed: {error}"))?
+}
+
 fn path_buf(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
@@ -50,28 +60,32 @@ pub fn create_workspace(parent_dir: String, name: String) -> Result<String, Stri
 }
 
 #[tauri::command]
-pub fn refresh_project(path: String) -> Result<ProjectRef, String> {
-    workspace::refresh_project(&path_buf(&path)).map_err(String::from)
+pub async fn refresh_project(path: String) -> Result<ProjectRef, String> {
+    run_refresh_query(move || workspace::refresh_project(&path_buf(&path)).map_err(String::from))
+    .await
 }
 
 /// 列出 workspace 根下某相对路径的直接子项（无 git）；`exclude_paths` 用于隐藏已挂载项目目录。
 #[tauri::command]
-pub fn list_workspace_entries(
+pub async fn list_workspace_entries(
     root_path: String,
     rel: Option<String>,
     exclude_paths: Option<Vec<String>>,
 ) -> Result<Vec<FileEntry>, String> {
-    let exclude: HashSet<PathBuf> = exclude_paths
-        .unwrap_or_default()
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
-    workspace::list_workspace_entries(
-        &path_buf(&root_path),
-        rel.as_deref().unwrap_or(""),
-        &exclude,
-    )
-    .map_err(String::from)
+    run_refresh_query(move || {
+        let exclude: HashSet<PathBuf> = exclude_paths
+            .unwrap_or_default()
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        workspace::list_workspace_entries(
+            &path_buf(&root_path),
+            rel.as_deref().unwrap_or(""),
+            &exclude,
+        )
+        .map_err(String::from)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -122,13 +136,16 @@ pub fn prune_worktrees(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn project_summary(path: String) -> Result<ProjectGitSummary, String> {
-    workspace::summarize_git(&path_buf(&path)).map_err(String::from)
+pub async fn project_summary(path: String) -> Result<ProjectGitSummary, String> {
+    run_refresh_query(move || workspace::summarize_git(&path_buf(&path)).map_err(String::from)).await
 }
 
 #[tauri::command]
-pub fn get_changes(path: String, include_ignored: Option<bool>) -> Result<ChangesPayload, String> {
-    git_ops::get_changes(&path_buf(&path), include_ignored.unwrap_or(false)).map_err(String::from)
+pub async fn get_changes(path: String, include_ignored: Option<bool>) -> Result<ChangesPayload, String> {
+    run_refresh_query(move || {
+        git_ops::get_changes(&path_buf(&path), include_ignored.unwrap_or(false)).map_err(String::from)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -141,19 +158,22 @@ pub fn add_to_gitignore(
 }
 
 #[tauri::command]
-pub fn get_diff(
+pub async fn get_diff(
     path: String,
     file: String,
     staged: bool,
     ignore_whitespace: Option<bool>,
 ) -> Result<String, String> {
-    git_ops::get_diff(
-        &path_buf(&path),
-        &file,
-        staged,
-        ignore_whitespace.unwrap_or(false),
-    )
-    .map_err(String::from)
+    run_refresh_query(move || {
+        git_ops::get_diff(
+            &path_buf(&path),
+            &file,
+            staged,
+            ignore_whitespace.unwrap_or(false),
+        )
+        .map_err(String::from)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -185,13 +205,24 @@ pub async fn commit(path: String, message: String, amend: bool) -> Result<String
 }
 
 #[tauri::command]
+pub async fn head_commit_message(path: String, expected_head: String, branch: String) -> Result<String, String> {
+    run_refresh_query(move || git_ops::head_commit_message(&path_buf(&path), &expected_head, &branch).map_err(String::from)).await
+}
+
+#[tauri::command]
+pub async fn reword_head_commit(path: String, expected_head: String, branch: String, message: String) -> Result<String, String> {
+    run_refresh_query(move || git_ops::reword_head_commit(&path_buf(&path), &expected_head, &branch, &message).map_err(String::from)).await
+}
+
+#[tauri::command]
 pub fn recent_commit_messages(path: String, limit: Option<usize>) -> Result<Vec<String>, String> {
     git_ops::recent_commit_messages(&path_buf(&path), limit.unwrap_or(20)).map_err(String::from)
 }
 
 #[tauri::command]
-pub fn list_branches(path: String) -> Result<Vec<BranchInfo>, String> {
-    git_ops::list_branches(&path_buf(&path)).map_err(String::from)
+pub async fn list_branches(path: String) -> Result<Vec<BranchInfo>, String> {
+    run_refresh_query(move || git_ops::list_branches(&path_buf(&path)).map_err(String::from))
+    .await
 }
 
 #[tauri::command]
@@ -433,7 +464,7 @@ pub fn list_reflog(
 }
 
 #[tauri::command]
-pub fn list_commits(
+pub async fn list_commits(
     path: String,
     limit: Option<usize>,
     offset: Option<usize>,
@@ -441,27 +472,33 @@ pub fn list_commits(
     extra_refs: Option<Vec<String>>,
     ensure_hashes: Option<Vec<String>>,
 ) -> Result<Vec<CommitItem>, String> {
-    let extras = extra_refs.unwrap_or_default();
-    let ensure = ensure_hashes.unwrap_or_default();
-    git_ops::list_commits(
-        &path_buf(&path),
-        limit.unwrap_or(50),
-        offset.unwrap_or(0),
-        git_ref.as_deref(),
-        &extras,
-        &ensure,
-    )
-    .map_err(String::from)
+    run_refresh_query(move || {
+        let extras = extra_refs.unwrap_or_default();
+        let ensure = ensure_hashes.unwrap_or_default();
+        git_ops::list_commits(
+            &path_buf(&path),
+            limit.unwrap_or(50),
+            offset.unwrap_or(0),
+            git_ref.as_deref(),
+            &extras,
+            &ensure,
+        )
+        .map_err(String::from)
+    })
+    .await
 }
 
 /// 当前查看分支相对所选对比分支的 tip / ahead / behind / merge-base。
 #[tauri::command]
-pub fn compare_refs(
+pub async fn compare_refs(
     path: String,
     head: String,
     refs: Vec<String>,
 ) -> Result<BranchComparePayload, String> {
-    git_ops::compare_refs(&path_buf(&path), &head, &refs).map_err(String::from)
+    run_refresh_query(move || {
+        git_ops::compare_refs(&path_buf(&path), &head, &refs).map_err(String::from)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -534,18 +571,23 @@ pub fn get_range_file_diff(
 }
 
 #[tauri::command]
-pub fn repo_op_state(path: String) -> Result<RepoOpState, String> {
-    git_ops::repo_op_state(&path_buf(&path)).map_err(String::from)
+pub async fn repo_op_state(path: String) -> Result<RepoOpState, String> {
+    run_refresh_query(move || git_ops::repo_op_state(&path_buf(&path)).map_err(String::from))
+    .await
 }
 
 #[tauri::command]
-pub fn scan_op_conflicts(path: String) -> Result<RebaseConflictScan, String> {
-    git_ops::scan_op_conflicts(&path_buf(&path)).map_err(String::from)
+pub async fn scan_op_conflicts(path: String) -> Result<RebaseConflictScan, String> {
+    run_refresh_query(move || git_ops::scan_op_conflicts(&path_buf(&path)).map_err(String::from))
+    .await
 }
 
 #[tauri::command]
-pub fn read_conflict_stages(path: String, file: String) -> Result<ConflictStages, String> {
-    git_ops::read_conflict_stages(&path_buf(&path), &file).map_err(String::from)
+pub async fn read_conflict_stages(path: String, file: String) -> Result<ConflictStages, String> {
+    run_refresh_query(move || {
+        git_ops::read_conflict_stages(&path_buf(&path), &file).map_err(String::from)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -589,13 +631,19 @@ pub fn list_tree(path: String, rel: Option<String>) -> Result<Vec<TreeNode>, Str
 }
 
 #[tauri::command]
-pub fn read_file(path: String, rel: String) -> Result<WorktreeFileRead, String> {
-    git_ops::read_file(&path_buf(&path), &rel, 512_000).map_err(String::from)
+pub async fn read_file(path: String, rel: String) -> Result<WorktreeFileRead, String> {
+    run_refresh_query(move || {
+        git_ops::read_file(&path_buf(&path), &rel, 512_000).map_err(String::from)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn stat_worktree_file(path: String, rel: String) -> Result<WorktreeFileFingerprint, String> {
-    git_ops::stat_worktree_file(&path_buf(&path), &rel).map_err(String::from)
+pub async fn stat_worktree_file(path: String, rel: String) -> Result<WorktreeFileFingerprint, String> {
+    run_refresh_query(move || {
+        git_ops::stat_worktree_file(&path_buf(&path), &rel).map_err(String::from)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -937,4 +985,24 @@ pub async fn draft_conflict_hunk(
     )
     .await
     .map_err(String::from)
+}
+
+#[cfg(test)]
+mod refresh_query_tests {
+    use super::run_refresh_query;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn refresh_query_runs_off_the_calling_thread() {
+        let caller = std::thread::current().id();
+        let worker = run_refresh_query(|| Ok(std::thread::current().id()))
+            .await
+            .unwrap();
+        assert_ne!(caller, worker);
+    }
+
+    #[tokio::test]
+    async fn refresh_query_preserves_git_errors() {
+        let result = run_refresh_query(|| Err::<(), _>("repository unavailable".to_string())).await;
+        assert_eq!(result, Err("repository unavailable".to_string()));
+    }
 }

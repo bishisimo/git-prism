@@ -12,7 +12,10 @@ const statuses = computed(() => projectStatuses(props.summary));
 </template>
 <style scoped>
 .project-statuses { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; }
-.compact { gap: 5px; font: 10px var(--mono); justify-content: flex-end; }
+.compact { gap: 5px; font: 11px var(--sans); justify-content: flex-end; }
+.compact .changed, .compact .conflict { padding: 1px 5px; border-radius: 3px; font-weight: 600; white-space: nowrap; }
+.compact .changed { background: var(--warn-soft); }
+.compact .conflict { background: var(--danger-soft); }
 .changed { color: var(--status-changed); }
 .outgoing { color: var(--status-outgoing); }
 .incoming { color: var(--status-incoming); }

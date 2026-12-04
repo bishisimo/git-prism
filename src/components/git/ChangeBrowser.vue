@@ -123,7 +123,7 @@ const message = useNotify();
 const dialog = useDialog();
 
 const { width: listWidth, onHandleDown: onListResize } = useDragWidth(320, {
-  min: 200,
+  min: 280,
   max: 720,
 });
 
@@ -189,6 +189,7 @@ async function onQueueNav(delta: number) {
   }
 }
 
+const isMac = /Mac/i.test(navigator.platform);
 const listMode = ref<"directory" | "flat">("directory");
 const showIgnored = ref(false);
 const filterInput = ref<{ focus: () => void; select?: () => void } | null>(null);
@@ -1345,30 +1346,32 @@ defineExpose({ showIgnored, loading });
             ref="filterInput"
             size="small"
             clearable
-            round
-            placeholder="搜索文件…  ⌘F"
+            placeholder="搜索文件…"
+            :input-props="{ 'aria-label': '搜索文件' }"
             :value="session.pathFilter"
             @update:value="store.setChangePathFilter"
             @focus="searchFocused = true"
             @blur="searchFocused = false"
-          />
+          >
+            <template #suffix><kbd v-if="!searchActive" class="search-shortcut">{{ isMac ? "⌘F" : "Ctrl F" }}</kbd></template>
+          </NInput>
           <span v-if="searchActive" class="search-meta">
             {{ matchCount }}/{{ totalFileCount }}
           </span>
         </div>
         <div v-if="workingTreeChrome || sourceKind === 'workingTree' || sourceKind === 'conflict'" class="pane-toolbar">
-          <NButton v-if="!isFocus && sourceKind === 'workingTree'" size="tiny" quaternary :title="focusActionTitle" @click="onFocusActionClick">专注</NButton>
+          <NButton v-if="!isFocus && sourceKind === 'workingTree'" size="small" :title="focusActionTitle" @click="onFocusActionClick">专注</NButton>
           <label v-if="workingTreeChrome" class="ignored-toggle">
             <span>显示已忽略</span>
-            <NSwitch v-model:value="showIgnored" size="small" />
+            <NSwitch v-model:value="showIgnored" size="small" aria-label="显示已忽略" />
           </label>
-          <NRadioGroup v-model:value="listMode" size="small">
+          <NRadioGroup v-model:value="listMode" size="small" class="list-mode" aria-label="文件显示方式">
             <NRadioButton value="directory">目录</NRadioButton>
             <NRadioButton value="flat">扁平</NRadioButton>
           </NRadioGroup>
         </div>
         <div v-else class="pane-toolbar">
-          <NRadioGroup v-model:value="listMode" size="small">
+          <NRadioGroup v-model:value="listMode" size="small" class="list-mode" aria-label="文件显示方式">
             <NRadioButton value="directory">目录</NRadioButton>
             <NRadioButton value="flat">扁平</NRadioButton>
           </NRadioGroup>
@@ -1758,14 +1761,19 @@ defineExpose({ showIgnored, loading });
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 4px 10px;
+  padding: 0 4px 8px;
   flex-shrink: 0;
-  background: var(--bg-panel);
 }
 
 .search-bar :deep(.n-input) {
   flex: 1;
   min-width: 0;
+}
+
+.search-shortcut {
+  font: 11px var(--sans);
+  color: var(--text-dim);
+  white-space: nowrap;
 }
 
 .search-meta {
@@ -1791,14 +1799,22 @@ defineExpose({ showIgnored, loading });
 
 .pane-toolbar {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   padding: 0 4px 10px;
   flex-shrink: 0;
 }
 
+.list-mode {
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .ignored-toggle {
+  min-height: 28px;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 8px;
