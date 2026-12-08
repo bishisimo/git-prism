@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 项目主视图分段导航。
- * 在项目工作视图间切换；⌘/Ctrl+1–4 与方向键均可操作。
+ * 在项目工作视图间切换；⌘/Ctrl+1–5 与方向键均可操作。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted } from "vue";
 import { NIcon } from "naive-ui";
@@ -10,14 +10,16 @@ import {
   GitBranchOutline,
   GitCompareOutline,
   PulseOutline,
+  TerminalOutline,
   TimeOutline,
 } from "@vicons/ionicons5";
 import { useAppStore } from "../../stores/app";
+import { initTasks, runningCount } from "../../stores/tasks";
 import type { MainView } from "../../types";
 
 type ProjectTab = Extract<
   MainView,
-  "changes" | "branches" | "files" | "reflog"
+  "changes" | "branches" | "files" | "commands" | "reflog"
 >;
 
 const TABS: {
@@ -29,7 +31,8 @@ const TABS: {
   { id: "changes", label: "变更", shortcut: "1", icon: GitCompareOutline },
   { id: "branches", label: "分支", shortcut: "2", icon: GitBranchOutline },
   { id: "files", label: "文件", shortcut: "3", icon: FolderOpenOutline },
-  { id: "reflog", label: "引用日志", shortcut: "4", icon: TimeOutline },
+  { id: "commands", label: "命令", shortcut: "4", icon: TerminalOutline },
+  { id: "reflog", label: "引用日志", shortcut: "5", icon: TimeOutline },
 ];
 
 const store = useAppStore();
@@ -52,6 +55,12 @@ const changeBadge = computed(() => {
   if (n > 0) return { text: n > 99 ? "99+" : String(n), tone: "warn" as const };
   if (s.dirty) return { text: "•", tone: "warn" as const };
   return null;
+});
+
+const commandBadge = computed(() => {
+  const path = store.activeProject?.path;
+  const n = path ? runningCount(path) : 0;
+  return n > 0 ? String(n) : null;
 });
 
 function setBtnRef(el: unknown, i: number) {
@@ -84,6 +93,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
 }
 
 onMounted(() => {
+  void initTasks();
   window.addEventListener("keydown", onGlobalKeydown);
 });
 
@@ -117,6 +127,11 @@ onBeforeUnmount(() => {
           class="badge"
           :class="changeBadge.tone"
         >{{ changeBadge.text }}</span>
+        <span
+          v-if="tab.id === 'commands' && commandBadge"
+          class="badge running"
+          :title="`${commandBadge} 个命令运行中`"
+        >{{ commandBadge }}</span>
       </button>
     </div>
   </nav>
@@ -224,6 +239,10 @@ onBeforeUnmount(() => {
 
 .badge.danger {
   color: var(--danger);
+}
+
+.badge.running {
+  color: var(--info);
 }
 
 @media (max-width: 1180px) {

@@ -1395,6 +1395,7 @@ name = "git-prism"
 version = "0.1.0"
 dependencies = [
  "dirs",
+ "libc",
  "notify",
  "reqwest 0.12.28",
  "serde",

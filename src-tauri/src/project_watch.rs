@@ -1,19 +1,22 @@
 //! Native filesystem invalidation. Git remains the source of truth; callbacks never run Git.
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::{collections::HashSet, path::{Path, PathBuf}, sync::{Arc, Mutex, mpsc}, thread, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::{Arc, Mutex, mpsc}, thread, time::{Duration, Instant}};
 use tauri::Emitter;
 
 #[derive(Default)]
-pub struct ProjectWatch(pub Mutex<Option<Subscription>>);
+pub struct ProjectWatch(pub Arc<Mutex<HashMap<String, Subscription>>>);
 
 pub struct Subscription {
     _watcher: RecommendedWatcher,
-    stop: mpsc::Sender<()>,
+    stop: mpsc::SyncSender<()>,
+    disposed: Arc<std::sync::atomic::AtomicBool>,
+    failed: Arc<std::sync::atomic::AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
 }
 impl Drop for Subscription {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        self.disposed.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.stop.try_send(());
         if let Some(worker) = self.worker.take() { let _ = worker.join(); }
     }
 }
@@ -50,33 +53,44 @@ impl Subscription {
             }
             roots.push(Root { project, worktree, metadata });
         }
+        let (stop, rx) = mpsc::sync_channel(1);
+        let wake = stop.clone();
+        let disposed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_disposed = disposed.clone();
         let pending = Arc::new(Mutex::new(HashSet::<String>::new()));
+        let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let callback_failed = failed.clone();
         let callback_pending = pending.clone();
         let callback_roots = roots.clone();
         let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
+            if result.is_err() { callback_failed.store(true, std::sync::atomic::Ordering::Relaxed); }
             let mut dirty = callback_pending.lock().unwrap();
             for root in &callback_roots {
                 if result.as_ref().map_or(true, |event| affected(root, event)) { dirty.insert(root.project.clone()); }
             }
+            if !dirty.is_empty() { let _ = wake.try_send(()); }
         }).map_err(|e| e.to_string())?;
         let mut watched = HashSet::new();
         for root in &roots {
             for path in std::iter::once(&root.worktree).chain(root.metadata.iter()) {
+                if path != &root.worktree && path.starts_with(&root.worktree) { continue; }
                 if watched.insert(path.clone()) {
                     watcher.watch(path, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
                 }
             }
         }
-        let (stop, rx) = mpsc::channel();
         let worker = thread::spawn(move || {
             let mut batch = HashSet::new();
             let mut first = Instant::now();
             let mut last = Instant::now();
             loop {
-                match rx.recv_timeout(Duration::from_millis(100)) {
-                    Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                }
+                let received = if batch.is_empty() {
+                    rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+                } else {
+                    let deadline = std::cmp::min(last + Duration::from_millis(350), first + Duration::from_secs(2));
+                    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                };
+                if worker_disposed.load(std::sync::atomic::Ordering::Relaxed) || matches!(received, Err(mpsc::RecvTimeoutError::Disconnected)) { break; }
                 let changes: Vec<_> = pending.lock().unwrap().drain().collect();
                 if !changes.is_empty() {
                     if batch.is_empty() { first = Instant::now(); }
@@ -89,22 +103,28 @@ impl Subscription {
                 }
             }
         });
-        Ok(Self { _watcher: watcher, stop, worker: Some(worker) })
+        Ok(Self { _watcher: watcher, stop, disposed, failed, worker: Some(worker) })
     }
 }
 
 #[tauri::command]
-pub async fn watch_projects(app: tauri::AppHandle, state: tauri::State<'_, ProjectWatch>, paths: Vec<String>) -> Result<(), String> {
-    // Release obsolete subscriptions even when the new workspace cannot be watched.
-    *state.0.lock().map_err(|e| e.to_string())? = None;
-    // Build outside the UI thread.
-    let next = tauri::async_runtime::spawn_blocking(move || {
-        if paths.is_empty() { Ok(None) } else {
-            Subscription::start(paths, move |paths| { let _ = app.emit("project-files-changed", paths); }).map(Some)
+pub async fn watch_projects(app: tauri::AppHandle, state: tauri::State<'_, ProjectWatch>, paths: Vec<String>) -> Result<Vec<String>, String> {
+    let subscriptions = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut subscriptions = subscriptions.lock().map_err(|e| e.to_string())?;
+        let wanted: HashSet<_> = paths.into_iter().collect();
+        subscriptions.retain(|path, subscription| wanted.contains(path) && !subscription.failed.load(std::sync::atomic::Ordering::Relaxed));
+        let mut failed = Vec::new();
+        for path in wanted {
+            if subscriptions.contains_key(&path) { continue; }
+            let handle = app.clone();
+            match Subscription::start(vec![path.clone()], move |paths| { let _ = handle.emit("project-files-changed", paths); }) {
+                Ok(subscription) => { subscriptions.insert(path, subscription); }
+                Err(error) => { eprintln!("Cannot watch {path}: {error}"); failed.push(path); }
+            }
         }
-    }).await.map_err(|e| e.to_string())??;
-    *state.0.lock().map_err(|e| e.to_string())? = next;
-    Ok(())
+        Ok(failed)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

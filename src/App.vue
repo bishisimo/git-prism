@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useProjectStatusWatch } from "./composables/useProjectStatusWatch";
 import { computed, onMounted } from "vue";
 import {
   NConfigProvider,
@@ -15,6 +16,7 @@ import AppShell from "./components/shell/AppShell.vue";
 import SettingsPage from "./components/shell/SettingsPage.vue";
 
 const store = useAppStore();
+useProjectStatusWatch();
 
 const naiveTheme = computed(() => (isDarkTheme.value ? darkTheme : null));
 const themeOverrides = computed(() =>

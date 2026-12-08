@@ -54,6 +54,10 @@ pub struct WorktreeInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectGitSummary {
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub checked_at: Option<u64>,
     pub dirty: bool,
     pub staged_count: u32,
     pub unstaged_count: u32,
@@ -78,6 +82,8 @@ fn default_op_none() -> String {
 impl Default for ProjectGitSummary {
     fn default() -> Self {
         Self {
+            error: None,
+            checked_at: None,
             dirty: false,
             staged_count: 0,
             unstaged_count: 0,
@@ -764,4 +770,67 @@ pub struct BlueprintInstantiateResult {
     pub workspace_root: String,
     pub created: Vec<ProjectRef>,
     pub errors: Vec<BlueprintInstantiateError>,
+}
+
+/// 项目自定义命令（repo 级配置，按 `repo_key` 共享给所有 worktree）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCommand {
+    pub id: String,
+    pub name: String,
+    /// 交给用户 shell 执行的脚本，可多行。
+    pub command: String,
+    /// 相对 worktree 根目录的工作目录；空表示根目录。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// 执行前是否二次确认。
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// 一次命令运行的状态快照。`status`：running / success / failed / stopped。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRunInfo {
+    pub run_id: String,
+    pub project_path: String,
+    pub command_id: String,
+    pub command_name: String,
+    pub command: String,
+    pub cwd: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// 毫秒时间戳。
+    pub started_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
+}
+
+/// 一行日志；`stream`：out / err / sys。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskLogLine {
+    pub seq: u64,
+    pub stream: &'static str,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskLogChunk {
+    pub run: TaskRunInfo,
+    pub lines: Vec<TaskLogLine>,
+    /// 缓冲区内最早一行的序号；大于 1 表示更早的日志已被丢弃。
+    pub first_seq: u64,
+}
+
+/// `task-output` 事件载荷。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskOutputEvent {
+    pub run_id: String,
+    pub lines: Vec<TaskLogLine>,
 }

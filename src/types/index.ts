@@ -1,4 +1,6 @@
 export interface ProjectGitSummary {
+  error?: string | null;
+  checkedAt?: number | null;
   dirty: boolean;
   stagedCount: number;
   unstagedCount: number;
@@ -576,6 +578,7 @@ export type MainView =
   | "changes"
   | "branches"
   | "files"
+  | "commands"
   | "reflog"
   | "overview"
   | "file-preview"
@@ -643,4 +646,47 @@ export interface BlueprintInstantiateResult {
   workspaceRoot: string;
   created: ProjectRef[];
   errors: { folderName: string; message: string }[];
+}
+
+/** 项目自定义命令（repo 级配置，同仓库所有 worktree 共享）。 */
+export interface ProjectCommand {
+  id: string;
+  name: string;
+  command: string;
+  /** 相对 worktree 根目录；缺省为根目录。 */
+  cwd?: string | null;
+  confirm: boolean;
+}
+
+export type TaskStatus = "running" | "success" | "failed" | "stopped";
+
+export interface TaskRunInfo {
+  runId: string;
+  projectPath: string;
+  commandId: string;
+  commandName: string;
+  command: string;
+  cwd: string;
+  status: TaskStatus;
+  exitCode?: number;
+  error?: string;
+  startedAt: number;
+  finishedAt?: number;
+}
+
+export interface TaskLogLine {
+  seq: number;
+  stream: "out" | "err" | "sys";
+  text: string;
+}
+
+export interface TaskLogChunk {
+  run: TaskRunInfo;
+  lines: TaskLogLine[];
+  firstSeq: number;
+}
+
+export interface TaskOutputEvent {
+  runId: string;
+  lines: TaskLogLine[];
 }

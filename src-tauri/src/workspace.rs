@@ -100,7 +100,7 @@ fn collect_git_projects(
 fn build_project(path: &Path, name: &str) -> AppResult<ProjectRef> {
     let branch = current_branch(path);
     let repo_key = git_common_dir(path).unwrap_or_else(|| path.to_string_lossy().to_string());
-    let summary = summarize_git(path).unwrap_or_default();
+    let summary = summarize_git(path).unwrap_or_else(|error| ProjectGitSummary { error: Some(error.to_string()), ..Default::default() });
     let identity = crate::git_ops::resolve_remote_identity(path)
         .ok()
         .flatten();
@@ -119,7 +119,7 @@ fn build_project(path: &Path, name: &str) -> AppResult<ProjectRef> {
 }
 
 pub fn summarize_git(path: &Path) -> AppResult<ProjectGitSummary> {
-    let porcelain = run_git(path, &["--no-optional-locks", "status", "--porcelain=v1", "-b"])?;
+    let porcelain = crate::git_cli::run_git_timeout(path, &["--no-optional-locks", "status", "--porcelain=v1", "-b"], &[0], 15)?;
     let mut summary = ProjectGitSummary::default();
     let mut staged = 0u32;
     let mut unstaged = 0u32;
@@ -148,6 +148,7 @@ pub fn summarize_git(path: &Path) -> AppResult<ProjectGitSummary> {
     summary.unstaged_count = unstaged;
     // In-progress ops count as dirty so the sidebar stays noticeable.
     summary.dirty = staged > 0 || unstaged > 0 || summary.conflicted || summary.op != "none";
+    summary.checked_at = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64);
     Ok(summary)
 }
 

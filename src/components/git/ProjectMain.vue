@@ -6,6 +6,7 @@ import ProjectOverviewView from "./ProjectOverviewView.vue";
 import ChangesView from "./ChangesView.vue";
 import BranchesView from "./BranchesView.vue";
 import FilesView from "./FilesView.vue";
+import CommandsView from "./CommandsView.vue";
 import ReflogView from "./ReflogView.vue";
 import OverviewView from "./OverviewView.vue";
 import FilePreviewView from "./FilePreviewView.vue";
@@ -19,6 +20,7 @@ const projectViews = new Set<MainView>([
   "changes",
   "branches",
   "files",
+  "commands",
   "reflog",
 ]);
 
@@ -27,6 +29,7 @@ const VIEW_COMPONENTS: Record<string, Component> = {
   changes: ChangesView,
   branches: BranchesView,
   files: FilesView,
+  commands: CommandsView,
   reflog: ReflogView,
 };
 

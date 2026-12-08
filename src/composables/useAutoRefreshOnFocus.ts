@@ -13,6 +13,7 @@ export function useAutoRefreshOnFocus(
   let unlisten: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inflight = false;
+  let disposed = false;
 
   function isEnabled() {
     if (!opts?.enabled) return true;
@@ -22,7 +23,7 @@ export function useAutoRefreshOnFocus(
   }
 
   async function run() {
-    if (!isEnabled() || inflight) return;
+    if (disposed || !isEnabled() || inflight) return;
     inflight = true;
     try {
       await refresh();
@@ -46,9 +47,11 @@ export function useAutoRefreshOnFocus(
         if (focused) schedule();
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) fn();
+        else unlisten = fn;
       })
       .catch(() => {
+        if (disposed) return;
         // 非 Tauri 环境：用 visibility 兜底
         const onVis = () => {
           if (document.visibilityState === "visible") schedule();
@@ -59,6 +62,7 @@ export function useAutoRefreshOnFocus(
   });
 
   onUnmounted(() => {
+    disposed = true;
     if (timer) clearTimeout(timer);
     unlisten?.();
   });

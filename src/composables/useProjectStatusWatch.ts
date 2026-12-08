@@ -13,7 +13,8 @@ export function useProjectStatusWatch() {
   let stopWatch: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let registration = Promise.resolve();
-  let watchFailed = false;
+  let registered = new Set<string>();
+  let listenerFailed = false;
   const paths = () => store.activeWorkspace?.projects.map(p => p.path) ?? [];
 
   async function flush() {
@@ -37,11 +38,11 @@ export function useProjectStatusWatch() {
     registration = registration.then(async () => {
       if (disposed) return;
       try {
-        await invoke('watch_projects', { paths: next });
-        watchFailed = false;
-        enqueue(next); // Close the gap between initial read and listener setup.
+        const failed = await invoke<string[]>('watch_projects', { paths: next });
+        if (failed?.length) console.warn("Projects without filesystem watch", failed);
+        if (next.some(path => !registered.has(path))) enqueue(next);
+        registered = new Set(next);
       } catch (error) {
-        watchFailed = true;
         console.warn('Project filesystem watch unavailable; using reconciliation', error);
       }
     });
@@ -50,28 +51,35 @@ export function useProjectStatusWatch() {
     if (disposed) return;
     if (document.visibilityState === 'visible') {
       enqueue(paths());
-      if (watchFailed) register(paths());
+      if (listenerFailed) await subscribe();
+      register(paths()); // Incremental backend health check also rebuilds failed watchers.
     }
-    timer = setTimeout(reconcile, 60_000);
+    if (!disposed) timer = setTimeout(reconcile, 60_000);
   }
   function visible() {
     if (document.visibilityState === 'visible') enqueue(paths());
   }
-  onMounted(async () => {
+  async function subscribe() {
     try {
-      unlisten = await listen<string[]>('project-files-changed', event => enqueue(event.payload));
-      if (disposed) { unlisten(); return; }
+      const off = await listen<string[]>('project-files-changed', event => { store.invalidateProjectFiles(event.payload); enqueue(event.payload); });
+      if (disposed) { off(); return; }
+      unlisten?.();
+      unlisten = off;
+      listenerFailed = false;
     } catch (error) {
-      watchFailed = true;
+      listenerFailed = true;
       console.warn('Project watch event listener unavailable', error);
     }
+  }
+  onMounted(async () => {
+    await subscribe();
     if (disposed) return;
     stopWatch = watch(() => JSON.stringify(paths()), () => {
       pending.clear();
       register(paths());
     }, { immediate: true });
     document.addEventListener('visibilitychange', visible);
-    timer = setTimeout(reconcile, 60_000);
+    if (!disposed) timer = setTimeout(reconcile, 60_000);
   });
   onUnmounted(() => {
     disposed = true;

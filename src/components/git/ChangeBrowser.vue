@@ -1238,6 +1238,22 @@ watch(
   () => resetInlineEdit(),
 );
 
+let externalRefreshing = false;
+let externalRefreshPending = false;
+watch(() => store.projectFileRevisions[store.activeProject?.path ?? ""], async () => {
+  if (sourceKind.value !== "workingTree" && sourceKind.value !== "conflict") return;
+  externalRefreshPending = true;
+  if (externalRefreshing) return;
+  externalRefreshing = true;
+  try {
+    while (externalRefreshPending) {
+      externalRefreshPending = false;
+      if (inlineEditing.value) await checkInlineEditFreshness();
+      else emit("refreshed");
+    }
+  } finally { externalRefreshing = false; }
+});
+
 useAutoRefreshOnFocus(checkInlineEditFreshness, {
   enabled: () => inlineEditing.value,
 });

@@ -9,9 +9,11 @@ mod models;
 mod settings;
 mod workspace;
 mod project_watch;
+mod project_commands;
+mod task_runner;
 
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 /// macOS 上 ⌘C/⌘V/⌘X/⌘A 由 Edit 菜单接收。
 /// Copy 交给前端，把输入框或页面上的当前选区写入剪贴板。
@@ -71,6 +73,7 @@ fn install_app_menu(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
 pub fn run() {
     tauri::Builder::default()
         .manage(project_watch::ProjectWatch::default())
+        .manage(task_runner::TaskRunner::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -184,7 +187,19 @@ pub fn run() {
             commands::explain_conflict,
             commands::suggest_conflict_hunk,
             commands::draft_conflict_hunk,
+            project_commands::list_project_commands,
+            project_commands::save_project_commands,
+            task_runner::run_project_command,
+            task_runner::stop_task,
+            task_runner::get_task_log,
+            task_runner::list_tasks,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running git-prism");
+        .build(tauri::generate_context!())
+        .expect("error while building git-prism")
+        .run(|app, event| {
+            // 退出时终止仍在运行的项目命令，避免留下孤儿进程。
+            if let tauri::RunEvent::Exit = event {
+                app.state::<task_runner::TaskRunner>().kill_all();
+            }
+        });
 }

@@ -21,12 +21,15 @@ import type {
   GitConfigSnapshot,
   GrepPayload,
   ProjectGitSummary,
+  ProjectCommand,
   ProjectRef,
   PushOptions,
   RangeFilesPayload,
   RebaseConflictScan,
   RebaseResult,
   ReflogEntry,
+  TaskLogChunk,
+  TaskRunInfo,
   RemoteIdentity,
   RemoteInfo,
   RepoOpState,
@@ -457,6 +460,22 @@ export const api = {
     invoke<Blueprint>("upsert_blueprint", { blueprint }),
 
   deleteBlueprint: (id: string) => invoke<void>("delete_blueprint", { id }),
+
+  listProjectCommands: (repoKey: string) =>
+    invoke<ProjectCommand[]>("list_project_commands", { repoKey }),
+
+  saveProjectCommands: (repoKey: string, commands: ProjectCommand[]) =>
+    invoke<ProjectCommand[]>("save_project_commands", { repoKey, commands }),
+
+  runProjectCommand: (repoKey: string, projectPath: string, commandId: string) =>
+    invoke<TaskRunInfo>("run_project_command", { repoKey, projectPath, commandId }),
+
+  stopTask: (runId: string) => invoke<void>("stop_task", { runId }),
+
+  getTaskLog: (runId: string, sinceSeq?: number) =>
+    invoke<TaskLogChunk>("get_task_log", { runId, sinceSeq: sinceSeq ?? null }),
+
+  listTasks: () => invoke<TaskRunInfo[]>("list_tasks"),
 
   saveWorkspaceBlueprint: (name: string, projects: BlueprintProjectInput[]) =>
     invoke<Blueprint>("save_workspace_blueprint", { name, projects }),

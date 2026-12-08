@@ -20,5 +20,6 @@ const statuses = computed(() => projectStatuses(props.summary));
 .outgoing { color: var(--status-outgoing); }
 .incoming { color: var(--status-incoming); }
 .conflict { color: var(--danger); }
+.unknown { color: var(--warn); }
 .clean { color: var(--ok); }
 </style>

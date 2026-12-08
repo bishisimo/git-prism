@@ -256,16 +256,6 @@ const showCommitter = computed(() => {
       </div>
     </section>
 
-    <section v-if="fileTree.length" class="card">
-      <header class="card-head">
-        变更文件
-        <span class="card-head-meta">{{ extracted.files.length }} 个文件 · 新增 / 删除</span>
-      </header>
-      <div class="file-tree-body">
-        <CommitFileStatsTree :key="detail.commit ?? text" :nodes="fileTree" />
-      </div>
-    </section>
-
     <!-- Merge -->
     <section v-if="detail.merge.length" class="card">
       <header class="card-head">Merge</header>
@@ -316,6 +306,16 @@ const showCommitter = computed(() => {
         >
           {{ line || "\u00a0" }}
         </p>
+      </div>
+    </section>
+
+    <section v-if="fileTree.length" class="card">
+      <header class="card-head">
+        变更文件
+        <span class="card-head-meta">{{ extracted.files.length }} 个文件 · 新增 / 删除</span>
+      </header>
+      <div class="file-tree-body">
+        <CommitFileStatsTree :key="detail.commit ?? text" :nodes="fileTree" />
       </div>
     </section>
 

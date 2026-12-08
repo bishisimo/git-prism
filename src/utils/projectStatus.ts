@@ -5,6 +5,7 @@ export function hasUncommittedChanges(s: ProjectGitSummary): boolean {
 }
 
 export function projectStatuses(s: ProjectGitSummary) {
+  if (s.error) return [{ tone: 'unknown', label: `状态读取失败：${s.error}`, short: '状态过期' }];
   const items: { tone: string; label: string; short: string }[] = [];
   if (s.conflicted) items.push({ tone: 'conflict', label: '有冲突', short: '冲突' });
   else if (s.op && s.op !== 'none') items.push({ tone: 'changed', label: ({ rebase: '变基中', merge: '合并中', 'cherry-pick': '摘取中' } as Record<string, string>)[s.op] ?? s.op, short: '…' });

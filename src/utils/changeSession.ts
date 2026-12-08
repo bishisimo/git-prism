@@ -135,6 +135,8 @@ export function conflictSessionFiles(
   return [...live, ...kept];
 }
 
+const workingTreeRequests = new WeakMap<AppStore, number>();
+
 /** 加载工作区（或冲突态）到 ChangeSession。 */
 export async function loadWorkingTreeSession(
   store: AppStore,
@@ -143,6 +145,9 @@ export async function loadWorkingTreeSession(
   const project = store.activeProject;
   if (!project) return;
 
+  const request = (workingTreeRequests.get(store) ?? 0) + 1;
+  workingTreeRequests.set(store, request);
+  const previousSession = store.changeSession;
   const includeIgnored = opts?.includeIgnored ?? false;
   const prevIgnore = store.changeSession?.ignoreWhitespace ?? false;
   const [payload, op] = await Promise.all([
@@ -150,6 +155,7 @@ export async function loadWorkingTreeSession(
     api.repoOpState(project.path),
   ]);
 
+  if (workingTreeRequests.get(store) !== request || store.activeProject?.path !== project.path || store.changeSession !== previousSession) return;
   const allFiles = mapWorkingFiles(payload.files, payload.ignored ?? []);
   const conflictCount = allFiles.filter((f) => f.conflicted).length;
 

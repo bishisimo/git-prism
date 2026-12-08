@@ -3,6 +3,9 @@ import { hasUncommittedChanges, projectStatuses } from './projectStatus';
 import type { ProjectGitSummary } from '../types';
 const clean: ProjectGitSummary = { dirty: false, stagedCount: 0, unstagedCount: 0, conflicted: false, ahead: 0, behind: 0, op: 'none', upstream: null, remoteShort: null };
 describe('project submission status', () => {
+  it('never labels a failed read as clean', () => {
+    expect(projectStatuses({ ...clean, error: 'permission denied' }).map(s => s.tone)).toEqual(['unknown']);
+  });
   it('distinguishes staged, unstaged and dirty changes from clean projects', () => {
     for (const patch of [{ stagedCount: 2 }, { unstagedCount: 3 }, { dirty: true }, { conflicted: true }]) {
       const summary = { ...clean, ...patch };

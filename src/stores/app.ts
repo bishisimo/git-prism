@@ -1,3 +1,4 @@
+import { createRefreshScheduler } from "../utils/refreshScheduler";
 import { defineStore, acceptHMRUpdate } from "pinia";
 import { computed, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -119,6 +120,10 @@ export const useAppStore = defineStore("app", () => {
    * BranchesView 等订阅方据此重读分支列表，避免仍展示旧快照。
    */
   const refsRevision = ref(0);
+  const projectFileRevisions = ref<Record<string, number>>({});
+  function invalidateProjectFiles(paths: string[]) {
+    for (const path of paths) projectFileRevisions.value[path] = (projectFileRevisions.value[path] ?? 0) + 1;
+  }
 
   /** 工作区「获取全部」的进度。成功后清空；有失败时保留到用户关闭或再次获取。 */
   const workspaceFetch = ref<{
@@ -287,7 +292,7 @@ export const useAppStore = defineStore("app", () => {
     ws.previewContent = null;
     // 项目间保留当前工作视图；非项目页面进入项目时默认打开变更。
     if (switched) {
-      if (!["changes", "branches", "files", "reflog"].includes(ws.mainView)) {
+      if (!["changes", "branches", "files", "commands", "reflog"].includes(ws.mainView)) {
         ws.mainView = "changes";
       }
       closeChangeSession();
@@ -497,17 +502,25 @@ export const useAppStore = defineStore("app", () => {
     }
   }
 
-  /** 按路径刷新该仓库在列表中的摘要。 */
+  const scheduleProjectRefresh = createRefreshScheduler(api.refreshProject);
+
+  /** All refresh sources share request ordering and bounded concurrency. */
   async function refreshProject(path: string) {
     const ws = activeWorkspace.value;
-    if (!ws) return;
-    const project = ws.projects.find((p) => p.path === path);
-    if (!project) return;
-    const updated = await api.refreshProject(path);
-    const idx = ws.projects.findIndex((p) => p.id === project.id);
-    if (idx >= 0) {
-      ws.projects[idx] = { ...updated, id: project.id };
-    }
+    const project = ws?.projects.find(p => p.path === path);
+    if (!ws || !project) return;
+    await scheduleProjectRefresh(path, updated => {
+      const current = ws.projects.find(p => p.id === project.id && p.path === path);
+      if (!current) return;
+      if (updated.summary.error) {
+        current.summary = { ...current.summary, error: updated.summary.error };
+      } else {
+        Object.assign(current, updated, { id: current.id });
+      }
+    }, error => {
+      const current = ws.projects.find(p => p.id === project.id && p.path === path);
+      if (current) current.summary = { ...current.summary, error: String(error) };
+    });
   }
 
   async function refreshActiveProject() {
@@ -529,46 +542,16 @@ export const useAppStore = defineStore("app", () => {
     ws.workspaceFiles = await api.listWorkspaceEntries(ws.rootPath, null, excludePaths);
   }
 
-  /** 后台只更新 Git 摘要，不重扫目录或替换项目身份。 */
   async function refreshProjectSummaries(paths?: string[]) {
-    const ws = activeWorkspace.value;
-    if (!ws) return;
-    // 顺序读取避免大型工作区同时启动大量 git 进程。
-    for (const project of [...ws.projects]) {
-      if (paths && !paths.includes(project.path)) continue;
-      if (activeWorkspace.value !== ws) return;
-      try {
-        const previousSummary = project.summary;
-        const summary = await api.projectSummary(project.path);
-        // 操作刷新或移除项目后，不让较旧的后台请求覆盖新数据。
-        if (ws.projects.includes(project) && project.summary === previousSummary) {
-          project.summary = summary;
-        }
-      } catch {
-        // 暂时无法读取时保留最后状态，下一轮重试，不能伪装成干净。
-      }
-    }
+    const projects = activeWorkspace.value?.projects ?? [];
+    await Promise.all(projects.filter(p => !paths || paths.includes(p.path)).map(p => refreshProject(p.path)));
   }
 
   async function refreshAllProjects() {
     const ws = activeWorkspace.value;
-    if (!ws) return;
-    const next = await Promise.all(
-      ws.projects.map(async (p) => {
-        try {
-          const updated = await api.refreshProject(p.path);
-          return { ...updated, id: p.id };
-        } catch {
-          return p;
-        }
-      }),
-    );
-    ws.projects = next;
-    try {
-      await refreshWorkspaceFiles();
-    } catch {
-      // 文件列表失败不阻断项目摘要刷新
-    }
+    await refreshProjectSummaries();
+    if (activeWorkspace.value !== ws) return;
+    try { await refreshWorkspaceFiles(); } catch { /* Independent of Git status. */ }
   }
 
   /**
@@ -1243,6 +1226,8 @@ export const useAppStore = defineStore("app", () => {
     refreshAllProjects,
     refreshProjectSummaries,
     refreshWorkspaceFiles,
+    projectFileRevisions,
+    invalidateProjectFiles,
     refsRevision,
     bumpRefsRevision,
     workspaceFetch,

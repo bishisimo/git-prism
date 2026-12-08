@@ -54,6 +54,28 @@ export async function mockDesktop(page: Page) {
           case 'list_remotes': return [{name:'origin',fetchUrl:'https://example.test/repo.git',pushUrl:null}];
           case 'list_worktrees': return [];
           case 'list_file_history': return [];
+          case 'list_tasks': return [];
+          case 'list_project_commands': return ((window as any).__projectCommands ??= {})[args.repoKey] ?? [];
+          case 'save_project_commands': {
+            const saved = args.commands.map((c: any, i: number) => ({ ...c, id: c.id || 'cmd-'+(i+1) }));
+            ((window as any).__projectCommands ??= {})[args.repoKey] = saved;
+            return saved;
+          }
+          case 'run_project_command': {
+            const cmd = (window as any).__projectCommands[args.repoKey].find((c: any) => c.id === args.commandId);
+            const run = { runId: 'run-'+args.commandId, projectPath: args.projectPath, commandId: cmd.id, commandName: cmd.name, command: cmd.command, cwd: args.projectPath, status: 'success', exitCode: 0, startedAt: 1000, finishedAt: 3500 };
+            (window as any).__taskRuns = { ...(window as any).__taskRuns, [run.runId]: run };
+            return run;
+          }
+          case 'get_task_log': {
+            const run = (window as any).__taskRuns[args.runId];
+            return { run, firstSeq: 1, lines: [
+              { seq: 1, stream: 'sys', text: '$ '+run.command },
+              { seq: 2, stream: 'out', text: '\u001b[1;32m✔\u001b[0m deploying… \u001b[38;5;214mstep 2/3\u001b[0m' },
+              { seq: 3, stream: 'err', text: 'warning: cache miss' },
+              { seq: 4, stream: 'sys', text: '完成：退出码 0，耗时 2.5s' },
+            ].filter(l => l.seq > (args.sinceSeq ?? 0)) };
+          }
           default: throw new Error('Missing IPC fixture: '+cmd);
         }
       },

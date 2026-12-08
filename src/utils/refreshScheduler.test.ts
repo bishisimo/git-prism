@@ -1,0 +1,40 @@
+import { it, expect } from 'vitest';
+import { createRefreshScheduler } from './refreshScheduler';
+const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+it('discards old results and merges invalidations into one follow-up', async () => {
+  const reads: ((value: number) => void)[] = [];
+  const applied: number[] = [];
+  const schedule = createRefreshScheduler(() => new Promise<number>(resolve => reads.push(resolve)));
+  const first = schedule('repo', value => applied.push(value), () => {});
+  await tick();
+  const second = schedule('repo', value => applied.push(value), () => {});
+  const third = schedule('repo', value => applied.push(value), () => {});
+  reads[0](1);
+  await tick();
+  expect(applied).toEqual([]);
+  expect(reads).toHaveLength(2);
+  reads[1](2);
+  await Promise.all([first, second, third]);
+  expect(applied).toEqual([2]);
+});
+it('bounds concurrency and continues after a failed repository', async () => {
+  const finish: (() => void)[] = [];
+  let active = 0, max = 0;
+  const failures: unknown[] = [];
+  const schedule = createRefreshScheduler(async (key: string) => {
+    active++; max = Math.max(active, max);
+    await new Promise<void>(resolve => finish.push(resolve));
+    active--;
+    if (key === 'bad') throw new Error('unavailable');
+    return key;
+  }, 2);
+  const tasks = ['bad', 'b', 'c'].map(key => schedule(key, () => {}, e => failures.push(e)));
+  await tick();
+  expect(finish).toHaveLength(2);
+  finish[0](); finish[1]();
+  await tick();
+  finish[2]();
+  await Promise.all(tasks);
+  expect(max).toBe(2);
+  expect(failures).toHaveLength(1);
+});

@@ -32,10 +32,10 @@ test('external changes update an unselected project without focus or navigation'
   await page.waitForTimeout(200);
   await page.evaluate(() => { (window as any).__calls.length = 0; (window as any).__externalDirty = true; (window as any).__emitProjectChange(); });
   await expect(row.getByText('待提交 1', { exact: true })).toBeVisible({ timeout: 10000 });
-  expect(await page.evaluate(() => (window as any).__calls.filter((c: any) => c.cmd === 'project_summary').map((c: any) => c.args.path))).toEqual(['/work/dev/api-service']);
+  expect(await page.evaluate(() => (window as any).__calls.filter((c: any) => c.cmd === 'refresh_project').map((c: any) => c.args.path))).toEqual(['/work/dev/api-service']);
   await page.evaluate(() => { (window as any).__externalDirty = false; (window as any).__emitProjectChange(); });
   await expect(row.getByText('干净', { exact: true })).toBeVisible({ timeout: 10000 });
   await page.evaluate(() => { (window as any).__calls.length = 0; });
   await page.waitForTimeout(3500);
-  expect(await page.evaluate(() => (window as any).__calls.filter((c: any) => c.cmd === 'project_summary'))).toEqual([]);
+  expect(await page.evaluate(() => (window as any).__calls.filter((c: any) => c.cmd === 'refresh_project'))).toEqual([]);
 });
