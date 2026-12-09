@@ -28,6 +28,7 @@ import type {
   RebaseConflictScan,
   RebaseResult,
   ReflogEntry,
+  CommitStatsPayload,
   TaskLogChunk,
   TaskRunInfo,
   RemoteIdentity,
@@ -243,6 +244,18 @@ export const api = {
       path,
       limit: limit ?? 100,
       gitRef: gitRef ?? null,
+    }),
+
+  /** days 为空表示全部历史；excludeGenerated 排除锁文件等生成文件。 */
+  commitStats: (
+    path: string,
+    opts: { days: number | null; excludeGenerated: boolean; gitRef?: string | null },
+  ) =>
+    invoke<CommitStatsPayload>("commit_stats", {
+      path,
+      days: opts.days,
+      gitRef: opts.gitRef ?? null,
+      excludeGenerated: opts.excludeGenerated,
     }),
 
   listCommits: (

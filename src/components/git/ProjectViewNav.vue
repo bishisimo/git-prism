@@ -10,6 +10,7 @@ import {
   GitBranchOutline,
   GitCompareOutline,
   PulseOutline,
+  StatsChartOutline,
   TerminalOutline,
   TimeOutline,
 } from "@vicons/ionicons5";
@@ -19,7 +20,7 @@ import type { MainView } from "../../types";
 
 type ProjectTab = Extract<
   MainView,
-  "changes" | "branches" | "files" | "commands" | "reflog"
+  "changes" | "branches" | "files" | "commands" | "reflog" | "stats"
 >;
 
 const TABS: {
@@ -33,6 +34,7 @@ const TABS: {
   { id: "files", label: "文件", shortcut: "3", icon: FolderOpenOutline },
   { id: "commands", label: "命令", shortcut: "4", icon: TerminalOutline },
   { id: "reflog", label: "引用日志", shortcut: "5", icon: TimeOutline },
+  { id: "stats", label: "统计", shortcut: "6", icon: StatsChartOutline },
 ];
 
 const store = useAppStore();

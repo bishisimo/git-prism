@@ -73,6 +73,9 @@ pub struct ProjectGitSummary {
     /// `none` | `rebase` | `merge` | `cherry-pick`
     #[serde(default = "default_op_none")]
     pub op: String,
+    /// HEAD 指向的提交；空仓库为 None。切换分支、提交、reset 都会改变它。
+    #[serde(default)]
+    pub head: Option<String>,
 }
 
 fn default_op_none() -> String {
@@ -93,6 +96,7 @@ impl Default for ProjectGitSummary {
             upstream: None,
             remote_short: None,
             op: "none".into(),
+            head: None,
         }
     }
 }

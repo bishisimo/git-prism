@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, type Component } from "vue";
+import { computed, defineAsyncComponent, type Component } from "vue";
 import { useAppStore } from "../../stores/app";
 import ProjectToolbar from "./ProjectToolbar.vue";
 import ProjectOverviewView from "./ProjectOverviewView.vue";
@@ -8,6 +8,8 @@ import BranchesView from "./BranchesView.vue";
 import FilesView from "./FilesView.vue";
 import CommandsView from "./CommandsView.vue";
 import ReflogView from "./ReflogView.vue";
+// 统计页依赖 ECharts（体积较大），首次打开该 Tab 时再加载。
+const StatsView = defineAsyncComponent(() => import("./StatsView.vue"));
 import OverviewView from "./OverviewView.vue";
 import FilePreviewView from "./FilePreviewView.vue";
 import BlueprintsView from "./BlueprintsView.vue";
@@ -22,6 +24,7 @@ const projectViews = new Set<MainView>([
   "files",
   "commands",
   "reflog",
+  "stats",
 ]);
 
 const VIEW_COMPONENTS: Record<string, Component> = {
@@ -31,6 +34,7 @@ const VIEW_COMPONENTS: Record<string, Component> = {
   files: FilesView,
   commands: CommandsView,
   reflog: ReflogView,
+  stats: StatsView,
 };
 
 const view = computed(() => {

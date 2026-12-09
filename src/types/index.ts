@@ -13,6 +13,8 @@ export interface ProjectGitSummary {
   remoteShort: string | null;
   /** `none` | `rebase` | `merge` | `cherry-pick` */
   op?: string;
+  /** HEAD 提交 hash；空仓库为 null。切换分支、提交、reset 都会改变它。 */
+  head?: string | null;
 }
 
 /** 切换分支前的工作区风险评估。 */
@@ -276,6 +278,45 @@ export interface CommitItem {
   relativeTime: string;
   /** Full parent hashes; empty for root commits. */
   parents: string[];
+}
+
+/** 提交统计：某天的汇总（作者时区，仅含有提交的日期）。 */
+export interface DailyStat {
+  /** YYYY-MM-DD */
+  date: string;
+  commits: number;
+  additions: number;
+  deletions: number;
+}
+
+export interface ContributorStat {
+  name: string;
+  email: string;
+  commits: number;
+  additions: number;
+  deletions: number;
+}
+
+export interface CommitStat {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  date: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface CommitStatsPayload {
+  totalCommits: number;
+  additions: number;
+  deletions: number;
+  daily: DailyStat[];
+  contributors: ContributorStat[];
+  /** 逐提交明细，从新到旧，仅最近一部分（上限见后端 RECENT_COMMITS）。 */
+  recentCommits: CommitStat[];
+  /** 提交数触达统计上限，结果只覆盖最近一部分。 */
+  truncated: boolean;
 }
 
 /** 一条 git reflog 记录。 */
@@ -580,6 +621,7 @@ export type MainView =
   | "files"
   | "commands"
   | "reflog"
+  | "stats"
   | "overview"
   | "file-preview"
   | "blueprints";

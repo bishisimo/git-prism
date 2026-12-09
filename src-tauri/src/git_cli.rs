@@ -153,6 +153,95 @@ fn finish_git_output(
     }))
 }
 
+/// 可取消的 git 执行结果。
+pub enum Cancellable {
+    Done(AppResult<String>),
+    /// 被 `cancelled` 中止；携带中止前已读到的标准输出，便于调用方保留已完成的部分。
+    Cancelled(String),
+}
+
+/// 执行 git，期间轮询 `cancelled`，返回 true 时杀掉子进程。
+/// `stdin` 在独立线程写入，避免大输入与输出管道互相阻塞。
+pub fn run_git_cancellable(
+    cwd: &Path,
+    args: &[&str],
+    stdin: Option<String>,
+    cancelled: &dyn Fn() -> bool,
+) -> Cancellable {
+    use std::io::Write;
+    let spawned = Command::new("git")
+        .args(["-c", "core.quotepath=false", "--no-pager"])
+        .args(args)
+        .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_PAGER", "cat")
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => return Cancellable::Done(Err(AppError::msg(format!("无法执行 git：{e}")))),
+    };
+
+    if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        // 子进程被杀时写入会失败（EPIPE），忽略即可。
+        thread::spawn(move || {
+            let _ = pipe.write_all(input.as_bytes());
+        });
+    }
+    let (tx_out, rx_out) = mpsc::channel::<Vec<u8>>();
+    let (tx_err, rx_err) = mpsc::channel::<Vec<u8>>();
+    match child.stdout.take() {
+        Some(mut out) => {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = out.read_to_end(&mut buf);
+                let _ = tx_out.send(buf);
+            });
+        }
+        None => {
+            let _ = tx_out.send(Vec::new());
+        }
+    }
+    match child.stderr.take() {
+        Some(mut err) => {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = err.read_to_end(&mut buf);
+                let _ = tx_err.send(buf);
+            });
+        }
+        None => {
+            let _ = tx_err.send(Vec::new());
+        }
+    }
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let out = rx_out.recv().unwrap_or_default();
+                let err = rx_err.recv().unwrap_or_default();
+                return Cancellable::Done(finish_git_output(args, &[0], status.code(), &out, &err));
+            }
+            Ok(None) => {
+                if cancelled() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let out = rx_out.recv().unwrap_or_default();
+                    return Cancellable::Cancelled(String::from_utf8_lossy(&out).into_owned());
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Cancellable::Done(Err(AppError::msg(format!("等待 git 失败：{e}"))));
+            }
+        }
+    }
+}
+
 /// 向 git 标准输入写入内容（如 `git apply`）。
 pub fn run_git_with_stdin(cwd: &Path, args: &[&str], stdin: &str) -> AppResult<String> {
     use std::io::Write;

@@ -1,5 +1,6 @@
 use crate::ai;
 use crate::blueprints;
+use crate::commit_stats::{self, CommitStatsPayload};
 use crate::git_config::{self, GitConfigSnapshot};
 use crate::git_ops;
 use crate::models::{
@@ -461,6 +462,26 @@ pub fn list_reflog(
         git_ref.as_deref(),
     )
     .map_err(String::from)
+}
+
+/// 提交贡献统计（按天 / 贡献者 / 提交）。遍历历史较慢，放到阻塞线程池执行。
+#[tauri::command]
+pub async fn commit_stats(
+    path: String,
+    days: Option<u32>,
+    git_ref: Option<String>,
+    exclude_generated: Option<bool>,
+) -> Result<CommitStatsPayload, String> {
+    run_refresh_query(move || {
+        commit_stats::commit_stats(
+            &path_buf(&path),
+            days,
+            git_ref.as_deref(),
+            exclude_generated.unwrap_or(true),
+        )
+        .map_err(String::from)
+    })
+    .await
 }
 
 #[tauri::command]

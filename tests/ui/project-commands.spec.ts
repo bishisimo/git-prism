@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 
 test('commands tab sits after files and uses the 4th shortcut', async ({ page }) => {
   const tabs = page.getByRole('tablist', { name: '项目工作视图' }).locator('.label');
-  await expect(tabs).toHaveText(['变更', '分支', '文件', '命令', '引用日志']);
+  await expect(tabs).toHaveText(['变更', '分支', '文件', '命令', '引用日志', '统计']);
   await page.keyboard.press('ControlOrMeta+4');
   await expect(page.getByRole('tab', { name: '命令', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('还没有命令')).toBeVisible();

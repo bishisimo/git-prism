@@ -1,6 +1,7 @@
 mod ai;
 mod blueprints;
 mod commands;
+mod commit_stats;
 mod error;
 mod git_cli;
 mod git_config;
@@ -140,6 +141,7 @@ pub fn run() {
             commands::cherry_pick_abort,
             commands::reset_to,
             commands::list_reflog,
+            commands::commit_stats,
             commands::list_commits,
             commands::compare_refs,
             commands::show_commit,

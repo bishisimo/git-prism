@@ -35,10 +35,12 @@
     "@tauri-apps/plugin-opener": "^2",
     "@tauri-apps/plugin-store": "^2.4.4",
     "@vicons/ionicons5": "^0.13.0",
+    "echarts": "^6.1.0",
     "highlight.js": "^11.11.1",
     "naive-ui": "^2.44.1",
     "pinia": "^4.0.2",
-    "vue": "^3.5.13"
+    "vue": "^3.5.13",
+    "vue-echarts": "^8.3.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",

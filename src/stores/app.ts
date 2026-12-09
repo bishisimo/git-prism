@@ -292,7 +292,7 @@ export const useAppStore = defineStore("app", () => {
     ws.previewContent = null;
     // 项目间保留当前工作视图；非项目页面进入项目时默认打开变更。
     if (switched) {
-      if (!["changes", "branches", "files", "commands", "reflog"].includes(ws.mainView)) {
+      if (!["changes", "branches", "files", "commands", "reflog", "stats"].includes(ws.mainView)) {
         ws.mainView = "changes";
       }
       closeChangeSession();

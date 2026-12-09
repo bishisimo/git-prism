@@ -125,6 +125,10 @@ pub fn summarize_git(path: &Path) -> AppResult<ProjectGitSummary> {
     let mut unstaged = 0u32;
 
     summary.op = detect_op_kind(path);
+    summary.head = run_git(path, &["rev-parse", "-q", "--verify", "HEAD"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     for line in porcelain.lines() {
         if let Some(rest) = line.strip_prefix("## ") {
