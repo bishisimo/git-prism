@@ -20,6 +20,7 @@ import {
   CloseCircleOutline,
   CopyOutline,
   CreateOutline,
+  FolderOutline,
   PlayOutline,
   StopCircleOutline,
   StopOutline,
@@ -295,6 +296,17 @@ function statusLabel(run: TaskRunInfo) {
   }
 }
 
+/** 运行结束时间的相对描述，用在列表卡片上。 */
+function ago(ts: number) {
+  const secs = Math.max(0, Math.floor((now.value - ts) / 1000));
+  if (secs < 60) return "刚刚";
+  const m = Math.floor(secs / 60);
+  if (m < 60) return `${m} 分钟前`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} 小时前`;
+  return `${Math.floor(h / 24)} 天前`;
+}
+
 function firstLine(text: string) {
   const lines = text.split("\n");
   return lines.length > 1 ? `${lines[0]} …` : lines[0];
@@ -324,60 +336,67 @@ function firstLine(text: string) {
           v-for="cmd in commands"
           :key="cmd.id"
           class="row"
-          :class="{ active: cmd.id === selectedId }"
+          :class="{ active: cmd.id === selectedId, running: runOf(cmd)?.status === 'running' }"
           role="option"
           :aria-selected="cmd.id === selectedId"
           tabindex="0"
           @click="selectedId = cmd.id"
           @keydown.enter="selectedId = cmd.id"
         >
-          <div class="row-main">
+          <div class="row-head">
+            <span class="state" :class="runOf(cmd)?.status ?? 'idle'" :title="runOf(cmd) ? statusLabel(runOf(cmd)!) : '尚未运行'">
+              <span v-if="runOf(cmd)?.status === 'running'" class="spinner" aria-hidden="true" />
+              <NIcon
+                v-else-if="runOf(cmd)"
+                :component="runOf(cmd)!.status === 'success' ? CheckmarkCircleOutline : runOf(cmd)!.status === 'stopped' ? StopCircleOutline : CloseCircleOutline"
+                :size="15"
+              />
+              <span v-else class="idle-dot" aria-hidden="true" />
+            </span>
             <span class="row-name">{{ cmd.name }}</span>
-            <span class="row-cmd" :title="cmd.command">{{ firstLine(cmd.command) }}</span>
+            <span v-if="cmd.confirm" class="tag" title="运行前需要确认">需确认</span>
+            <div class="row-ops" @click.stop @keydown.enter.stop>
+              <NButton size="tiny" quaternary class="op-extra" title="编辑" aria-label="编辑" @click="openEditor(cmd)">
+                <template #icon><NIcon :component="CreateOutline" /></template>
+              </NButton>
+              <NButton size="tiny" quaternary class="op-extra" title="删除" aria-label="删除" @click="remove(cmd)">
+                <template #icon><NIcon :component="TrashOutline" /></template>
+              </NButton>
+              <NButton
+                v-if="runOf(cmd)?.status === 'running'"
+                size="tiny"
+                quaternary
+                type="error"
+                title="停止"
+                aria-label="停止"
+                @click="stop(runOf(cmd)!)"
+              >
+                <template #icon><NIcon :component="StopOutline" /></template>
+              </NButton>
+              <NButton
+                v-else
+                size="tiny"
+                quaternary
+                type="primary"
+                title="运行"
+                aria-label="运行"
+                :loading="starting === cmd.id"
+                @click="requestRun(cmd)"
+              >
+                <template #icon><NIcon :component="PlayOutline" /></template>
+              </NButton>
+            </div>
           </div>
-          <span
-            v-if="runOf(cmd)"
-            class="state"
-            :class="runOf(cmd)!.status"
-            :title="statusLabel(runOf(cmd)!)"
-          >
-            <span v-if="runOf(cmd)!.status === 'running'" class="spinner" aria-hidden="true" />
-            <NIcon
-              v-else
-              :component="runOf(cmd)!.status === 'success' ? CheckmarkCircleOutline : runOf(cmd)!.status === 'stopped' ? StopCircleOutline : CloseCircleOutline"
-              :size="15"
-            />
-          </span>
-          <div class="row-ops" @click.stop>
-            <NButton
-              v-if="runOf(cmd)?.status === 'running'"
-              size="tiny"
-              quaternary
-              type="error"
-              title="停止"
-              aria-label="停止"
-              @click="stop(runOf(cmd)!)"
-            >
-              <template #icon><NIcon :component="StopOutline" /></template>
-            </NButton>
-            <NButton
-              v-else
-              size="tiny"
-              quaternary
-              type="primary"
-              title="运行"
-              aria-label="运行"
-              :loading="starting === cmd.id"
-              @click="requestRun(cmd)"
-            >
-              <template #icon><NIcon :component="PlayOutline" /></template>
-            </NButton>
-            <NButton size="tiny" quaternary title="编辑" aria-label="编辑" @click="openEditor(cmd)">
-              <template #icon><NIcon :component="CreateOutline" /></template>
-            </NButton>
-            <NButton size="tiny" quaternary title="删除" aria-label="删除" @click="remove(cmd)">
-              <template #icon><NIcon :component="TrashOutline" /></template>
-            </NButton>
+          <code class="row-cmd" :title="cmd.command">{{ firstLine(cmd.command) }}</code>
+          <div v-if="runOf(cmd) || cmd.cwd" class="row-meta">
+            <template v-if="runOf(cmd)">
+              <span class="meta-status" :class="runOf(cmd)!.status">{{ statusLabel(runOf(cmd)!) }}</span>
+              <span>{{ duration(runOf(cmd)!) }}</span>
+              <span v-if="runOf(cmd)!.finishedAt">{{ ago(runOf(cmd)!.finishedAt!) }}</span>
+            </template>
+            <span v-if="cmd.cwd" class="cwd" :title="`工作目录：${cmd.cwd}`">
+              <NIcon :component="FolderOutline" :size="12" />{{ cmd.cwd }}
+            </span>
           </div>
         </div>
       </div>
@@ -549,58 +568,125 @@ function firstLine(text: string) {
   margin-bottom: 8px;
 }
 
+.list {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .row {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 6px 6px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 6px 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-editor);
   cursor: pointer;
+  transition: border-color 0.12s, background-color 0.12s;
 }
 
 .row:hover {
+  border-color: var(--border);
   background: var(--bg-hover);
 }
 
 .row.active {
+  border-color: var(--chrome-selected-edge);
   background: var(--chrome-selected-bg);
-  box-shadow: inset 2px 0 0 var(--chrome-selected-edge);
+}
+
+.row.running {
+  box-shadow: inset 3px 0 0 var(--info);
 }
 
 .row:focus-visible {
   outline: 1px solid var(--accent);
-  outline-offset: -1px;
+  outline-offset: 1px;
 }
 
-.row-main {
+.row-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 22px;
+}
+
+.row-name {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
 }
 
-.row-name,
+.tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  line-height: 16px;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
 .row-cmd {
+  display: block;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--bg-muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.row-name {
-  color: var(--text);
-}
-
-.row-cmd {
-  font-family: var(--mono);
+.row-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding-left: 1px;
   font-size: 11.5px;
   color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-status.running { color: var(--info); }
+.meta-status.success { color: var(--ok); }
+.meta-status.failed { color: var(--danger); }
+
+.cwd {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
 }
 
 .state {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 15px;
   flex-shrink: 0;
+}
+
+.idle-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-faint);
 }
 
 .spinner {
@@ -642,10 +728,12 @@ function firstLine(text: string) {
 .row-ops {
   display: flex;
   flex-shrink: 0;
+  margin: -2px 0;
 }
 
-.row:not(:hover):not(.active) .row-ops :deep(.n-button:not(:first-child)) {
-  visibility: hidden;
+/* 编辑/删除只在悬停、选中或键盘聚焦时出现，平时不占位，让名称有更多空间。 */
+.row:not(:hover):not(.active):not(:focus-within) .row-ops .op-extra {
+  display: none;
 }
 
 .log-pane {
