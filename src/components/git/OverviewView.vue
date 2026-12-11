@@ -21,15 +21,23 @@ const fetchItems = computed(() => fetchState.value?.items ?? []);
 const fetchRunning = computed(() => !!fetchState.value?.running);
 const fetchBusyElsewhere = computed(() => !!store.workspaceFetch?.running && store.workspaceFetch.workspaceId !== store.activeWorkspace?.id);
 const fetchSettled = computed(() => fetchItems.value.filter((item) => item.status === "done" || item.status === "failed").length);
-const fetchFailed = computed(() => fetchItems.value.some((item) => item.status === "failed"));
-const fetchLabels: Record<WorkspaceFetchStatus, string> = {
-  pending: "等待",
-  running: "获取中",
-  done: "完成",
-  failed: "失败",
-};
+const fetchFailedCount = computed(() => fetchItems.value.filter((item) => item.status === "failed").length);
+/** 按项目 id 查本次获取的状态，供卡片显示。 */
+const fetchById = computed(() => new Map(fetchItems.value.map((item) => [item.id, item])));
+const onlyFailed = ref(false);
+const showOnlyFailed = computed(() => onlyFailed.value && !fetchRunning.value && fetchFailedCount.value > 0);
+function fetchStatusOf(id: string): WorkspaceFetchStatus | null {
+  return fetchById.value.get(id)?.status ?? null;
+}
+function dismissFetch() {
+  onlyFailed.value = false;
+  store.dismissWorkspaceFetch();
+}
 const filters: { key: ProjectStatusFilter; label: string }[] = [{key:'all',label:'全部'},{key:'changed',label:'变更'},{key:'sync',label:'同步'},{key:'conflict',label:'操作'}];
-const projects = computed(() => (store.activeWorkspace?.projects ?? []).filter(p => projectMatchesStatus(p,status.value) && `${p.name} ${p.branch} ${p.path}`.toLowerCase().includes(query.value.toLowerCase())));
+const projects = computed(() => (store.activeWorkspace?.projects ?? []).filter(p =>
+  (!showOnlyFailed.value || fetchStatusOf(p.id) === "failed") &&
+  projectMatchesStatus(p,status.value) &&
+  `${p.name} ${p.branch} ${p.path}`.toLowerCase().includes(query.value.toLowerCase())));
 const blueprintOptions = [{key:'manage',label:'管理蓝图'},{key:'save',label:'保存为蓝图'},{key:'create',label:'从蓝图创建'}];
 function onBlueprint(key: string) { if(key==='manage') openBlueprints(); if(key==='save') saveShow.value=true; if(key==='create') wizardShow.value=true; }
 
@@ -81,27 +89,14 @@ function openBlueprints() {
         <NButton size="small" type="primary" @click="store.openAddProject()">＋ 添加项目</NButton>
       </div>
     </header>
-    <section
-      v-if="fetchState && (fetchRunning || fetchFailed)"
-      class="fetch-progress"
-      role="status"
-      aria-live="polite"
-      :aria-busy="fetchRunning"
-    >
-      <header>
-        <strong>{{ fetchRunning ? "正在获取远程" : "部分项目获取失败" }}</strong>
-        <span>{{ fetchSettled }}/{{ fetchItems.length }}</span>
-        <button v-if="!fetchRunning" type="button" @click="store.dismissWorkspaceFetch()">关闭</button>
-      </header>
-      <ul>
-        <li v-for="item in fetchItems" :key="item.id">
-          <span class="fetch-name">{{ item.name }}</span>
-          <span class="fetch-state" :class="item.status" :title="item.error">
-            {{ fetchLabels[item.status] }}<template v-if="item.error"> · {{ item.error }}</template>
-          </span>
-        </li>
-      </ul>
-    </section>
+    <div class="fetch-summary" role="status" aria-live="polite" :aria-busy="fetchRunning">
+      <span v-if="fetchRunning" class="sr-only">正在获取远程 {{ fetchSettled }}/{{ fetchItems.length }}</span>
+      <template v-else-if="fetchFailedCount">
+        <strong>{{ fetchFailedCount }} 个项目获取失败</strong>
+        <button type="button" :aria-pressed="onlyFailed" @click="onlyFailed = !onlyFailed">{{ onlyFailed ? "显示全部" : "只看失败" }}</button>
+        <button type="button" @click="dismissFetch()">关闭</button>
+      </template>
+    </div>
     <div class="filters">
       <div class="filter-buttons"><button v-for="f in filters" :key="f.key" :aria-pressed="status === f.key" @click="status = f.key">{{ f.label }} <span>{{ store.activeWorkspace.projects.filter(p => projectMatchesStatus(p, f.key)).length }}</span></button></div>
       <NInput v-model:value="query" clearable size="small" placeholder="搜索项目或分支…" :input-props="{ 'aria-label': '搜索项目或分支' }" />
@@ -110,7 +105,12 @@ function openBlueprints() {
       <button v-for="p in projects" :key="p.id" class="project-card" :title="p.path" @click="openProject(p.id)">
         <span class="card-identity"><span class="repo-icon"><NIcon :component="FolderOutline" :size="17" /></span><span class="card-name"><strong>{{ p.name }}</strong><small>{{ p.isWorktree ? '关联工作树' : '本地仓库' }}</small></span></span>
         <span class="card-branch"><NIcon :component="GitBranchOutline" :size="15" />{{ p.branch || '未检出分支' }}</span>
-        <span class="card-status"><ProjectStatus :summary="p.summary" /></span>
+        <span class="card-status" :class="fetchStatusOf(p.id) && `fetch-${fetchStatusOf(p.id)}`">
+          <ProjectStatus :summary="p.summary" />
+          <span v-if="fetchStatusOf(p.id) === 'pending'" class="fetch-badge pending" title="等待获取远程更新" aria-label="等待获取"></span>
+          <span v-else-if="fetchStatusOf(p.id) === 'running'" class="fetch-badge running">获取中</span>
+          <span v-else-if="fetchStatusOf(p.id) === 'failed'" class="fetch-badge failed" :title="fetchById.get(p.id)?.error">获取失败</span>
+        </span>
       </button>
     </div>
     <div v-if="!projects.length" class="empty-hint">
@@ -129,17 +129,21 @@ function openBlueprints() {
 .head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
 .titles { min-width: 0; } h2 { margin: 0 0 6px; font-size: 22px; } .sub { margin: 0; color: var(--text-dim); font: 12px var(--mono); overflow-wrap: anywhere; }
 .head-actions { display: flex; gap: 8px; flex-shrink: 0; }
-.fetch-progress { max-width: 480px; margin: -6px 0 16px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel); }
-.fetch-progress header { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.fetch-progress header span { color: var(--text-dim); font: 12px var(--mono); }
-.fetch-progress header button { margin-left: auto; padding: 4px 0; border: 0; background: transparent; color: var(--text-dim); cursor: pointer; }
-.fetch-progress ul { max-height: 168px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; }
-.fetch-progress li { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; font-size: 12px; }
-.fetch-name { flex: 0 1 42%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fetch-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
-.fetch-state.running { color: var(--info); }
-.fetch-state.done { color: var(--ok); }
-.fetch-state.failed { color: var(--danger); }
+.fetch-summary:empty { display: none; }
+.fetch-summary { display: flex; align-items: center; gap: 12px; margin: -6px 0 16px; font-size: 13px; }
+.fetch-summary strong { color: var(--danger); font-weight: 600; }
+.fetch-summary button { padding: 4px 0; border: 0; background: transparent; color: var(--text-dim); cursor: pointer; }
+.fetch-summary button:hover { color: var(--text); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.card-status.fetch-pending :deep(.project-statuses) { opacity: .45; }
+.fetch-badge { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; flex-shrink: 0; font-size: 11px; white-space: nowrap; }
+.fetch-badge.pending { width: 7px; height: 7px; border: 1px solid var(--text-faint); border-radius: 50%; }
+.fetch-badge.running { color: var(--info); }
+.fetch-badge.running::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: fetch-pulse 1s ease-in-out infinite; }
+.fetch-badge.failed { color: var(--danger); }
+.fetch-badge.failed::before { content: "!"; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: var(--danger-soft); font-weight: 700; font-size: 10px; }
+@keyframes fetch-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .fetch-badge.running::before { animation: none; } }
 .filters { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .filters :deep(.n-input) { width: 240px; }
 .filter-buttons { display: flex; gap: 4px; }

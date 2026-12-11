@@ -62,12 +62,13 @@ test('overview fetches every project and shows progress', async ({ page }) => {
   await page.getByRole('button', { name: '工作区总览 2', exact: true }).click();
   await page.evaluate(() => { (window as any).__holdFetch = true; });
   await page.getByRole('button', { name: '获取全部', exact: true }).click();
-  const progress = page.getByRole('status');
-  await expect(progress).toContainText('正在获取远程');
-  await expect(progress).toContainText('0/2');
-  await expect(progress.getByText('git-prism', { exact: true })).toBeVisible();
-  await expect(progress.getByText('api-service', { exact: true })).toBeVisible();
-  await expect(progress.getByText('获取中', { exact: true })).toHaveCount(2);
+  const progress = page.locator('.fetch-summary');
+  await expect(progress).toContainText('正在获取远程 0/2');
+  await expect(page.getByRole('button', { name: '获取中 0/2' })).toBeVisible();
+  for (const name of ['git-prism', 'api-service']) {
+    const card = page.locator('.project-card').filter({ hasText: name });
+    await expect(card.locator('.fetch-badge.running')).toHaveText('获取中');
+  }
   for (const width of [1440, 760]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
@@ -79,7 +80,8 @@ test('overview fetches every project and shows progress', async ({ page }) => {
     for (const release of (window as any).__fetchWaiters ?? []) release();
   });
   await expect.poll(async () => page.evaluate(() => (window as any).__calls.filter((c: any) => c.cmd === 'git_fetch').map((c: any) => c.args.path).sort())).toEqual(['/work/dev/api-service', '/work/dev/git-prism']);
-  await expect(progress).toHaveCount(0);
+  await expect(page.locator('.fetch-badge')).toHaveCount(0);
+  await expect(progress).toBeHidden();
   await expect(page.getByText('已获取 2 个项目的远程更新')).toBeVisible();
 });
 

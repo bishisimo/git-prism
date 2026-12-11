@@ -986,7 +986,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
         label: "从此创建新分支…",
         key: "new-from",
         icon: AddOutline,
-        tone: "accent",
+        tone: "ok",
       }),
     );
     opts.push({ type: "divider", key: "d1" });
@@ -1085,7 +1085,7 @@ const menuOptions = computed<DropdownOption[]>(() => {
       label: "从此创建新分支…",
       key: "new-from",
       icon: GitBranchOutline,
-      tone: "accent",
+      tone: "ok",
     }),
   );
   opts.push(
