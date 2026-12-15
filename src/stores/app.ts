@@ -515,7 +515,9 @@ export const useAppStore = defineStore("app", () => {
       if (updated.summary.error) {
         current.summary = { ...current.summary, error: updated.summary.error };
       } else {
-        Object.assign(current, updated, { id: current.id });
+        // 后端每次都生成新 id；先换掉再合并，避免 current.id 短暂变成新值，
+        // 让依赖 activeProject 的同步 watch 误以为切换了项目。
+        Object.assign(current, { ...updated, id: current.id });
       }
     }, error => {
       const current = ws.projects.find(p => p.id === project.id && p.path === path);

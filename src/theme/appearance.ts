@@ -90,4 +90,31 @@ export function applyAppearance(appearance: AppearanceSettings) {
   root.style.setProperty("--app-font-size", `${next.fontSize}px`);
 
   attachSystemListener(next);
+  writeCachedAppearance(next);
+}
+
+/**
+ * 外观偏好的本地缓存：设置文件需异步读取，启动时先用缓存同步应用，
+ * 避免首帧按默认主题绘制后再切换造成闪烁。index.html 的内联脚本读取同一个 key。
+ */
+export const APPEARANCE_CACHE_KEY = "git-prism:appearance";
+
+function writeCachedAppearance(appearance: AppearanceSettings) {
+  try {
+    localStorage.setItem(APPEARANCE_CACHE_KEY, JSON.stringify(appearance));
+  } catch {
+    // 存储不可用时只是失去启动加速，不影响功能
+  }
+}
+
+export function readCachedAppearance(): AppearanceSettings | null {
+  try {
+    const raw = localStorage.getItem(APPEARANCE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AppearanceSettings>;
+    if (!parsed || typeof parsed !== "object" || !parsed.theme) return null;
+    return { ...appliedAppearance.value, ...parsed } as AppearanceSettings;
+  } catch {
+    return null;
+  }
 }

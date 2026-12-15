@@ -49,6 +49,7 @@ use([
 type Dimension = Granularity | "commit";
 
 const RANGES: { label: string; days: number | null }[] = [
+  { label: "7 天", days: 7 },
   { label: "30 天", days: 30 },
   { label: "90 天", days: 90 },
   { label: "1 年", days: 365 },
@@ -63,7 +64,7 @@ const DIMENSIONS: { id: Dimension; label: string }[] = [
 ];
 
 /** 默认选项。切换项目时回到这里，避免在大仓库上沿用「全部」。 */
-const DEFAULT_DAYS = 90;
+const DEFAULT_DAYS = 7;
 const DEFAULT_DIMENSION: Dimension = "day";
 const DEFAULT_EXCLUDE_GENERATED = true;
 /** HEAD 变化后等待多久再刷新，用于合并连续的分支切换。 */

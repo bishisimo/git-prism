@@ -14,7 +14,8 @@ test('stats refresh on HEAD change is debounced and keeps the selected range', a
       if (cmd === 'commit_stats') { w.__statsCalls.push(args); return empty; }
       const res = await invoke(cmd, args);
       if (cmd === 'project_summary') return { ...res, head: w.__head };
-      if (cmd === 'refresh_project') return { ...res, summary: { ...res.summary, head: w.__head } };
+      // 与真实后端一致：每次刷新都返回新生成的 id。
+      if (cmd === 'refresh_project') return { ...res, id: crypto.randomUUID(), summary: { ...res.summary, head: w.__head } };
       return res;
     };
   });
@@ -103,12 +104,12 @@ test('stats tab renders charts and resets options when switching project', async
   await page.mouse.move(0, 0);
   await page.screenshot({ path: 'test-results/commit-stats-week.png', animations: 'disabled' });
 
-  // 切换项目后回到默认的 90 天 + 按日，并以默认选项重新请求。
+  // 切换项目后回到默认的 7 天 + 按日，并以默认选项重新请求。
   await page.getByText('api-service', { exact: true }).first().click();
-  await expect(view.getByRole('radio', { name: '90 天' })).toHaveAttribute('aria-checked', 'true');
+  await expect(view.getByRole('radio', { name: '7 天' })).toHaveAttribute('aria-checked', 'true');
   await expect(view.getByRole('radio', { name: '按日' })).toHaveAttribute('aria-checked', 'true');
   const last = await page.evaluate(() => (window as any).__statsCalls.at(-1));
-  expect(last).toMatchObject({ path: '/work/dev/api-service', days: 90, excludeGenerated: true });
+  expect(last).toMatchObject({ path: '/work/dev/api-service', days: 7, excludeGenerated: true });
   await page.mouse.move(0, 0);
   await page.screenshot({ path: 'test-results/commit-stats-day.png', animations: 'disabled' });
 });

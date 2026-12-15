@@ -89,6 +89,17 @@ pub fn run() {
         })
         .setup(|app| {
             install_app_menu(app)?;
+            // 主窗口初始隐藏，由前端首帧绘制后调用 show()，避免白屏闪烁。
+            // 兜底：前端异常未能显示时，超时后强制显示窗口。
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                if let Some(window) = handle.get_webview_window("main") {
+                    if !window.is_visible().unwrap_or(true) {
+                        let _ = window.show();
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

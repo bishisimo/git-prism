@@ -7,10 +7,32 @@
     <title>Git Prism</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- 字体样式表异步加载：离线或网络慢时不阻塞首帧，加载完成后再切换字体。 -->
     <link
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Source+Sans+3:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <!-- 在样式与脚本加载前按缓存的外观设置主题，避免首帧白底或先亮后暗。key 与 src/theme/appearance.ts 一致。 -->
+    <script>
+      (function () {
+        var theme = "dark";
+        try {
+          var cached = JSON.parse(localStorage.getItem("git-prism:appearance") || "null");
+          if (cached && cached.theme) theme = cached.theme;
+          if (cached && cached.colorScheme) document.documentElement.dataset.colorScheme = cached.colorScheme;
+        } catch (e) {}
+        if (theme === "system") {
+          theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
+    <style>
+      html { background: #f3f5f7; }
+      html[data-theme="dark"] { background: #101215; color-scheme: dark; }
+    </style>
   </head>
   <body>
     <div id="app"></div>

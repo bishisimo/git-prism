@@ -28,6 +28,7 @@ import {
   TrashOutline,
 } from "@vicons/ionicons5";
 import { api } from "../../api/tauri";
+import ShellCommand from "./ShellCommand.vue";
 import { useAppStore } from "../../stores/app";
 import { useNotify } from "../../composables/useNotify";
 import { writeClipboard } from "../../utils/clipboard";
@@ -387,7 +388,7 @@ function firstLine(text: string) {
               </NButton>
             </div>
           </div>
-          <code class="row-cmd" :title="cmd.command">{{ firstLine(cmd.command) }}</code>
+          <code class="row-cmd" :title="cmd.command"><span class="row-prompt" aria-hidden="true">$</span><ShellCommand :command="firstLine(cmd.command)" /></code>
           <div v-if="runOf(cmd) || cmd.cwd" class="row-meta">
             <template v-if="runOf(cmd)">
               <span class="meta-status" :class="runOf(cmd)!.status">{{ statusLabel(runOf(cmd)!) }}</span>
@@ -443,7 +444,7 @@ function firstLine(text: string) {
         </header>
         <div ref="logEl" class="log" role="log" aria-live="polite" @scroll="onLogScroll">
           <div v-if="!selectedRun" class="log-empty">
-            <pre class="preview">{{ selected.command }}</pre>
+            <pre class="preview"><ShellCommand :command="selected.command" /></pre>
             <p>点击「运行」执行，输出会显示在这里。</p>
           </div>
           <template v-else>
@@ -635,16 +636,22 @@ function firstLine(text: string) {
 
 .row-cmd {
   display: block;
-  padding: 1px 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: calc(var(--radius) - 2px);
-  background: var(--bg-muted);
+  padding: 3px 8px;
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 calc(var(--radius) - 2px) calc(var(--radius) - 2px) 0;
+  background: color-mix(in srgb, var(--bg-muted) 70%, transparent);
   font-family: var(--mono);
   font-size: 11.5px;
-  color: var(--text-dim);
+  line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.row-prompt {
+  margin-right: 6px;
+  color: var(--text-faint);
+  user-select: none;
 }
 
 .row-meta {
