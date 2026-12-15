@@ -12,7 +12,7 @@ export async function mockDesktop(page: Page) {
     const projects = ['git-prism', 'api-service'].map(name => ({ id: name, name, path: '/work/dev/'+name, repoKey: name, branch: 'main', isWorktree: false, summary: summary() }));
     const settings = { restoreSession: true, openWorkspaces: ['/work/dev'], recentWorkspaces: ['/work/dev'], scanDepth: 1, diffMode: 'unified', appearance: { theme: 'dark', colorScheme: 'sky', uiFont: 'system', fontSize: 13 }, git: {}, ai: {}, favoriteBranches: {}, compareBranches: {}, watchedBaselines: [] };
     const calls: { cmd: string; args: any }[] = [];
-    Object.assign(window, { __calls: calls, __TAURI_INTERNALS__: {
+    Object.assign(window, { __calls: calls, __settings: settings, __TAURI_INTERNALS__: {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       transformCallback: () => 1, unregisterCallback: () => {},
       invoke: async (cmd: string, args: any = {}) => {
@@ -21,9 +21,33 @@ export async function mockDesktop(page: Page) {
         switch(cmd) {
           case 'watch_projects': return;
           case 'get_settings': return settings;
-          case 'save_settings': Object.assign(settings, args.settings); return;
+          case 'save_settings': Object.assign(settings, args.settings); return settings;
           case 'set_open_workspaces': settings.openWorkspaces = args.paths; return settings;
-          case 'scan_workspace': return { id: 'dev', name: '开发工作区', rootPath: '/work/dev', kind: 'workspace', isGitRoot: false, projects, workspaceFiles: [] };
+          case 'pin_workspace': {
+            const pinned = ((settings as any).pinnedWorkspaces ?? []).filter((p: string) => p !== args.path);
+            if (args.pinned) pinned.push(args.path);
+            (settings as any).pinnedWorkspaces = pinned;
+            return settings;
+          }
+          case 'forget_recent_workspace':
+            settings.recentWorkspaces = settings.recentWorkspaces.filter((p: string) => p !== args.path);
+            (settings as any).pinnedWorkspaces = ((settings as any).pinnedWorkspaces ?? []).filter((p: string) => p !== args.path);
+            return settings;
+          case 'check_paths_exist': return args.paths.map((p: string) => !((window as any).__missingPaths ?? []).includes(p));
+          case 'record_workspace_used': return settings;
+          case 'backfill_workspace_meta': {
+            const meta = ((settings as any).workspaceMeta ??= {});
+            const failed: string[] = [];
+            for (const path of args.paths) {
+              if (((window as any).__failPaths ?? []).includes(path)) { failed.push(path); continue; }
+              const names = ((window as any).__scanProjects ?? {})[path] ?? [];
+              meta[path] = { name: path.split('/').pop(), lastOpenedAt: 0, projectCount: names.length, projectNames: names };
+            }
+            return { settings, failed };
+          }
+          case 'scan_workspace':
+            if (args.rootPath !== '/work/dev') return { id: args.rootPath, name: args.rootPath.split('/').pop(), rootPath: args.rootPath, kind: 'workspace', isGitRoot: false, projects: (((window as any).__scanProjects ?? {})[args.rootPath] ?? []).map((name: string) => ({ id: args.rootPath+'/'+name, name, path: args.rootPath+'/'+name, repoKey: name, branch: 'main', isWorktree: false, summary: summary() })), workspaceFiles: [] };
+            return { id: 'dev', name: '开发工作区', rootPath: '/work/dev', kind: 'workspace', isGitRoot: false, projects, workspaceFiles: [] };
           case 'refresh_project': return { ...projects.find(p => p.path === args.path), summary: summary() };
           case 'project_summary': return summary();
           case 'repo_op_state': return { op: 'none', conflictedFiles: [] };

@@ -544,6 +544,19 @@ export interface AppSettings {
   watchTips: Record<string, string>;
   /** 基线 tip 变更通知 */
   watchEvents: WatchEvent[];
+  /** rootPath → 最近一次打开时的元数据 */
+  workspaceMeta: Record<string, WorkspaceMeta>;
+  /** 固定在切换面板顶部的工作区 rootPath */
+  pinnedWorkspaces: string[];
+}
+
+/** 工作区最近一次扫描时的轻量快照。 */
+export interface WorkspaceMeta {
+  name: string;
+  /** 毫秒时间戳 */
+  lastOpenedAt: number;
+  projectCount: number;
+  projectNames: string[];
 }
 
 /** 会话期内的操作失败（不落盘）。 */

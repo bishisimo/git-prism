@@ -33,14 +33,19 @@ fn path_buf(path: &str) -> PathBuf {
 }
 
 #[tauri::command]
-pub fn scan_workspace(root_path: String, scan_depth: Option<u32>) -> Result<WorkspaceScan, String> {
+/// `touch` 为 false（启动恢复、重新扫描）时不改变最近列表顺序和最后使用时间。
+pub fn scan_workspace(
+    root_path: String,
+    scan_depth: Option<u32>,
+    touch: Option<bool>,
+) -> Result<WorkspaceScan, String> {
     let depth = scan_depth.unwrap_or_else(|| {
         settings::load_settings()
             .map(|s| s.scan_depth)
             .unwrap_or(1)
     });
     let scan = workspace::scan_workspace(&path_buf(&root_path), depth).map_err(String::from)?;
-    let _ = settings::remember_workspace(&scan.root_path);
+    let _ = settings::remember_workspace(&scan, touch.unwrap_or(true));
     Ok(scan)
 }
 
@@ -766,13 +771,79 @@ pub fn get_settings() -> Result<AppSettings, String> {
 }
 
 #[tauri::command]
-pub fn save_settings(settings: AppSettings) -> Result<(), String> {
-    settings::save_settings(&settings).map_err(String::from)
+/// 前端整份保存；最近 / 已打开 / 固定 / 元数据等后端维护字段以磁盘为准，返回合并后的设置。
+pub fn save_settings(settings: AppSettings) -> Result<AppSettings, String> {
+    settings::save_user_settings(settings).map_err(String::from)
 }
 
 #[tauri::command]
 pub fn set_open_workspaces(paths: Vec<String>) -> Result<AppSettings, String> {
     settings::set_open_workspaces(paths).map_err(String::from)
+}
+
+/// 固定或取消固定工作区（切换面板置顶）。
+#[tauri::command]
+pub fn pin_workspace(path: String, pinned: bool) -> Result<AppSettings, String> {
+    settings::pin_workspace(&path, pinned).map_err(String::from)
+}
+
+/// 从最近与固定列表中移除工作区。
+#[tauri::command]
+pub fn forget_recent_workspace(path: String) -> Result<AppSettings, String> {
+    settings::forget_recent_workspace(&path).map_err(String::from)
+}
+
+/// 关闭工作区时记下最后使用时间与当时的项目列表。
+#[tauri::command]
+pub fn record_workspace_used(
+    path: String,
+    name: String,
+    project_names: Vec<String>,
+) -> Result<AppSettings, String> {
+    settings::record_workspace_used(&path, &name, project_names).map_err(String::from)
+}
+
+/// 补齐结果：合并后的设置，以及本次补扫失败的路径（前端本会话内不再重试）。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackfillResult {
+    pub settings: AppSettings,
+    pub failed: Vec<String>,
+}
+
+/// 为最近 / 固定列表里缺元数据的工作区做轻量扫描（只找仓库名，不读 git status）。
+/// 已有元数据、目录不存在的路径直接跳过。
+#[tauri::command]
+pub async fn backfill_workspace_meta(paths: Vec<String>) -> Result<BackfillResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = settings::load_settings().map_err(String::from)?;
+        let depth = current.scan_depth;
+        let mut outlines = Vec::new();
+        let mut failed = Vec::new();
+        for path in paths {
+            if current.workspace_meta.contains_key(&path) {
+                continue;
+            }
+            let dir = path_buf(&path);
+            if !dir.is_dir() {
+                continue;
+            }
+            match workspace::outline_workspace(&dir, depth) {
+                Ok(o) => outlines.push((path, o.name, o.project_names)),
+                Err(_) => failed.push(path),
+            }
+        }
+        let settings = settings::backfill_workspace_meta(outlines).map_err(String::from)?;
+        Ok(BackfillResult { settings, failed })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 批量检查目录是否仍存在，返回与入参同序的结果。
+#[tauri::command]
+pub fn check_paths_exist(paths: Vec<String>) -> Vec<bool> {
+    paths.iter().map(|p| path_buf(p).is_dir()).collect()
 }
 
 /// 读取 `~/.gitconfig` 的身份与目录 includeIf。`repo_path` 用来询问当前仓库的生效身份。

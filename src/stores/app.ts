@@ -80,6 +80,8 @@ function emptySettings(): AppSettings {
     watchedBaselines: [],
     watchTips: {},
     watchEvents: [],
+    workspaceMeta: {},
+    pinnedWorkspaces: [],
   };
 }
 
@@ -205,28 +207,61 @@ export const useAppStore = defineStore("app", () => {
       watchedBaselines: [...(loaded.watchedBaselines ?? [])],
       watchTips: { ...(loaded.watchTips ?? {}) },
       watchEvents: [...(loaded.watchEvents ?? [])],
+      workspaceMeta: { ...(loaded.workspaceMeta ?? {}) },
+      pinnedWorkspaces: [...(loaded.pinnedWorkspaces ?? [])],
     };
     applyAppearance(settings.value.appearance);
   }
 
+  /** 只采纳后端维护的字段，前端字段保持本地最新值。 */
+  function adoptBackendOwned(saved: AppSettings) {
+    settings.value = {
+      ...settings.value,
+      recentWorkspaces: saved.recentWorkspaces,
+      openWorkspaces: saved.openWorkspaces,
+      workspaceMeta: { ...(saved.workspaceMeta ?? {}) },
+      pinnedWorkspaces: [...(saved.pinnedWorkspaces ?? [])],
+      lastWorkspaceParent: saved.lastWorkspaceParent,
+    };
+  }
+
   async function persistSettings() {
-    await api.saveSettings(settings.value);
+    adoptBackendOwned(await api.saveSettings(settings.value));
   }
 
   async function persistOpenList() {
     const paths = workspaces.value.map((w) => w.rootPath);
-    settings.value = await api.setOpenWorkspaces(paths);
+    adoptBackendOwned(await api.setOpenWorkspaces(paths));
   }
 
-  async function openWorkspacePath(rootPath: string, opts?: { silent?: boolean }) {
+  /** 关闭前记下最后使用时间与项目列表；失败不阻塞关闭。 */
+  async function recordUsed(ws: OpenWorkspace) {
+    try {
+      adoptBackendOwned(
+        await api.recordWorkspaceUsed(ws.rootPath, ws.name, ws.projects.map((p) => p.name)),
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * 打开工作区。touch=false 用于启动恢复（不算一次「使用」）；
+   * activate=false 在后台打开，不切换当前工作区。
+   */
+  async function openWorkspacePath(
+    rootPath: string,
+    opts?: { silent?: boolean; touch?: boolean; activate?: boolean },
+  ) {
+    const activate = opts?.activate ?? true;
     busy.value = true;
     try {
       const existing = workspaces.value.find((w) => w.rootPath === rootPath);
       if (existing) {
-        activeWorkspaceId.value = existing.id;
+        if (activate) selectWorkspace(existing.id);
         return;
       }
-      const scan = await api.scanWorkspace(rootPath, settings.value.scanDepth);
+      const scan = await api.scanWorkspace(rootPath, settings.value.scanDepth, opts?.touch ?? true);
       const openWs: OpenWorkspace = {
         ...scan,
         selectedProjectId: scan.projects[0]?.id ?? null,
@@ -236,7 +271,7 @@ export const useAppStore = defineStore("app", () => {
         previewContent: null,
       };
       workspaces.value.push(openWs);
-      activeWorkspaceId.value = openWs.id;
+      if (activate || !activeWorkspaceId.value) selectWorkspace(openWs.id);
       await persistOpenList();
       await loadSettings();
     } catch (e) {
@@ -248,6 +283,37 @@ export const useAppStore = defineStore("app", () => {
     } finally {
       busy.value = false;
     }
+  }
+
+  /**
+   * 打开（或切到）工作区并选中其中一个项目。未打开的工作区只知道项目名，
+   * 打开后按 id 优先、再按名称查找；找不到时停在工作区默认视图。
+   * 返回是否选中了项目。
+   */
+  async function openWorkspaceProject(
+    rootPath: string,
+    project: { id: string | null; name: string },
+    opts?: { activate?: boolean },
+  ): Promise<boolean> {
+    const activate = opts?.activate ?? true;
+    await openWorkspacePath(rootPath, { activate });
+    const ws = workspaces.value.find((w) => w.rootPath === rootPath);
+    if (!ws) return false;
+    const target =
+      (project.id && ws.projects.find((p) => p.id === project.id)) ||
+      ws.projects.find((p) => p.name === project.name);
+    if (!target) return false;
+    if (activate && activeWorkspaceId.value === ws.id) selectProject(target.id);
+    else {
+      // 后台工作区：只改它自己的选中项，不碰当前变更会话
+      ws.selectedProjectId = target.id;
+      ws.previewPath = null;
+      ws.previewContent = null;
+      if (!["changes", "branches", "files", "commands", "reflog", "stats"].includes(ws.mainView)) {
+        ws.mainView = "changes";
+      }
+    }
+    return true;
   }
 
   async function pickAndOpenWorkspace() {
@@ -267,12 +333,53 @@ export const useAppStore = defineStore("app", () => {
   async function closeWorkspace(id: string) {
     const idx = workspaces.value.findIndex((w) => w.id === id);
     if (idx < 0) return;
-    workspaces.value.splice(idx, 1);
+    const [closed] = workspaces.value.splice(idx, 1);
     if (activeWorkspaceId.value === id) {
       closeChangeSession();
       activeWorkspaceId.value = workspaces.value[Math.max(0, idx - 1)]?.id ?? null;
     }
     await persistOpenList();
+    await recordUsed(closed);
+  }
+
+  /** 关闭除 keepId 外的所有工作区标签（仍保留在最近列表里）。 */
+  async function closeOtherWorkspaces(keepId: string) {
+    if (!workspaces.value.some((w) => w.id === keepId)) return;
+    if (activeWorkspaceId.value !== keepId) closeChangeSession();
+    const closed = workspaces.value.filter((w) => w.id !== keepId);
+    workspaces.value = workspaces.value.filter((w) => w.id === keepId);
+    activeWorkspaceId.value = keepId;
+    await persistOpenList();
+    for (const ws of closed) await recordUsed(ws);
+  }
+
+  /** 本会话内补扫失败的路径，不再重试。 */
+  const metaBackfillFailed = new Set<string>();
+  let metaBackfillRunning = false;
+
+  /** 给缺元数据的工作区补齐项目名；已有元数据或本会话失败过的路径跳过。 */
+  async function backfillWorkspaceMeta(paths: string[]) {
+    const meta = settings.value.workspaceMeta ?? {};
+    const todo = paths.filter((p) => !meta[p] && !metaBackfillFailed.has(p));
+    if (!todo.length || metaBackfillRunning) return;
+    metaBackfillRunning = true;
+    try {
+      const res = await api.backfillWorkspaceMeta(todo);
+      adoptBackendOwned(res.settings);
+      for (const p of res.failed) metaBackfillFailed.add(p);
+    } catch {
+      for (const p of todo) metaBackfillFailed.add(p);
+    } finally {
+      metaBackfillRunning = false;
+    }
+  }
+
+  async function pinWorkspace(path: string, pinned: boolean) {
+    adoptBackendOwned(await api.pinWorkspace(path, pinned));
+  }
+
+  async function forgetRecentWorkspace(path: string) {
+    adoptBackendOwned(await api.forgetRecentWorkspace(path));
   }
 
   function selectWorkspace(id: string) {
@@ -620,7 +727,7 @@ export const useAppStore = defineStore("app", () => {
   async function rescanActiveWorkspace() {
     const ws = activeWorkspace.value;
     if (!ws) return;
-    const scan = await api.scanWorkspace(ws.rootPath, settings.value.scanDepth);
+    const scan = await api.scanWorkspace(ws.rootPath, settings.value.scanDepth, false);
     const prevByPath = new Map(ws.projects.map((p) => [normalizePath(p.path), p.id]));
     const selectedPath = ws.projects.find((p) => p.id === ws.selectedProjectId)?.path;
 
@@ -830,7 +937,7 @@ export const useAppStore = defineStore("app", () => {
       if (settings.value.restoreSession && settings.value.openWorkspaces.length) {
         for (const p of [...settings.value.openWorkspaces]) {
           try {
-            await openWorkspacePath(p, { silent: true });
+            await openWorkspacePath(p, { silent: true, touch: false });
           } catch {
             // skip missing paths
           }
@@ -1198,9 +1305,14 @@ export const useAppStore = defineStore("app", () => {
     loadSettings,
     persistSettings,
     openWorkspacePath,
+    openWorkspaceProject,
     pickAndOpenWorkspace,
     createAndOpenWorkspace,
     closeWorkspace,
+    closeOtherWorkspaces,
+    pinWorkspace,
+    forgetRecentWorkspace,
+    backfillWorkspaceMeta,
     selectWorkspace,
     selectProject,
     openChangeSession,

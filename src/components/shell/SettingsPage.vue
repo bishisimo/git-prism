@@ -72,6 +72,8 @@ function cloneSettings(s: AppSettings): AppSettings {
     watchedBaselines: [],
     watchTips: {},
     watchEvents: [],
+    workspaceMeta: {},
+    pinnedWorkspaces: [],
   };
   const raw = JSON.parse(JSON.stringify(s)) as Partial<AppSettings>;
   return {
@@ -249,8 +251,14 @@ function pathParent(p: string): string {
   return i >= 0 ? norm.slice(0, i) : "";
 }
 
-function removeRecent(path: string) {
-  draft.recentWorkspaces = draft.recentWorkspaces.filter((p) => p !== path);
+/** 最近列表由后端维护，移除立即生效，不等「保存」。 */
+async function removeRecent(path: string) {
+  try {
+    await store.forgetRecentWorkspace(path);
+    draft.recentWorkspaces = [...store.settings.recentWorkspaces];
+  } catch (e) {
+    message.error(String(e));
+  }
 }
 
 async function pickDefaultWorkspaceParent() {

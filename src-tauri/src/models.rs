@@ -489,6 +489,24 @@ pub struct AppSettings {
     /// 基线 tip 变更通知（跨会话保留未读）。
     #[serde(default)]
     pub watch_events: Vec<WatchEvent>,
+    /// rootPath → 最近一次打开时记下的元数据，供工作区切换面板展示与搜索。
+    #[serde(default)]
+    pub workspace_meta: HashMap<String, WorkspaceMeta>,
+    /// 固定在切换面板顶部的工作区 rootPath（保持用户固定的先后顺序）。
+    #[serde(default)]
+    pub pinned_workspaces: Vec<String>,
+}
+
+/// 工作区最近一次扫描时的轻量快照。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceMeta {
+    pub name: String,
+    /// 毫秒时间戳。
+    pub last_opened_at: i64,
+    pub project_count: u32,
+    #[serde(default)]
+    pub project_names: Vec<String>,
 }
 
 /// 订阅某远程仓库的基线分支（如 main / develop）。
@@ -627,6 +645,8 @@ impl Default for AppSettings {
             watched_baselines: Vec::new(),
             watch_tips: HashMap::new(),
             watch_events: Vec::new(),
+            workspace_meta: HashMap::new(),
+            pinned_workspaces: Vec::new(),
         }
     }
 }

@@ -54,12 +54,26 @@ pub fn scan_workspace(root: &Path, scan_depth: u32) -> AppResult<WorkspaceScan> 
 }
 
 fn collect_git_projects(
-    root: &Path,
+    _root: &Path,
     dir: &Path,
     max_depth: u32,
     depth: u32,
     projects: &mut Vec<ProjectRef>,
     project_paths: &mut HashSet<PathBuf>,
+) -> AppResult<()> {
+    walk_git_roots(dir, max_depth, depth, project_paths, &mut |path, name| {
+        projects.push(build_project(path, name)?);
+        Ok(())
+    })
+}
+
+/// 深度优先找出 `dir` 下的 git 仓库根（不进入嵌套仓库），按 `seen` 去重后回调。
+fn walk_git_roots(
+    dir: &Path,
+    max_depth: u32,
+    depth: u32,
+    seen: &mut HashSet<PathBuf>,
+    visit: &mut dyn FnMut(&Path, &str) -> AppResult<()>,
 ) -> AppResult<()> {
     if depth >= max_depth {
         return Ok(());
@@ -82,19 +96,46 @@ fn collect_git_projects(
 
         if is_git_toplevel(&path) {
             let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
-            if !project_paths.contains(&canon) {
-                let project = build_project(&canon, &name)?;
-                project_paths.insert(canon);
-                projects.push(project);
+            if !seen.contains(&canon) {
+                visit(&canon, &name)?;
+                seen.insert(canon);
             }
             // Do not descend into nested git roots
             continue;
         }
 
-        collect_git_projects(root, &path, max_depth, depth + 1, projects, project_paths)?;
+        walk_git_roots(&path, max_depth, depth + 1, seen, visit)?;
     }
 
     Ok(())
+}
+
+/// 工作区的轻量快照：只找出仓库名，不读 git status / 远程，供补齐最近列表元数据。
+pub struct WorkspaceOutline {
+    pub name: String,
+    pub project_names: Vec<String>,
+}
+
+pub fn outline_workspace(root: &Path, scan_depth: u32) -> AppResult<WorkspaceOutline> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let name = root
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| root.to_string_lossy().to_string());
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut project_names = Vec::new();
+    if is_git_toplevel(&root) {
+        seen.insert(root.clone());
+        project_names.push(name.clone());
+    }
+    walk_git_roots(&root, scan_depth.max(1), 0, &mut seen, &mut |_, n| {
+        project_names.push(n.to_string());
+        Ok(())
+    })?;
+    Ok(WorkspaceOutline {
+        name,
+        project_names,
+    })
 }
 
 fn build_project(path: &Path, name: &str) -> AppResult<ProjectRef> {
@@ -446,6 +487,38 @@ mod tests {
         assert!(!summarize_git(&repo.0).unwrap().dirty);
     }
 
+
+    #[test]
+    fn outline_finds_same_projects_as_full_scan() {
+        struct Dir(std::path::PathBuf);
+        impl Drop for Dir {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let root = Dir(std::env::temp_dir().join(format!("prism-outline-{}", uuid::Uuid::new_v4())));
+        for repo in ["alpha", "beta", "group/gamma"] {
+            let dir = root.0.join(repo);
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::git_cli::run_git(&dir, &["init"]).unwrap();
+        }
+        std::fs::create_dir_all(root.0.join("node_modules/skip")).unwrap();
+        crate::git_cli::run_git(&root.0.join("node_modules/skip"), &["init"]).unwrap();
+
+        for depth in [1, 2] {
+            let mut outline = super::outline_workspace(&root.0, depth).unwrap().project_names;
+            let mut scanned: Vec<String> = super::scan_workspace(&root.0, depth)
+                .unwrap()
+                .projects
+                .into_iter()
+                .map(|p| p.name)
+                .collect();
+            outline.sort();
+            scanned.sort();
+            assert_eq!(outline, scanned, "depth {depth}");
+        }
+        let mut deep = super::outline_workspace(&root.0, 2).unwrap().project_names;
+        deep.sort();
+        assert_eq!(deep, vec!["alpha", "beta", "gamma"]);
+    }
 
     #[test]
     fn untracked_counts_once_as_unstaged() {

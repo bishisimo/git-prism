@@ -45,8 +45,9 @@ import type {
 } from "../types";
 
 export const api = {
-  scanWorkspace: (rootPath: string, scanDepth?: number) =>
-    invoke<WorkspaceScan>("scan_workspace", { rootPath, scanDepth }),
+  /** touch=false（启动恢复、重新扫描）不改变最近列表顺序与最后使用时间。 */
+  scanWorkspace: (rootPath: string, scanDepth?: number, touch = true) =>
+    invoke<WorkspaceScan>("scan_workspace", { rootPath, scanDepth, touch }),
 
   /** 在父目录下创建空 Workspace 根目录，返回绝对路径。 */
   createWorkspace: (parentDir: string, name: string) =>
@@ -418,10 +419,27 @@ export const api = {
 
   getSettings: () => invoke<AppSettings>("get_settings"),
 
-  saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
+  /** 返回合并后的设置：最近 / 已打开 / 固定 / 元数据等字段以后端磁盘为准。 */
+  saveSettings: (settings: AppSettings) => invoke<AppSettings>("save_settings", { settings }),
 
   setOpenWorkspaces: (paths: string[]) =>
     invoke<AppSettings>("set_open_workspaces", { paths }),
+
+  pinWorkspace: (path: string, pinned: boolean) =>
+    invoke<AppSettings>("pin_workspace", { path, pinned }),
+
+  forgetRecentWorkspace: (path: string) =>
+    invoke<AppSettings>("forget_recent_workspace", { path }),
+
+  recordWorkspaceUsed: (path: string, name: string, projectNames: string[]) =>
+    invoke<AppSettings>("record_workspace_used", { path, name, projectNames }),
+
+  /** 为缺元数据的最近工作区做轻量扫描（只找仓库名）；返回合并后的设置与失败路径。 */
+  backfillWorkspaceMeta: (paths: string[]) =>
+    invoke<{ settings: AppSettings; failed: string[] }>("backfill_workspace_meta", { paths }),
+
+  /** 批量检查目录是否存在，结果与入参同序。 */
+  checkPathsExist: (paths: string[]) => invoke<boolean[]>("check_paths_exist", { paths }),
 
   /** 读取 ~/.gitconfig 的身份与目录 includeIf。repoPath 用来询问当前仓库的生效身份。 */
   gitConfigSnapshot: (repoPath?: string | null) =>

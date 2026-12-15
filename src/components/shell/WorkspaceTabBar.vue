@@ -3,11 +3,12 @@ import { useAppStore } from "../../stores/app";
 import { NButton, NDropdown } from "naive-ui";
 import type { DropdownOption } from "naive-ui";
 import { computed, nextTick, ref } from "vue";
-import { AddOutline, SettingsOutline, ChevronDownOutline } from "@vicons/ionicons5";
+import { AddOutline, SettingsOutline } from "@vicons/ionicons5";
 import { NIcon } from "naive-ui";
 import BlueprintWizardModal from "./BlueprintWizardModal.vue";
 import NewWorkspaceModal from "./NewWorkspaceModal.vue";
 import WatchBell from "./WatchBell.vue";
+import WorkspaceSwitcher from "./WorkspaceSwitcher.vue";
 import ErrorBell from "./ErrorBell.vue";
 import { useBranchWatchPoller } from "../../composables/useBranchWatchPoller";
 import { useAutoRefreshOnFocus } from "../../composables/useAutoRefreshOnFocus";
@@ -29,6 +30,7 @@ const menuOptions = computed<DropdownOption[]>(() => [
   { key: 'copy-path', label: '复制工作区路径' },
   { type: 'divider', key: 'workspace-actions' },
   { key: 'close', label: '关闭工作区' },
+  { key: 'close-others', label: '关闭其他工作区', disabled: store.workspaces.length < 2 },
 ]);
 function openContext(event: MouseEvent, id: string) {
   event.preventDefault();
@@ -43,6 +45,7 @@ async function onMenuSelect(key: string | number) {
   try {
     if (key === 'copy-path') { await writeClipboard(workspace.rootPath); message.success('已复制路径'); }
     if (key === 'close') await store.closeWorkspace(workspace.id);
+    if (key === 'close-others') await store.closeOtherWorkspaces(workspace.id);
     if (key === 'overview' || key === 'add-project') {
       store.selectWorkspace(workspace.id);
       if (key === 'overview') store.showOverview();
@@ -63,30 +66,12 @@ useAutoRefreshOnFocus(() => {
   if (watchEnabled.value) void probeNow();
 }, { debounceMs: 400 });
 
-const recentOptions = computed<DropdownOption[]>(() => [
-  ...store.workspaces.map(w => ({ label: `${w.name}${w.id === store.activeWorkspaceId ? ' · 当前' : ''}`, key: `active:${w.id}` })),
-  { type: 'divider', key: 'recent-divider' },
-  ...store.settings.recentWorkspaces.filter(path => !store.workspaces.some(w => w.rootPath === path))
-    .map(path => ({ label: path.split(/[/\\]/).pop() || path, key: `recent:${path}` })),
-  { key: 'open-other', label: '打开其他工作区…' },
-]);
-
-function recentMenuProps() {
-  return { style: "max-height: 360px; overflow-y: auto;" };
-}
-
 const addOptions = computed<DropdownOption[]>(() => [
   { label: "打开工作区…", key: "open" },
   { label: "新建工作区…", key: "new" },
   { label: "从蓝图创建…", key: "blueprint" },
   { label: "管理蓝图…", key: "manage" },
 ]);
-
-function onRecentSelect(key: string) {
-  if (key === 'open-other') void store.pickAndOpenWorkspace();
-  else if (key.startsWith('active:')) store.selectWorkspace(key.slice(7));
-  else if (key.startsWith('recent:')) void store.openWorkspacePath(key.slice(7));
-}
 
 function onAddSelect(key: string) {
   if (key === "open") void store.pickAndOpenWorkspace();
@@ -177,11 +162,7 @@ function closeWorkspace(id: string, index: number) {
 
     </div>
     <div class="workspace-controls">
-      <NDropdown trigger="click" :options="recentOptions" :menu-props="recentMenuProps" @select="onRecentSelect">
-        <button type="button" class="ws-add" title="切换或打开工作区" aria-label="切换或打开工作区">
-          <NIcon :component="ChevronDownOutline" :size="15" />
-        </button>
-      </NDropdown>
+      <WorkspaceSwitcher @new="newWsShow = true" @blueprint="wizardShow = true" />
       <NDropdown trigger="click" :options="addOptions" @select="onAddSelect">
         <button type="button" class="ws-add" title="添加工作区" aria-label="添加工作区">
           <NIcon :component="AddOutline" :size="16" />
