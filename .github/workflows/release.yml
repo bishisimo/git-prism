@@ -104,6 +104,10 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
+          # Match the filenames GitHub uses for release downloads.
+          for file in *" "*.dmg *" "*.exe; do
+            mv -- "$file" "${file// /.}"
+          done
           mac=( *.dmg )
           windows=( *.exe )
           [[ ${#mac[@]} -eq 1 && ${#windows[@]} -eq 1 ]]
